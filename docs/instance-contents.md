@@ -57,10 +57,9 @@ to select the outer reference.
 Markers include lights, spotlight targets, lighting origins, player starts,
 fog controllers and cubemap samples. Player starts show markers only.
 
-## Show static props
+## Show props
 
-1. Save supported `prop_static` entities in the child. Set any
-   [prop values](instances.md#static-props-per-reference) on the parent reference.
+1. Save [static props](instances.md#static-props-per-reference) or [runtime props](instances.md#runtime-props-per-reference) in the child. Set any parameters on the parent reference.
 2. Return to the parent and click **Load contents**.
 3. Enable **Instance contents** in **Overlays**.
 4. Click a displayed prop to select its outer containing reference.
@@ -86,7 +85,7 @@ Use **Reload models** after model files change. Use **Reload material assets** a
 > **Save instance map** replaces the shared VMF on disk. This affects every map
 > that uses the file. Parent **Undo** cannot restore it.
 
-Move or rotate visible world brushes, whole detail entities, static props
+Move or rotate visible world brushes, whole detail entities, static and runtime props
 and nested references. Scale applies to brushes and detail entities.
 For other objects, open the child separately.
 
@@ -109,12 +108,12 @@ the same file are not checked: run [Check map…](map-tools.md#check-the-map) th
 
 ## Limits
 
-- **Textured** shows saved materials. Other surface views retain brush guides.
+- **Textured** shows saved materials, including [one water pool](water.md#preview-water-reflections-and-refraction) across the assembly. Other surface views retain brush guides.
 - Stationary `func_brush` and `func_wall` show their posed bodies. Origin brushes and invisible water volumes add no geometry.
 - Compatible terrain joins share edge samples, triangles and normals. Object picks use the joined surface. Face and terrain edits use the source grid.
 - Display filters hide references after the join. Disable **Instance contents** to see the parent surface alone.
 - Source changes retire reference geometry and terrain joins together. Frames are checked before display, including cached frames.
-- Props require unit scale, body 0, white tint and Normal render mode. Model support matches the root model preview.
+- Static props require unit scale, body 0, white tint and Normal render mode. Dynamic and physics props use the same model display as in the parent. An empty body group shows a helper.
 - Props use their initial pose. Physics, runtime fade and DX-level behavior are not simulated.
 - A model read, pose or shared geometry-budget failure hides the reference layer and reports an error. Root reference markers can remain visible.
 - Hidden child content is omitted. Editor visibility filters apply to the outer reference; the working region tests its full content bounds.

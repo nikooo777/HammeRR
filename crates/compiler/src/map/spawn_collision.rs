@@ -83,6 +83,11 @@ pub fn initial_prop_collision_pose(entity: &Entity) -> Result<Option<RuntimeProp
     let flags = collision_integer(entity, "spawnflags")?;
     let (solid, check_followers) = match ModelUse::prop(&class) {
         Some(ModelUse::Physics) => {
+            if class == "prop_physics_multiplayer" {
+                return Err(
+                    "Multiplayer physics mode depends on model data and server settings".into(),
+                );
+            }
             if flags & 0x200000 != 0 {
                 return Err("Physics with disabled simulation collisions is unsupported".into());
             }

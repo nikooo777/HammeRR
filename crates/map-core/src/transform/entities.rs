@@ -120,12 +120,7 @@ fn allowed_field(kind: Kind, classname: &str, key: &str) -> bool {
         return matches!(
             key,
             "classname" | "origin" | "angles" | "file" | "fixup_style" | "targetname" | "name"
-        ) || key.strip_prefix("replace").is_some_and(|suffix| {
-            matches!(
-                suffix,
-                "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10"
-            )
-        });
+        ) || crate::instance_parameters::REPLACEMENT_KEYS.contains(&key);
     }
     if COMMON_FIELDS.contains(&key) {
         return true;

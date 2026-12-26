@@ -1751,16 +1751,28 @@ To place an `infodecal`, call `begin_entity_placement` with
 Use `pick_entity_placement` on a solid world or detail brush face, then
 `apply_entity_placement`. CS:S uses the resulting point origin at runtime.
 
+## Set instance parameters
+
+1. Call `set_instance_reference` with `action:"begin"` and the reference `id`. Omit `id` to create a reference.
+2. Call it with `action:"update"`, the returned `token` and a partial `replacements` object. Set `file` for a new reference.
+3. Read `valid` and `error` in the form. Use `action:"apply"` with the same token. Refresh the contents to check all bindings.
+
+For example, use `{"replace01":"$Tint 240 198 90","replace03":""}` to set one slot and clear another.
+Omitted slots keep their values. `get_instance_reference` returns all ten slots.
+Use `$Tint $RoomTint` to forward a value from the parent.
+See `get_compile_settings` → `light_value_bindings.runtime_prop_fields` for keys and types by class.
+
 ## Preview instance props
 
 1. Call `set_instance_contents` with `action: "refresh"` to check saved child VMFs.
-2. Call `set_view` or `render_view` with `instance_contents: true` in Textured view to display child materials, terrain, stationary brush models and static props.
-3. Read `static_prop_preview` in `inspect_instance_contents` or the render's `instance_contents` report.
+2. Call `set_view` or `render_view` with `instance_contents: true` in Textured view to display child materials, terrain, stationary brush models and props.
+3. Read `static_prop_preview` and `runtime_prop_preview` in `inspect_instance_contents` or the render's `instance_contents` report.
 4. Use `set_instance_contents` with `action: "frame"` and the current token to frame content bounds.
 
 Set `lighting_preview: true` to light the assembly. Child lights use the same
 limits as parent lights. Each child light reports its outer reference ID.
-Refresh resolves brush poses and material rules. Display, picking and framing load static props through the shared model cache.
+Refresh resolves brush poses and material rules. Display, picking and framing load props through the shared model cache.
+Each preview lists its own models. Geometry totals cover both kinds before working-region filtering.
 Compatible terrain joins update edge samples, triangles and normals.
 Object picks use the joined terrain. Authoring tools keep the source grid.
 `geometry.parent_normal_faces` and `parent_normal_vertices` count parent updates.
@@ -1772,7 +1784,8 @@ Each owner reports `point_helpers` and `visibility_brushes`. Use
 `tool_textures: true` to see tool surfaces on child visibility helpers. Pick or frame the outer reference even if
 the child has only lights, targets, lighting origins, spawns, fog or cubemap
 samples. Child fog markers cannot set the parent fog. Player starts use markers.
-Repeated and nested props retain their selected skins and outer-reference selection.
+Repeated and nested props keep their skins and outer-reference selection.
+Runtime props show the authored pose. A blank body has `has_geometry:false`.
 `model_unavailable` reports model read, pose or budget failures and hides the reference layer.
 Use `reload_model_assets` or `reload_material_assets` after changing those files.
 See [instance contents](instance-contents.md) for limits.

@@ -29,12 +29,20 @@ pub enum ModelUse {
 }
 
 impl ModelUse {
+    pub const RUNTIME_PROPS: [(&str, Self); 5] = [
+        ("prop_dynamic", Self::Dynamic),
+        ("prop_dynamic_override", Self::Dynamic),
+        ("prop_physics", Self::Physics),
+        ("prop_physics_override", Self::Physics),
+        ("prop_physics_multiplayer", Self::Physics),
+    ];
+
     pub fn prop(class: &str) -> Option<Self> {
         match class {
             "prop_static" => Some(Self::Static),
-            "prop_physics" | "prop_physics_override" => Some(Self::Physics),
-            "prop_dynamic" | "prop_dynamic_override" => Some(Self::Dynamic),
-            _ => None,
+            _ => Self::RUNTIME_PROPS
+                .iter()
+                .find_map(|&(name, usage)| (class == name).then_some(usage)),
         }
     }
 

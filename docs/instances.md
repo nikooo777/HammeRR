@@ -23,6 +23,7 @@ assets and blocked team spawns before compilation.
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
 | [Sprites](instance-contents.md#show-child-sprites) | Unparented `env_sprite` points without connections. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |
 | Spotlight targets | Named static `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
+| [Runtime props](#runtime-props-per-reference) | Dynamic and physics props with a model, an initial pose and an optional scoped name. |
 | Static props | Supported models, skins, transforms, [per-reference values](#static-props-per-reference) and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
 | Stationary brush models | `func_brush` with supported pivots and initial poses; ordinary opaque `func_wall` with zero source angles. |
@@ -34,7 +35,7 @@ assets and blocked team spawns before compilation.
 | Saved atlas regions | Valid editor-only catalogs stay in child sources and are omitted from compiled assemblies. |
 
 Use [Instance contents](instance-contents.md) to see child materials, terrain,
-stationary brush models, static props and authored lighting in the parent.
+stationary brush models, props and authored lighting in the parent.
 Click geometry to select its outer reference.
 
 ## Collapse references into editable geometry
@@ -82,7 +83,7 @@ preparation with an error.
 
 Collapse uses the same four-level preparation and supported content families
 as compilation: world/detail/terrain, point/spot/sun lights, fog, CS:S spawns,
-lighting origins and spotlight targets, static props, stationary brush models,
+lighting origins and spotlight targets, static and runtime props, stationary brush models,
 overlays, cubemaps, visibility clusters and occluders. Nested references are
 materialized recursively. Child object color and logical layout remain attached
 to the new objects. A multi-brush `func_detail` keeps one owner and its settings;
@@ -243,6 +244,7 @@ for a nested child.
 | `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
 | `light`, `light_spot` | Built-in `style` from 0 to 11 |
 | `light_spot` | [Entity to point at](#aim-a-child-spotlight) (`target`) |
+| [Runtime props](#runtime-props-per-reference) | Model, skin, body, name, tint, fade and class-specific settings |
 | `prop_static` | [Lighting Origin](#static-props-per-reference) (`lightingorigin`) and other prop settings |
 | `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
 | `func_instance` | [Nested `targetname` and `fixup_style`](#names-and-parameters) |
@@ -254,6 +256,19 @@ To keep type hints, add one `func_instance_parms` to the child. Set
 `parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.
 Each name must be unique. A hint supplies no value. The field on the
 receiving entity determines which values it accepts.
+
+## Runtime props per reference
+
+1. Place a `prop_dynamic`, `prop_physics`, either class's `_override` variant or a `prop_physics_multiplayer` in the child.
+2. Set a model and position. To vary the model, set `model` to `$Model` in **Advanced properties**. Save the child.
+3. In the parent, [set a value](instance-authoring.md#set-values-for-one-placement) such as `$Model models/props_c17/oildrum001.mdl` on each reference to a physics prop.
+4. Load the contents. Run **Check map** to check the model and collision data.
+
+The compiler keeps the original class. Names follow the [placement scope](#names-and-parameters).
+Use unparented props without connections, scripts or external target links.
+The editor shows the authored pose. It does not run animation or physics.
+For multiplayer props, **Check map** reports that it cannot verify spawn clearance.
+The game can choose the collision mode from model data and server settings.
 
 ## Static props per reference
 

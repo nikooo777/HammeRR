@@ -3,7 +3,7 @@ use source_formats::vmf::{Properties, Side};
 
 use super::*;
 
-const MAX_BINDINGS: usize = 10;
+const MAX_BINDINGS: usize = REPLACEMENT_KEYS.len();
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -29,13 +29,7 @@ fn parse_replacement<'a>(
     if value.trim().is_empty() {
         return Ok(None);
     }
-    let canonical = key.len() == 9
-        && key.starts_with("replace")
-        && matches!(
-            &key[7..],
-            "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10"
-        );
-    if !canonical {
+    if !REPLACEMENT_KEYS.contains(&key) {
         return Err(
             "Nonempty instance bindings require canonical replace01 through replace10".into(),
         );

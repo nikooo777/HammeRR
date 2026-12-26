@@ -1,5 +1,6 @@
-use compiler::instances::{self, ReferencePath, SourceLocation};
+use compiler::instances::{self, REPLACEMENT_KEYS, ReferencePath, SourceLocation};
 use serde_json::{Value, json};
+use source_formats::entity_resources::ModelUse;
 use source_formats::vmf::Entity;
 
 use super::*;
@@ -7,6 +8,16 @@ use super::*;
 pub(super) fn light_value_binding_scope() -> Value {
     use map_core::light::ValueKind;
 
+    let runtime_fields = ModelUse::RUNTIME_PROPS
+        .into_iter()
+        .map(|(class, _)| {
+            (
+                class,
+                map_core::instance_parameters::runtime_prop_fields(class)
+                    .collect::<BTreeMap<_, _>>(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let fields: Vec<_> = map_core::light::value_fields().collect();
     let mut classes = Vec::new();
     for &(_, supported, _) in &fields {
@@ -59,7 +70,7 @@ pub(super) fn light_value_binding_scope() -> Value {
     json!({
         "classes":classes,"properties":common_properties,"class_properties":class_properties,
         "scope":"direct_visible_child_of_immediately_containing_func_instance",
-        "helper_fields":["replace01","replace02","replace03","replace04","replace05","replace06","replace07","replace08","replace09","replace10"],
+        "helper_fields":REPLACEMENT_KEYS,
         "binding_form":"$identifier literal","binding_separator":"first ASCII space",
         "token_form":"whole_value_$identifier","identifier":"1–64 ASCII bytes: letter or underscore first, then letters, digits or underscores",
         "case_insensitive_names":true,"field_bytes":instances::MAX_FIELD_BYTES,
@@ -69,6 +80,7 @@ pub(super) fn light_value_binding_scope() -> Value {
         "forwarding_sibling_lookup":false,"forwarding_recursive":false,
         "forwarding_max_helper_levels":instances::MAX_EXPANSION_DEPTH,
         "rejected":["duplicates","missing","unused","recursive","embedded","unsupported_context","implicit_ancestor_search"],
+        "runtime_prop_fields":runtime_fields,
         "static_prop_fields":instances::STATIC_PROP_FIELDS.iter().copied().collect::<BTreeMap<_,_>>(),
         "brush_side_material":{
             "owners":["worldspawn","func_detail","func_brush","func_wall","func_water","func_water_analog"],
@@ -111,12 +123,21 @@ pub struct Changes {
     pub file: Option<String>,
     pub origin: Option<String>,
     pub angles: Option<String>,
+    pub replacements: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     serial: u64,
     form: Option<Form>,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize)]
+struct Fields {
+    file: String,
+    origin: String,
+    angles: String,
+    replacements: BTreeMap<String, String>,
 }
 
 struct Form {
@@ -130,10 +151,41 @@ struct Form {
     path: Option<PathBuf>,
     location: Option<SourceLocation>,
     source_error: Option<String>,
-    original: [String; 3],
-    values: [String; 3],
+    original: Fields,
+    values: Fields,
     checked: Option<ReferencePath>,
     candidate_error: Option<String>,
+}
+
+impl Form {
+    fn changes(&self, entity: &Entity) -> Vec<(String, Option<String>)> {
+        let mut changes = Vec::new();
+        if self.entity.is_some() {
+            for (key, original, value) in [
+                ("file", &self.original.file, &self.values.file),
+                ("origin", &self.original.origin, &self.values.origin),
+                ("angles", &self.original.angles, &self.values.angles),
+            ] {
+                if original != value {
+                    changes.push((key.to_owned(), Some(value.clone())));
+                }
+            }
+        }
+        for (key, value) in &self.values.replacements {
+            if self.original.replacements.get(key) != Some(value) {
+                if !value.is_empty()
+                    && entity
+                        .properties
+                        .iter()
+                        .any(|(stored, _)| stored != key && stored.eq_ignore_ascii_case(key))
+                {
+                    changes.push((key.clone(), None));
+                }
+                changes.push((key.clone(), (!value.is_empty()).then(|| value.clone())));
+            }
+        }
+        changes
+    }
 }
 
 impl Session {
@@ -197,9 +249,9 @@ impl Session {
             entity.clone()
         } else {
             let properties = BTreeMap::from([
-                ("file".into(), form.values[0].clone()),
-                ("origin".into(), form.values[1].clone()),
-                ("angles".into(), form.values[2].clone()),
+                ("file".into(), form.values.file.clone()),
+                ("origin".into(), form.values.origin.clone()),
+                ("angles".into(), form.values.angles.clone()),
             ]);
             let (classname, properties) =
                 self.entity_properties("func_instance", ClassKind::Point, properties)?;
@@ -209,18 +261,17 @@ impl Session {
             }
             entity
         };
-        if form.entity.is_some() {
-            for (index, key) in ["file", "origin", "angles"].into_iter().enumerate() {
-                if form.values[index] != form.original[index] {
-                    self.validate_property(
-                        entity.classname().unwrap_or("func_instance"),
-                        key,
-                        Some(&form.values[index]),
-                    )?;
-                    entity.properties.set(key, &form.values[index]);
-                }
-            }
+        let changes = form.changes(&entity);
+        for (key, value) in &changes {
+            entity.properties.unique(key)?;
+            self.validate_property(
+                entity.classname().unwrap_or("func_instance"),
+                key,
+                value.as_deref(),
+            )?;
         }
+        map_core::edit::change_properties(&mut entity, &changes)
+            .map_err(|error| error.to_string())?;
         instances::helper_template_admission(&entity)?;
         Ok(entity)
     }
@@ -264,23 +315,43 @@ impl Session {
                 "Review or cancel the shared instance reference form before replacing it".into(),
             );
         }
-        let values = if let Some(id) = entity {
-            let entity = self.instance_reference_entity(id)?;
-            [
-                entity.properties.get("file").unwrap_or("").into(),
-                entity.properties.get("origin").unwrap_or("0 0 0").into(),
-                entity.properties.get("angles").unwrap_or("0 0 0").into(),
-            ]
+        let current = entity
+            .map(|id| self.instance_reference_entity(id))
+            .transpose()?;
+        let replacements = REPLACEMENT_KEYS
+            .into_iter()
+            .map(|key| {
+                let value = if let Some(entity) = current {
+                    entity.properties.get(key).map(str::to_owned)
+                } else {
+                    self.definitions
+                        .class("func_instance")
+                        .and_then(|class| class.property(key))
+                        .filter(|property| !property.read_only)
+                        .and_then(fgd::Property::default_value)
+                };
+                (key.to_owned(), value.unwrap_or_default())
+            })
+            .collect();
+        let values = if let Some(entity) = current {
+            Fields {
+                file: entity.properties.get("file").unwrap_or("").into(),
+                origin: entity.properties.get("origin").unwrap_or("0 0 0").into(),
+                angles: entity.properties.get("angles").unwrap_or("0 0 0").into(),
+                replacements,
+            }
         } else {
             let point = self.placement_origin();
-            [
-                String::new(),
-                format!("{} {} {}", point.x, point.y, point.z),
-                "0 0 0".into(),
-            ]
+            Fields {
+                file: String::new(),
+                origin: format!("{} {} {}", point.x, point.y, point.z),
+                angles: "0 0 0".into(),
+                replacements,
+            }
         };
-        if values
-            .iter()
+        if [&values.file, &values.origin, &values.angles]
+            .into_iter()
+            .chain(values.replacements.values())
             .any(|value| value.len() > instances::MAX_FIELD_BYTES)
         {
             return Err(
@@ -353,15 +424,16 @@ impl Session {
         json!({
             "token":form.token,"owner":form.owner.label(),"entity":form.entity.map(|id|format!("entity:{id}")),
             "mode":if form.entity.is_some(){"edit"}else{"create"},"modified":form.values!=form.original,"valid":error.is_none() && presence_error.is_none(),"error":error,
-            "file":form.values[0],"origin":form.values[1],"angles":form.values[2],
-            "origin_components":components(&form.values[1]),"angle_components":components(&form.values[2]),
+            "file":form.values.file,"origin":form.values.origin,"angles":form.values.angles,
+            "replacements":form.values.replacements,
+            "origin_components":components(&form.values.origin),"angle_components":components(&form.values.angles),
             "source":form.path.as_ref().map(|path|path.display().to_string()),
             "directory":form.path.as_ref().and_then(|path|path.parent()).map(|path|path.display().to_string()),
             "source_admitted":form.location.is_some(),"presence_checked":checked.as_ref().is_some_and(Result::is_ok),
             "presence_error":presence_error,"bytes":form.checked.as_ref().map(ReferencePath::bytes),
             "contents_validation":"not_checked",
             "light_value_bindings":light_value_binding_scope(),
-            "limits":"Path and file presence only: explicit relative .vmf inside the saved referring parent tree, no child symlinks or path substitution, at most 4 MiB. Load contents and Compile check child keys, whole-value entity and brush material bindings and aggregate/transformed geometry limits. Refresh, child-edit preview, Collapse and Compile check mounted materials for bound sides. Compile checks native validity. Existing replace01–replace10 values are preserved by this form; author them through ordinary properties. Nested assemblies support four levels with all paths relative to the saved root, including unnamed unparented ordinary func_brush children and ordinary opaque func_wall children with absent or zero source angles. Both require resolved finite origins from an explicit origin or one consumed origin volume. Unnamed func_water and func_water_analog children require an explicit origin, one nodraw cuboid and upright references with yaw in multiples of 90 degrees. Admitted func_brush nonzero initial poses are baked into stationary geometry before helper transforms. Child func_wall cutouts, brush-only controls and global shadow requests are unsupported. Edit supported child objects through Instance contents. See light_value_bindings for the supported fields, including env_sprite. Other substitutions are unavailable.",
+            "limits":"Path and file presence only: explicit relative .vmf inside the saved referring parent tree, no child symlinks or path substitution, at most 4 MiB. Load contents and Compile check child keys, whole-value entity and brush material bindings and aggregate/transformed geometry limits. Refresh, child-edit preview, Collapse and Compile check mounted materials for bound sides. Compile checks native validity. Update replacements by slot (replace01 through replace10). An empty string clears the slot. Other slots keep their values. Nested assemblies support four levels with all paths relative to the saved root, including unnamed unparented ordinary func_brush children and ordinary opaque func_wall children with absent or zero source angles. Both require resolved finite origins from an explicit origin or one consumed origin volume. Unnamed func_water and func_water_analog children require an explicit origin, one nodraw cuboid and upright references with yaw in multiples of 90 degrees. Admitted func_brush nonzero initial poses are baked into stationary geometry before helper transforms. Child func_wall cutouts, brush-only controls and global shadow requests are unsupported. Edit supported child objects through Instance contents. See light_value_bindings for the supported fields, including env_sprite. Other substitutions are unavailable.",
         })
     }
 
@@ -373,25 +445,35 @@ impl Session {
     ) -> Result<Value, String> {
         self.instance_reference_context()?;
         self.instance_reference_form(token, Some(actor))?;
+        if changes
+            .replacements
+            .keys()
+            .any(|key| !REPLACEMENT_KEYS.contains(&key.as_str()))
+        {
+            return Err("Use only replace01 through replace10 in replacements".into());
+        }
         if [&changes.file, &changes.origin, &changes.angles]
             .into_iter()
             .flatten()
+            .chain(changes.replacements.values())
             .any(|value| value.len() > instances::MAX_FIELD_BYTES || value.contains('\0'))
         {
             return Err("Instance reference fields must fit 512 UTF-8 bytes without NUL".into());
         }
         let form = self.instance_reference.form.as_mut().unwrap();
-        for (index, value) in [changes.file, changes.origin, changes.angles]
-            .into_iter()
-            .enumerate()
+        if let Some(file) = changes.file
+            && form.values.file != file
         {
-            if let Some(value) = value {
-                if index == 0 && form.values[index] != value {
-                    form.checked = None;
-                }
-                form.values[index] = value;
-            }
+            form.checked = None;
+            form.values.file = file;
         }
+        if let Some(origin) = changes.origin {
+            form.values.origin = origin;
+        }
+        if let Some(angles) = changes.angles {
+            form.values.angles = angles;
+        }
+        form.values.replacements.extend(changes.replacements);
         let error = self
             .instance_reference_candidate(self.instance_reference.form.as_ref().unwrap())
             .err();
@@ -413,7 +495,7 @@ impl Session {
                 .unwrap_or("Save the parent first".into())
         })?;
         let reference = location
-            .reference(&form.values[0])
+            .reference(&form.values.file)
             .map_err(|error| error.to_string())?;
         self.instance_reference.form.as_mut().unwrap().checked = Some(reference);
         self.instance_reference.serial += 1;
@@ -437,7 +519,7 @@ impl Session {
             .reference_from_path(selected)
             .map_err(|error| error.to_string())?;
         let form = self.instance_reference.form.as_mut().unwrap();
-        form.values[0] = reference.relative().into();
+        form.values.file = reference.relative().into();
         form.checked = Some(reference);
         let error = self
             .instance_reference_candidate(self.instance_reference.form.as_ref().unwrap())
@@ -492,20 +574,15 @@ impl Session {
         let reference = match &form.checked {
             Some(reference) => reference.clone(),
             None => location
-                .reference(&form.values[0])
+                .reference(&form.values.file)
                 .map_err(|error| error.to_string())?,
         };
         reference
             .verify_metadata()
             .map_err(|error| error.to_string())?;
         let id = if let Some(id) = form.entity {
-            let changes = ["file", "origin", "angles"]
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| form.values[*index] != form.original[*index])
-                .map(|(_, key)| (key.into(), candidate.properties.get(key).map(str::to_owned)))
-                .collect::<Vec<_>>();
-            self.set_entity_properties(actor, id, &changes)?;
+            let edits = form.changes(self.instance_reference_entity(id)?);
+            self.set_entity_properties(actor, id, &edits)?;
             ObjectId::Entity(id)
         } else {
             let properties = candidate

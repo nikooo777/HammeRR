@@ -1,3 +1,18 @@
+use source_formats::entity_resources::ModelUse;
+
+pub const REPLACEMENT_KEYS: [&str; 10] = [
+    "replace01",
+    "replace02",
+    "replace03",
+    "replace04",
+    "replace05",
+    "replace06",
+    "replace07",
+    "replace08",
+    "replace09",
+    "replace10",
+];
+
 pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
     ("env_fog_controller", "fogcolor", "color255"),
     ("env_fog_controller", "fogcolor2", "color255"),
@@ -79,7 +94,71 @@ fn static_prop_field(key: &str) -> Option<&'static str> {
         .find_map(|&(field, kind)| (field == key).then_some(kind))
 }
 
+pub fn runtime_prop_fields(class: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    const COMMON: &[(&str, &str)] = &[
+        ("targetname", "target_source"),
+        ("model", "studio"),
+        ("skin", "integer"),
+        ("body", "integer"),
+        ("modelscale", "float"),
+        ("spawnflags", "flags"),
+        ("renderamt", "integer"),
+        ("rendercolor", "color255"),
+        ("rendermode", "choices"),
+        ("renderfx", "choices"),
+        ("disableshadows", "choices"),
+        ("disablereceiveshadows", "choices"),
+        ("mindxlevel", "choices"),
+        ("maxdxlevel", "choices"),
+        ("PerformanceMode", "choices"),
+        ("fademindist", "float"),
+        ("fademaxdist", "float"),
+        ("fadescale", "float"),
+        ("ExplodeDamage", "float"),
+        ("ExplodeRadius", "float"),
+        ("pressuredelay", "float"),
+    ];
+    const DYNAMIC: &[(&str, &str)] = &[
+        ("solid", "choices"),
+        ("RandomAnimation", "choices"),
+        ("StartDisabled", "choices"),
+        ("DisableBoneFollowers", "choices"),
+        ("DefaultAnim", "string"),
+        ("MinAnimTime", "float"),
+        ("MaxAnimTime", "float"),
+        ("SetBodyGroup", "integer"),
+    ];
+    const PHYSICS: &[(&str, &str)] = &[
+        ("minhealthdmg", "integer"),
+        ("shadowcastdist", "integer"),
+        ("damagetoenablemotion", "integer"),
+        ("physdamagescale", "float"),
+        ("inertiaScale", "float"),
+        ("massScale", "float"),
+        ("forcetoenablemotion", "float"),
+        ("Damagetype", "choices"),
+        ("nodamageforces", "choices"),
+    ];
+    let (common, specific) = match ModelUse::prop(class) {
+        Some(ModelUse::Dynamic) => (COMMON, DYNAMIC),
+        Some(ModelUse::Physics) => (COMMON, PHYSICS),
+        _ => (&[][..], &[][..]),
+    };
+    common
+        .iter()
+        .chain(specific)
+        .copied()
+        .chain(
+            (!common.is_empty() && class.ends_with("_override")).then_some(("health", "integer")),
+        )
+        .chain((class == "prop_physics_multiplayer").then_some(("physicsmode", "choices")))
+}
+
 pub fn entity_field(classname: &str, key: &str) -> Option<&'static str> {
+    if classname.starts_with("prop_") {
+        return runtime_prop_fields(classname)
+            .find_map(|(field, kind)| (field == key).then_some(kind));
+    }
     ENTITY_BINDING_FIELDS
         .iter()
         .find_map(|&(class, field, kind)| {

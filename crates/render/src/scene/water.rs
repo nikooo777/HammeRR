@@ -1,9 +1,11 @@
 use glam::{DVec2, DVec3, Vec3};
-use map_core::brush::Face;
 use map_core::{BrushGeometry, Plane, surface::FaceId};
-use source_formats::{gamefs::GameFs, vmf::Solid};
+use source_formats::{
+    gamefs::GameFs,
+    vmf::{Side, Solid},
+};
 
-use super::{Batch, SceneIssue, SceneMesh, Vertex, WATER_CAPTURE_BRUSH};
+use super::{Batch, SceneIssue, SceneMesh, SolidOwner, Vertex, WATER_CAPTURE_BRUSH};
 use crate::Camera;
 use crate::materials::{MaterialId, MaterialLibrary};
 
@@ -17,8 +19,16 @@ const MIRROR_EYE_CLEARANCE: f32 = 12.0;
 const CEILING_MARGIN: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy)]
+pub struct PoolShape {
+    pub(super) face: FaceId,
+    mins: Vec3,
+    maxs: Vec3,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Pool {
     pub face: FaceId,
+    pub reference: Option<(u32, u32)>,
     pub material: MaterialId,
     pub mins: Vec3,
     pub maxs: Vec3,
@@ -141,24 +151,30 @@ impl Ceiling {
     }
 }
 
-impl Pool {
-    pub(super) fn from_brush(
+impl PoolShape {
+    pub fn from_brush(
         solid: &Solid,
         brush: &BrushGeometry,
-        top: &Face,
-        material: MaterialId,
-        dimensions: [u32; 2],
-    ) -> Result<Self, String> {
-        brush.check_axis_aligned_cuboid(CUBOID_EPSILON)?;
-        if top.plane.normal != DVec3::Z
-            || solid.sides.len() != 6
+        owner: SolidOwner,
+    ) -> Result<Self, &'static str> {
+        const INVALID: &str = "Water refraction needs one horizontal top and five nodraw sides";
+        if owner != SolidOwner::World {
+            return Err("Water refraction needs an unmodified structural-world brush top");
+        }
+        let top = brush
+            .faces
+            .iter()
+            .find(|face| face.plane.normal == DVec3::Z)
+            .ok_or(INVALID)?;
+        if solid.sides.len() != 6
             || solid.sides.iter().enumerate().any(|(index, side)| {
                 side.displacement.is_some()
                     || index != top.side && !side.material.eq_ignore_ascii_case("tools/toolsnodraw")
             })
         {
-            return Err("Water refraction needs one horizontal top and five nodraw sides".into());
+            return Err(INVALID);
         }
+        brush.check_axis_aligned_cuboid(CUBOID_EPSILON)?;
         if !brush.mins.is_finite()
             || !brush.maxs.is_finite()
             || brush
@@ -169,11 +185,29 @@ impl Pool {
                 > map_core::checks::SOURCE_COORDINATE_LIMIT
             || (brush.maxs - brush.mins).min_element() < 1.0
         {
-            return Err(
-                "Water refraction needs finite Source bounds at least one unit wide".into(),
-            );
+            return Err("Water refraction needs finite Source bounds at least one unit wide");
         }
-        let side = &solid.sides[top.side];
+        Ok(Self {
+            face: FaceId {
+                solid: solid.id,
+                side: solid.sides.get(top.side).ok_or(INVALID)?.id,
+            },
+            mins: brush.mins.as_vec3(),
+            maxs: brush.maxs.as_vec3(),
+        })
+    }
+
+    pub(super) fn prepare(
+        self,
+        side: &Side,
+        points: &[DVec3],
+        material: MaterialId,
+        dimensions: [u32; 2],
+        reference: Option<(u32, u32)>,
+    ) -> Result<Pool, String> {
+        map_core::surface::validate_projection(side, DVec3::Z, points)
+            .and_then(|()| map_core::surface::validate_lightmap_scale(side.lightmap_scale))
+            .map_err(|error| error.to_string())?;
         let u = side.u_axis.axis.truncate().normalize_or_zero();
         let v = side.v_axis.axis.truncate().normalize_or_zero();
         if side.u_axis.axis.z != 0.0 || side.v_axis.axis.z != 0.0 || u.dot(v).abs() > CUBOID_EPSILON
@@ -182,28 +216,29 @@ impl Pool {
         }
         let tangent = crate::normal_maps::tangent(
             side,
-            top.plane.normal,
-            &top.vertices,
+            DVec3::Z,
+            points,
             dimensions,
             crate::materials::uv::IDENTITY_AXIS,
         )?;
-        Ok(Self {
-            face: FaceId {
-                solid: solid.id,
-                side: side.id,
-            },
+        Ok(Pool {
+            face: self.face,
+            reference,
             material,
-            mins: brush.mins.as_vec3(),
-            maxs: brush.maxs.as_vec3(),
+            mins: self.mins,
+            maxs: self.maxs,
             tangent,
         })
     }
+}
 
+impl Pool {
     pub(crate) fn issue(self, message: impl Into<String>) -> SceneIssue {
-        SceneIssue::effect(SceneIssue::Surface {
-            face: self.face,
-            message: message.into(),
-        })
+        SceneIssue::effect(SceneIssue::surface(
+            self.face,
+            self.reference,
+            message.into(),
+        ))
     }
 
     pub(crate) fn captures(

@@ -5,6 +5,7 @@ use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
 use crate::InstanceReferenceWindow;
+use compiler::instances::REPLACEMENT_KEYS;
 use session::instance_collapse::Scope;
 use session::instance_reference::Changes;
 
@@ -44,6 +45,7 @@ fn collapse_summary(report: &serde_json::Value) -> String {
         ("terrain_patches", "Terrain patches"),
         ("brush_models", "Stationary brush models"),
         ("static_props", "Static props"),
+        ("runtime_props", "Runtime props"),
         ("point_lights", "Point lights"),
         ("spot_lights", "Spot lights"),
         ("environment_lights", "Sun lights"),
@@ -144,7 +146,30 @@ impl Controller {
 
     fn present(&self, report: &serde_json::Value) {
         self.window.set_collapse_active(false);
-        self.token.set(report["token"].as_u64());
+        let previous_token = self.token.replace(report["token"].as_u64());
+        let replacements = REPLACEMENT_KEYS.map(|key| {
+            SharedString::from(report["replacements"][key].as_str().unwrap_or_default())
+        });
+        let used = replacements
+            .iter()
+            .filter(|value| !value.trim().is_empty())
+            .count();
+        self.window
+            .set_parameter_summary(crate::count::count(used, "slot in use", "slots in use").into());
+        if previous_token != self.token.get() {
+            self.window.set_parameters_open(used > 0);
+        }
+        let rows = self.window.get_replacements();
+        if rows.row_count() != replacements.len() {
+            self.window
+                .set_replacements(ModelRc::new(VecModel::from(Vec::from(replacements))));
+        } else {
+            for (index, value) in replacements.into_iter().enumerate() {
+                if rows.row_data(index).as_ref() != Some(&value) {
+                    rows.set_row_data(index, value);
+                }
+            }
+        }
         let owned = report["owner"].as_str() == Some(Actor::User.label());
         self.window.set_owned(owned);
         self.window
@@ -377,32 +402,36 @@ impl Controller {
     }
 
     fn edited(&self, field: i32) {
+        let mut changes = Changes::default();
+        match field {
+            0 => changes.file = Some(self.window.get_file().into()),
+            1 => {
+                changes.origin = Some(format!(
+                    "{} {} {}",
+                    self.window.get_origin_x(),
+                    self.window.get_origin_y(),
+                    self.window.get_origin_z()
+                ))
+            }
+            2 => {
+                changes.angles = Some(format!(
+                    "{} {} {}",
+                    self.window.get_pitch(),
+                    self.window.get_yaw(),
+                    self.window.get_roll()
+                ))
+            }
+            _ => return,
+        }
+        self.update(changes);
+    }
+
+    fn update(&self, changes: Changes) {
         self.with_shared(true, |shared| {
             self.edits.set(self.edits.get().wrapping_add(1));
             let Some(token) = self.token.get() else {
                 return;
             };
-            let mut changes = Changes::default();
-            match field {
-                0 => changes.file = Some(self.window.get_file().into()),
-                1 => {
-                    changes.origin = Some(format!(
-                        "{} {} {}",
-                        self.window.get_origin_x(),
-                        self.window.get_origin_y(),
-                        self.window.get_origin_z()
-                    ))
-                }
-                2 => {
-                    changes.angles = Some(format!(
-                        "{} {} {}",
-                        self.window.get_pitch(),
-                        self.window.get_yaw(),
-                        self.window.get_roll()
-                    ))
-                }
-                _ => return,
-            }
             let result = lock(shared).update_instance_reference(Actor::User, token, changes);
             match result {
                 Ok(report) => {
@@ -609,6 +638,19 @@ impl Controller {
             move |field| {
                 if let Some(controller) = weak.upgrade() {
                     controller.edited(field);
+                }
+            }
+        });
+        controller.window.on_replacement_edited({
+            let weak = Rc::downgrade(&controller);
+            move |index, value| {
+                if let Some(controller) = weak.upgrade()
+                    && let Some(&key) = REPLACEMENT_KEYS.get(index as usize)
+                {
+                    controller.update(Changes {
+                        replacements: BTreeMap::from([(key.to_owned(), value.into())]),
+                        ..Changes::default()
+                    });
                 }
             }
         });

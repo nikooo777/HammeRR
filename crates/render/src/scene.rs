@@ -28,6 +28,7 @@ pub(crate) mod water;
 pub(crate) mod terrain;
 pub use map_core::displacement::surface::TerrainOverride as TerrainNormalOverride;
 pub use projected_overlays::{Draft as OverlayDraft, Preview as OverlayPreview};
+pub use water::PoolShape;
 
 const HELPER_SEGMENTS: usize = 16;
 
@@ -50,12 +51,18 @@ enum NormalReceiver {
     Model,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SolidOwner {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolidOwner {
     World,
     Detail,
     Entity,
-    VisibilityHelper,
+    VisibilityHelper(&'static str),
+}
+
+impl SolidOwner {
+    fn structural(self) -> bool {
+        matches!(self, Self::World | Self::Detail)
+    }
 }
 
 /// Hammer's color for entities whose editor block has none.
@@ -234,6 +241,16 @@ pub enum SceneIssue {
 }
 
 impl SceneIssue {
+    fn surface(face: FaceId, reference: Option<(u32, u32)>, message: String) -> Self {
+        match reference {
+            Some((owner, side)) => Self::Instance {
+                owner,
+                message: format!("Child side {side}: {message}"),
+            },
+            None => Self::Surface { face, message },
+        }
+    }
+
     pub fn effect(issue: SceneIssue) -> Self {
         Self::Effect(Box::new(issue))
     }
@@ -724,7 +741,6 @@ impl Builder<'_> {
     }
 
     fn add_solid(&mut self, solid: &Solid, selected: bool, owner: SolidOwner) {
-        let terrain_owner_supported = matches!(owner, SolidOwner::World | SolidOwner::Detail);
         if let Some(issues) = self.terrain_issues.remove(&solid.id) {
             for issue in issues {
                 self.issues.push(SceneIssue::Terrain(issue));
@@ -780,7 +796,13 @@ impl Builder<'_> {
                     crate::materials::water::Layer::Absent
                 )
             {
-                self.record_water(solid, &brush, face, material, owner);
+                self.record_water(
+                    id,
+                    side,
+                    &face.vertices,
+                    material,
+                    PoolShape::from_brush(solid, &brush, owner),
+                );
             }
             if !self.authored_surfaces && !self.library.get(material).sky {
                 if selected {
@@ -824,7 +846,7 @@ impl Builder<'_> {
                         &displacement.normals,
                         &triangles,
                         tint,
-                        (id, side, face.plane.normal, terrain_owner_supported),
+                        (id, side, face.plane.normal, owner.structural()),
                     );
                     self.push_displacement_wire(&displacement.mesh, &triangles, tool);
                     if selected {
@@ -877,13 +899,7 @@ impl Builder<'_> {
     }
 
     fn surface_issue(&self, face: FaceId, message: String) -> SceneIssue {
-        match self.reference_side {
-            Some((owner, side)) => SceneIssue::Instance {
-                owner,
-                message: format!("Child side {side}: {message}"),
-            },
-            None => SceneIssue::Surface { face, message },
-        }
+        SceneIssue::surface(face, self.reference_side, message)
     }
 
     fn surface_label(&self, face: FaceId) -> String {
@@ -920,11 +936,6 @@ impl Builder<'_> {
         self.reference_budget = layer.remaining;
         for brush in &layer.brushes {
             let tint = self.surface_tint(selected.contains(&ObjectId::Entity(brush.owner)));
-            let owner = if brush.visibility_helper.is_some() {
-                SolidOwner::VisibilityHelper
-            } else {
-                SolidOwner::Entity
-            };
             for face in &brush.faces {
                 let side = &face.side;
                 self.reference_side = Some((brush.owner, face.original_side));
@@ -940,18 +951,16 @@ impl Builder<'_> {
                     );
                 }
                 if !matches!(info.water, crate::materials::water::Layer::Absent) {
-                    self.issues.push(SceneIssue::effect(self.surface_issue(
-                        id,
-                        format!(
-                            "{}: Water refraction requires a root world brush",
-                            side.material
-                        ),
-                    )));
+                    let points = match &face.surface {
+                        Surface::Polygon(points) => points,
+                        Surface::Terrain(patch) => &patch.mesh.base_positions,
+                    };
+                    self.record_water(id, side, points, material, brush.pool);
                 }
                 match &face.surface {
                     Surface::Polygon(points) => {
                         self.add_polygon(
-                            (id, side, owner),
+                            (id, side, brush.kind),
                             points,
                             face.normal,
                             &side.material,
@@ -967,7 +976,7 @@ impl Builder<'_> {
                             &patch.normals,
                             &patch.triangles,
                             tint,
-                            (id, side, face.normal, true),
+                            (id, side, face.normal, brush.kind.structural()),
                         );
                     }
                 }
@@ -978,33 +987,28 @@ impl Builder<'_> {
 
     fn record_water(
         &mut self,
-        solid: &Solid,
-        brush: &BrushGeometry,
-        face: &map_core::brush::Face,
+        id: FaceId,
+        side: &source_formats::vmf::Side,
+        points: &[DVec3],
         material: MaterialId,
-        owner: SolidOwner,
+        shape: Result<PoolShape, &'static str>,
     ) {
         use crate::materials::water::Layer;
 
-        let side = &solid.sides[face.side];
-        let id = FaceId {
-            solid: solid.id,
-            side: side.id,
-        };
         if self.water_face.replace(id).is_some() {
             let reason = "Water refraction supports one visible world-pool top";
             if let Some(pool) = self.water.take() {
                 self.issues.push(pool.issue(reason));
             }
-            self.issues.push(SceneIssue::effect(SceneIssue::Surface {
-                face: id,
-                message: reason.into(),
-            }));
+            self.issues
+                .push(SceneIssue::effect(self.surface_issue(id, reason.into())));
             return;
         }
         let result = (|| {
-            if owner != SolidOwner::World
-                || self.overlays.iter().any(|overlay| overlay.source == id)
+            let shape = shape?;
+            if shape.face != id
+                || self.reference_side.is_none()
+                    && self.overlays.iter().any(|overlay| overlay.source == id)
             {
                 return Err(
                     "Water refraction needs an unmodified structural-world brush top".into(),
@@ -1020,17 +1024,19 @@ impl Builder<'_> {
             if [info.width, info.height] != asset.texel_size {
                 return Err("Water display and normal texture dimensions differ".into());
             }
-            map_core::surface::validate_projection(side, face.plane.normal, &face.vertices)
-                .and_then(|()| map_core::surface::validate_lightmap_scale(side.lightmap_scale))
-                .map_err(|error| error.to_string())?;
-            water::Pool::from_brush(solid, brush, face, material, asset.texel_size)
+            shape.prepare(
+                side,
+                points,
+                material,
+                asset.texel_size,
+                self.reference_side,
+            )
         })();
         match result {
             Ok(pool) => self.water = Some(pool),
-            Err(message) => self.issues.push(SceneIssue::effect(SceneIssue::Surface {
-                face: id,
-                message: format!("{}: {message}", side.material),
-            })),
+            Err(message) => self.issues.push(SceneIssue::effect(
+                self.surface_issue(id, format!("{}: {message}", side.material)),
+            )),
         }
     }
 
@@ -1082,8 +1088,8 @@ impl Builder<'_> {
         if !self.admit_surface(face, side, normal, points) {
             return;
         }
-        let structural = matches!(owner, SolidOwner::World | SolidOwner::Detail);
-        let helper = owner == SolidOwner::VisibilityHelper;
+        let structural = owner.structural();
+        let helper = matches!(owner, SolidOwner::VisibilityHelper(_));
         let material = self.material(name);
         let emission = self.surface_emission(material, face, true);
         let info = self.library.get(material);
@@ -1128,7 +1134,7 @@ impl Builder<'_> {
         }
         let mut tangent = self
             .water
-            .filter(|pool| pool.face == face)
+            .filter(|pool| pool.face == face && pool.reference == self.reference_side)
             .map_or([0.0; 4], |pool| pool.tangent);
         let water_capture = if structural { WATER_CAPTURE_BRUSH } else { 0 };
         if self.normal_maps.active && !tool && !helper {
@@ -1193,10 +1199,7 @@ impl Builder<'_> {
         if selected {
             self.selection_loop(points.iter().map(|point| point.as_vec3()));
         }
-        if !helper
-            && (structural || self.reference_side.is_some())
-            && let Some(target) = self.projection_target(side.id, tool)
-        {
+        if structural && let Some(target) = self.projection_target(side.id, tool) {
             self.projections
                 .flat(target, points, normal, self.library.get(material));
         }
@@ -1551,17 +1554,27 @@ impl Builder<'_> {
                 })
                 .unwrap_or(DEFAULT_ENTITY_COLOR)
         };
-        let material = self.material_editor();
         let (mins, maxs) = helper
             .and_then(|helper| helper.world_bounds(entity))
             .unwrap_or_else(|| map_core::query::point_entity_bounds(origin));
-        let center = ((mins + maxs) * 0.5).as_vec3();
-        let half = ((maxs - mins) * 0.5).as_vec3();
         let icon = icon.filter(|icon| icon.asset.material.is_some()).cloned();
         if let Some(icon) = &icon {
             self.displayed_icons.push(icon.clone());
         }
         let resource_guide = icon.is_some() || model_guide || !self.entity_helpers && !diagnostic;
+        self.add_point_box((mins, maxs), [r, g, b], selected, resource_guide);
+    }
+
+    fn add_point_box(
+        &mut self,
+        (mins, maxs): (DVec3, DVec3),
+        [r, g, b]: [u8; 3],
+        selected: bool,
+        resource_guide: bool,
+    ) {
+        let material = self.material_editor();
+        let center = ((mins + maxs) * 0.5).as_vec3();
+        let half = ((maxs - mins) * 0.5).as_vec3();
         if resource_guide {
             self.helper_bounds.extend([mins.as_vec3(), maxs.as_vec3()]);
         }
@@ -2772,7 +2785,17 @@ impl SceneMesh {
             builder.add_reference_surfaces(layer, selected);
         }
         for instance in reference_models {
-            builder.add_model(instance, selected.contains(&instance.id));
+            let selected = selected.contains(&instance.id);
+            if instance.has_geometry() {
+                builder.add_model(instance, selected);
+            } else {
+                builder.add_point_box(
+                    instance.bounds(),
+                    DEFAULT_ENTITY_COLOR,
+                    selected,
+                    !builder.entity_helpers,
+                );
+            }
         }
         builder.textured = false;
         let (mins, maxs) = builder

@@ -4,7 +4,7 @@ import { FieldRow, SectionHeader, VectorRow } from "kit.slint";
 
 export component InstanceReferenceWindow inherits Window {
     preferred-width: 640px;
-    preferred-height: 520px;
+    preferred-height: 620px;
     min-width: 520px;
     min-height: 420px;
     default-font-size: Theme.font;
@@ -24,6 +24,9 @@ export component InstanceReferenceWindow inherits Window {
     in property <string> message;
     in property <string> raw-origin;
     in property <string> raw-angles;
+    in property <[string]> replacements;
+    in property <string> parameter-summary;
+    in-out property <bool> parameters-open;
     in-out property <string> file;
     in-out property <string> origin-x;
     in-out property <string> origin-y;
@@ -32,6 +35,7 @@ export component InstanceReferenceWindow inherits Window {
     in-out property <string> yaw;
     in-out property <string> roll;
     callback edited(int);
+    callback replacement-edited(int, string);
     callback browse();
     callback check-file();
     callback review();
@@ -83,7 +87,42 @@ export component InstanceReferenceWindow inherits Window {
                         if root.shared-form: Button { text: root.collapse-active ? "Review collapse" : "Review shared form"; clicked => { root.review(); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
-                    if root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
+                    if !root.collapse-active: SectionHeader {
+                        inset: false; text: "Parameters"; detail: root.parameter-summary;
+                        expanded <=> root.parameters-open;
+                    }
+                    if !root.collapse-active && root.parameters-open: VerticalLayout {
+                        spacing: Theme.space;
+                        Text {
+                            text: "Enter a name and value, e.g. $Style 10. In a nested reference, use $Style $ParentStyle to pass a value from its parent.";
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                        for replacement[index] in root.replacements: FieldRow {
+                            inset: false; label-width: root.field-label-width;
+                            label: "replace" + (index < 9 ? "0" : "") + (index + 1);
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                enabled: root.owned;
+                                accessible-label: parent.label;
+                                placeholder-text: "$Name value";
+                                property <string> stored: replacement;
+                                text: self.stored;
+                                changed stored => { self.text = self.stored; }
+                                edited(value) => {
+                                    root.replacement-edited(index, value);
+                                    if self.text != root.replacements[index] { self.text = root.replacements[index]; }
+                                }
+                            }
+                            Button {
+                                text: "Clear";
+                                accessible-label: "Clear " + parent.label;
+                                enabled: root.owned && replacement != "";
+                                clicked => { root.replacement-edited(index, ""); }
+                            }
+                        }
+                    }
+                    if root.collapse-active && root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
                     if root.edit-mode || root.collapse-active: FieldRow {
                         inset: false; label: "Collapse"; label-width: root.field-label-width;
                         ComboBox { model: ["All visible references", "Selected references"]; current-index <=> root.collapse-scope; enabled: root.can-collapse && !root.collapse-active; accessible-label: "Collapse scope"; horizontal-stretch: 1; }
@@ -97,7 +136,21 @@ export component InstanceReferenceWindow inherits Window {
                     SectionHeader { inset: false; text: root.collapse-active ? "Reviewed contents" : "Instance contents"; collapsible: false; }
                     if root.contents != "": Text { text: root.contents; color: Theme.text-muted; wrap: word-wrap; }
                     Text { text: root.collapse-active ? "Copies the contents into this map as normal objects and removes the instance. The child file stays the same. You can undo it." : "Open the other map to edit its contents, or collapse to copy them into this one."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font; }
-                    if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+                    if root.collapse-active && root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+                }
+            }
+            if !root.collapse-active && (root.message != "" || root.status != ""): ScrollView {
+                content-width: self.width;
+                height: min(96px, feedback.preferred-height);
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: Theme.space-lg;
+                    feedback := Text {
+                        text: root.message == "" || root.message == root.status ? root.status
+                            : root.status == "" || root.ready ? root.message : root.status + "\n" + root.message;
+                        color: root.message != "" || !root.ready ? Theme.warning : Theme.text-muted;
+                        wrap: word-wrap;
+                    }
                 }
             }
             HorizontalLayout {

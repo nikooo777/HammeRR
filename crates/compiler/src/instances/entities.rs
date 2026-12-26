@@ -1,4 +1,5 @@
 use source_formats::bsp::LightingKind;
+use source_formats::entity_resources::ModelUse;
 
 use super::*;
 
@@ -12,6 +13,7 @@ pub(super) enum Kind {
     Fog,
     Sprite,
     StaticProp,
+    RuntimeProp,
     LightingOrigin,
     SpotlightTarget,
     PlayerSpawn,
@@ -25,6 +27,7 @@ impl Kind {
             Self::Fog => "fog controller",
             Self::Sprite => "sprite",
             Self::StaticProp => "prop",
+            Self::RuntimeProp => "runtime prop",
             Self::LightingOrigin => "lighting origin",
             Self::SpotlightTarget => "spotlight target",
             Self::PlayerSpawn => "player spawn",
@@ -43,6 +46,7 @@ pub(super) fn kind(entity: &Entity) -> Option<Kind> {
         "info_lighting" => Some(Kind::LightingOrigin),
         "info_target" => Some(Kind::SpotlightTarget),
         "info_player_terrorist" | "info_player_counterterrorist" => Some(Kind::PlayerSpawn),
+        class if ModelUse::prop(class).is_some_and(ModelUse::breakable) => Some(Kind::RuntimeProp),
         _ => None,
     }
 }
@@ -76,6 +80,7 @@ fn admit(
         Kind::LightingOrigin => return names::admit(entity),
         Kind::SpotlightTarget => return super::targets::admit(entity),
         Kind::StaticProp => return props::admit(entity, template),
+        Kind::RuntimeProp => return props::admit_runtime(entity),
         Kind::Point | Kind::Spot | Kind::Environment => {}
     }
     if !entity.solids.is_empty()
@@ -226,6 +231,7 @@ fn check_pose_parameters(entity: &Entity, kind: Kind, template: bool) -> Result<
         Kind::LightingOrigin => return names::check_point(entity),
         Kind::SpotlightTarget => return targets::check_pose(entity),
         Kind::StaticProp => return props::check_pose(entity).map(|_| ()),
+        Kind::RuntimeProp => "Child runtime prop",
         Kind::PlayerSpawn => "Child player spawn",
         Kind::Sprite => "Child sprite",
         Kind::Point | Kind::Spot | Kind::Environment => "Static child light",

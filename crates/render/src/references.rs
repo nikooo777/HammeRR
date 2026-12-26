@@ -4,7 +4,7 @@ use glam::DVec3;
 use map_core::DisplacementMesh;
 use source_formats::vmf::Side;
 
-use crate::scene::{LineVertex, Vertex};
+use crate::scene::{LineVertex, PoolShape, SolidOwner, Vertex};
 
 pub const MAX_VERTICES: usize = 262_144;
 pub const MAX_INDICES: usize = 786_432;
@@ -72,7 +72,8 @@ pub struct Overlay {
 pub struct Brush {
     pub owner: u32,
     pub solid: u32,
-    pub visibility_helper: Option<&'static str>,
+    pub kind: SolidOwner,
+    pub pool: Result<PoolShape, &'static str>,
     pub faces: Vec<Face>,
     pub vertices: Range<u32>,
     pub indices: Range<u32>,
@@ -269,7 +270,7 @@ impl crate::scene::SceneMesh {
                 }
                 index = face.indices.end;
                 edge = face.edges.end;
-                if brush.visibility_helper.is_some() && !view.tool_textures {
+                if matches!(brush.kind, SolidOwner::VisibilityHelper(_)) && !view.tool_textures {
                     let material = library.load(fs, &face.side.material);
                     if library.get(material).tool {
                         continue;

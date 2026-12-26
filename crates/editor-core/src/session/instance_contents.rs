@@ -9,7 +9,7 @@ use map_core::query::{Hit, Ray};
 use map_core::surface::FaceId;
 use map_core::{BrushGeometry, Document, ObjectId};
 use render::references::{self, Brush, Face, Mesh, Surface};
-use render::scene::{LineVertex, TerrainNormalOverride, Vertex};
+use render::scene::{LineVertex, PoolShape, SolidOwner, TerrainNormalOverride, Vertex};
 use serde_json::{Value, json};
 use source_formats::vmf::{Vmf, parse_vec3};
 
@@ -24,7 +24,7 @@ pub use edit::ChildChange;
 mod terrain;
 
 pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child func_brush and func_wall pivots and initial poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
-pub const STATIC_PROP_PREVIEW_REASON: &str = "Refresh checks static-prop sources without reading models. Enable Instance contents to load supported models for display, root-reference picking and framing. Models use the shared model cache; Reload models refreshes assets.";
+pub const PROP_PREVIEW_REASON: &str = "Enable Instance contents to load prop models. Runtime props show their authored pose. Use Reload models after asset changes.";
 pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Enable Instance contents to see light markers. Select the reference to show spotlight cones and sun direction. Map lights in Textured view shares the parent's light and sun limits.";
 pub const FOG_PREVIEW_REASON: &str = "Child fog markers select and frame with their outer reference. Child controllers cannot drive the parent's Fog preview.";
 pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str =
@@ -209,7 +209,6 @@ struct BrushRecord {
     file: String,
     child: u32,
     child_entity: Option<u32>,
-    detail: bool,
 }
 
 impl BrushRecord {
@@ -220,7 +219,7 @@ impl BrushRecord {
         if let Some(entity) = self.child_entity {
             row["child_entity"] = entity.into();
         }
-        if let Some(class) = brush.visibility_helper {
+        if let SolidOwner::VisibilityHelper(class) = brush.kind {
             row["visibility_helper"] = class.into();
         }
         row
@@ -531,6 +530,16 @@ impl Request {
             }
             let geometry = BrushGeometry::from_solid(brush.solid)
                 .map_err(|error| bounded(&error.to_string()))?;
+            let kind = if let Some((class, _)) = brush.visibility_helper {
+                SolidOwner::VisibilityHelper(class)
+            } else if brush.model.is_some() {
+                SolidOwner::Entity
+            } else if brush.detail {
+                SolidOwner::Detail
+            } else {
+                SolidOwner::World
+            };
+            let pool = PoolShape::from_brush(brush.solid, &geometry, kind);
             let has_terrain = brush
                 .solid
                 .sides
@@ -798,7 +807,8 @@ impl Request {
             let entry = Brush {
                 owner: brush.owner,
                 solid: brush.solid.id,
-                visibility_helper: brush.visibility_helper.map(|(class, _)| class),
+                kind,
+                pool,
                 faces,
                 vertices: first_vertex..mesh.vertices.len() as u32,
                 indices: first_index..mesh.indices.len() as u32,
@@ -824,7 +834,6 @@ impl Request {
                 file: brush.file.to_owned(),
                 child: brush.original,
                 child_entity,
-                detail: brush.detail,
             });
             let owner = owners
                 .iter_mut()
@@ -1484,7 +1493,7 @@ impl Session {
                     .take(MAX_ROWS)
                     .map(|(brush, record)| {
                         let mut row = record.provenance(brush);
-                        row["detail"] = record.detail.into();
+                        row["detail"] = (brush.kind == SolidOwner::Detail).into();
                         row["bounds"] = json!(record.bounds.map(|point| point.to_array()));
                         row
                     })
@@ -1533,7 +1542,7 @@ impl Session {
             "face_provenance":faces,"face_provenance_total":face_count,"face_provenance_truncated":face_count>MAX_ROWS,
             "diagnostics":ready.map(|ready|&ready.diagnostics),"diagnostics_truncated":ready.is_some_and(|ready|ready.diagnostics_truncated),
             "geometry":ready.map(|ready|json!({"vertices":ready.mesh.vertices.len(),"indices":ready.mesh.indices.len(),"line_vertices":ready.mesh.edges.len(),"triangles":ready.mesh.indices.len()/3,"cpu_bytes":ready.cpu_bytes,"gpu_bytes":ready.gpu_bytes,"parent_normal_faces":ready.terrain_normals.len(),"parent_normal_vertices":ready.terrain_normals.values().map(|value|value.normals.len()).sum::<usize>()})),
-            "policy":"read_only_brush_terrain_static_prop_point_helper_root_owner_picking",
+            "policy":"read_only_brush_terrain_prop_point_helper_root_owner_picking",
             "authoring_bounds":"ordinary_root_objects_unchanged","limits":limits(),
             "light_value_bindings":super::instance_reference::light_value_binding_scope()
         });
@@ -1584,7 +1593,10 @@ impl Session {
             });
         }
         if let Some(ready) = ready.filter(|ready| ready.stats.static_props > 0) {
-            report["static_prop_preview"] = self.instance_models_json(ready);
+            report["static_prop_preview"] = self.instance_models_json(ready, false);
+        }
+        if let Some(ready) = ready.filter(|ready| ready.stats.runtime_props > 0) {
+            report["runtime_prop_preview"] = self.instance_models_json(ready, true);
         }
         for (key, _, field, reason) in HELPER_PREVIEWS {
             if report["stats"][key].as_u64().is_some_and(|count| count > 0) {
@@ -1732,7 +1744,14 @@ impl Session {
                 .into_iter()
                 .flat_map(|geometry| &geometry.instances)
                 .filter(|instance| instance.id == ObjectId::Entity(owner.id))
-                .filter_map(|instance| instance.pick(&ray).map(|hit| hit.distance))
+                .filter_map(|instance| {
+                    if instance.has_geometry() {
+                        instance.pick(&ray).map(|hit| hit.distance)
+                    } else {
+                        let (mins, maxs) = instance.bounds();
+                        map_core::query::ray_box(&ray, mins, maxs)
+                    }
+                })
                 .chain(
                     ready
                         .points

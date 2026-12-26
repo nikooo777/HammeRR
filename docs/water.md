@@ -44,6 +44,9 @@ Use [Water transition](overlays.md#place-a-water-transition) to add a projected 
 6. Look down into the pool from above. Move the camera to see the water distort
    the submerged and reflected surfaces. Use **Reload material assets** after asset edits.
 
+For a pool in a child map, load the references and enable **Instance contents**.
+Use one pool across the parent and its visible references.
+
 The preview uses Legacy display and fixed shading. Submerged geometry requires
 plain opaque `LightmappedGeneric` world or `func_detail` brush faces. Planar
 reflections use the same surface limits above the water. HDR, underwater views,

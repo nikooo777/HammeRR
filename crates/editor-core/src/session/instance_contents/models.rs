@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use compiler::instances::{OccurrencePath, PreparedInstances, StaticPropPose};
 use render::models::{Instance, MAX_SCENE_INDICES, MAX_SCENE_VERTICES};
+use source_formats::entity_resources::ModelUse;
 use source_formats::vmf::Entity;
 
 use super::*;
@@ -17,7 +18,7 @@ pub(super) struct Prop {
 impl Prop {
     fn error(&self, error: &str) -> String {
         bounded(&format!(
-            "Static prop {} entity:{}: {error}; source {}",
+            "Prop {} entity:{}: {error}; source {}",
             self.entity
                 .properties
                 .get("model")
@@ -68,18 +69,28 @@ pub(super) fn sources(
     let mut bytes = prepared.occurrence_bytes();
     for entity in &prepared.vmf().entities {
         control.checkpoint()?;
-        let Some(poses) = prepared.static_prop_poses(entity.id) else {
+        let Some((owner, _, child)) = prepared.entity_origin(entity.id) else {
             continue;
         };
-        let (owner, _, child) = prepared
-            .entity_origin(entity.id)
-            .ok_or("Instance static-prop provenance is missing")?;
+        let Some(class) = entity.classname() else {
+            continue;
+        };
+        let poses = match ModelUse::prop(class) {
+            Some(ModelUse::Static) => prepared
+                .static_prop_poses(entity.id)
+                .filter(|poses| {
+                    !poses.is_empty() && poses.len() <= instances::MAX_EXPANSION_DEPTH + 1
+                })
+                .ok_or("Instance static prop poses are incomplete")?,
+            Some(ModelUse::Physics | ModelUse::Dynamic) => &[],
+            _ => continue,
+        };
         let occurrence = prepared
             .entity_occurrence(entity.id)
-            .ok_or("Instance static-prop occurrence is missing")?
+            .ok_or("Instance prop occurrence is missing")?
             .clone();
-        if poses.is_empty() || poses.len() > instances::MAX_EXPANSION_DEPTH + 1 || entity.hidden {
-            return Err("Instance static-prop preparation is incomplete".into());
+        if entity.hidden || !entity.solids.is_empty() {
+            return Err("Instance prop preparation is incomplete".into());
         }
         let property_bytes = entity
             .properties
@@ -90,19 +101,19 @@ pub(super) fn sources(
                     .checked_add(key.len())?
                     .checked_add(value.len())
             })
-            .ok_or("Instance static-prop property size overflow")?;
+            .ok_or("Instance prop property size overflow")?;
         bytes = bytes
             .checked_add(property_bytes)
             .and_then(|bytes| bytes.checked_add(std::mem::size_of_val(poses)))
-            .ok_or("Instance static-prop source size overflow")?;
+            .ok_or("Instance prop source size overflow")?;
         if bytes
             .checked_add((props.len() + 1) * size_of::<Prop>())
             .is_none_or(|bytes| bytes > references::MAX_CPU_BYTES - AUXILIARY_BYTES)
         {
-            return Err("Instance static-prop sources exceed the 64 MiB CPU budget".into());
+            return Err("Instance prop sources exceed the 64 MiB CPU budget".into());
         }
         reserve(&mut props, 1, instances::MAX_OBJECTS)?;
-        let mut copy = Entity::new(entity.id, "prop_static");
+        let mut copy = Entity::new(entity.id, class);
         copy.properties = entity.properties.clone();
         props.push(Prop {
             owner,
@@ -111,6 +122,13 @@ pub(super) fn sources(
             poses: poses.to_vec(),
             occurrence,
         });
+    }
+    if props.len()
+        != prepared
+            .stats()
+            .map_or(0, |stats| stats.static_props + stats.runtime_props)
+    {
+        return Err("Prepared instance props do not match the expansion".into());
     }
     if props.is_empty() {
         return Ok((props, 0));
@@ -132,7 +150,7 @@ pub(super) fn sources(
             )
         })
         .and_then(|bytes| bytes.checked_add(props.capacity() * size_of::<Prop>()))
-        .ok_or("Instance static-prop retained source size overflow")?;
+        .ok_or("Instance prop retained source size overflow")?;
     Ok((props, bytes))
 }
 
@@ -250,20 +268,21 @@ impl Session {
                     Instance::new(&prop.entity, asset)
                 })
                 .map_err(|error| prop.error(&error))?;
-            if !instance.has_geometry() {
-                return Err(prop.error("Selected model body has no drawable geometry"));
-            }
-            let vertices = instance.asset.model.vertices.len();
-            let indices = instance
-                .asset
-                .model
-                .parts_for_body(instance.body)
-                .map(|part| part.indices.len())
-                .sum::<usize>();
-            let lines = indices
-                .checked_mul(2)
-                .and_then(|lines| lines.checked_add(48))
-                .ok_or_else(|| prop.error("Model line count overflow"))?;
+            let [vertices, indices, lines] = if instance.has_geometry() {
+                let indices = instance
+                    .asset
+                    .model
+                    .parts_for_body(instance.body)
+                    .map(|part| part.indices.len())
+                    .sum::<usize>();
+                let lines = indices
+                    .checked_mul(2)
+                    .and_then(|lines| lines.checked_add(48))
+                    .ok_or_else(|| prop.error("Model line count overflow"))?;
+                [instance.asset.model.vertices.len(), indices, lines]
+            } else {
+                render::scene::point_helper_budget(&prop.entity)
+            };
             geometry.vertices = geometry
                 .vertices
                 .checked_add(vertices)
@@ -341,7 +360,7 @@ impl Session {
         }
     }
 
-    pub(super) fn instance_models_json(&self, ready: &Ready) -> Value {
+    pub(super) fn instance_models_json(&self, ready: &Ready, runtime: bool) -> Value {
         let cached = self.cached_instance_models();
         let geometry = cached
             .as_ref()
@@ -349,22 +368,29 @@ impl Session {
         let error = cached
             .as_ref()
             .and_then(|cached| cached.result.as_ref().err());
-        let rows = geometry.map(|geometry| ready.props.iter()
-            .filter(|prop| geometry.bounds.contains_key(&prop.owner))
+        let visible = ready
+            .props
+            .iter()
+            .filter(|prop| geometry.is_some_and(|g| g.bounds.contains_key(&prop.owner)));
+        let matches = |prop: &Prop| (prop.entity.classname() != Some("prop_static")) == runtime;
+        let total = visible.clone().filter(|prop| matches(prop)).count();
+        let rows = geometry.map(|geometry| visible
             .zip(&geometry.instances)
+            .filter(|(prop, _)| matches(prop))
             .take(MAX_ROWS)
             .map(|(prop, instance)| {let (low,high)=instance.bounds();json!({
                 "owner":format!("entity:{}",prop.owner),"file":prop.occurrence.steps().last().map(|step|step.file.as_str()),
-                "child_entity":prop.child,"occurrence":prop.occurrence.as_ref(),"model":instance.asset.path,
-                "origin":instance.origin.to_array(),"skin":instance.skin,"body":instance.body,
+                "child_entity":prop.child,"class":prop.entity.classname(),"occurrence":prop.occurrence.as_ref(),"model":instance.asset.path,
+                "origin":instance.origin.to_array(),"skin":instance.skin,"body":instance.body,"has_geometry":instance.has_geometry(),
                 "bounds":[low.to_array(),high.to_array()]
             })}).collect::<Vec<_>>()).unwrap_or_default();
         json!({
-            "available":geometry.is_some_and(|geometry|!geometry.instances.is_empty()),
+            "available":total > 0,
             "state":if error.is_some(){"unavailable"}else if geometry.is_some(){"ready"}else{"not_loaded"},
-            "reason":if cached.is_none(){Some(STATIC_PROP_PREVIEW_REASON)}else{None},"error":error,
-            "models":rows,"total":geometry.map_or(0,|geometry|geometry.instances.len()),
-            "truncated":geometry.is_some_and(|geometry|geometry.instances.len()>MAX_ROWS),
+            "reason":if cached.is_none(){Some(PROP_PREVIEW_REASON)}else{None},"error":error,
+            "models":rows,"total":total,
+            "truncated":total>MAX_ROWS,
+            "geometry_scope":"all_enabled_instance_models_before_working_region",
             "geometry":geometry.map(|geometry|json!({"vertices":geometry.vertices,"indices":geometry.indices,"line_vertices_bound":geometry.lines,"cpu_bytes_bound":geometry.cpu_bytes,"gpu_bytes_bound":geometry.gpu_bytes})),
             "material_policy":"authored_root_model_path","lighting_preview":true,
             "asset_currentness":"shared_model_cache_reload_models"

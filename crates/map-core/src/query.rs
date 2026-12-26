@@ -208,7 +208,7 @@ fn ray_solid(ray: &Ray, solid: &Solid) -> Option<(f64, usize)> {
     (enter >= 0.0 && enter <= exit).then_some((enter, enter_side?))
 }
 
-fn ray_box(ray: &Ray, mins: DVec3, maxs: DVec3) -> Option<f64> {
+pub fn ray_box(ray: &Ray, mins: DVec3, maxs: DVec3) -> Option<f64> {
     let inv = ray.direction.recip();
     let t0 = (mins - ray.origin) * inv;
     let t1 = (maxs - ray.origin) * inv;

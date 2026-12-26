@@ -6,7 +6,7 @@ export component InstanceContentsWindow inherits Window {
     preferred-width: 640px;
     preferred-height: 480px;
     min-width: 520px;
-    min-height: 380px;
+    min-height: 420px;
     default-font-size: Theme.font;
     title: "Instance contents - HammeRR";
     background: Theme.panel;
@@ -92,9 +92,9 @@ export component InstanceContentsWindow inherits Window {
         if root.preview-status != "": Text { text: root.preview-status; color: Theme.info; wrap: word-wrap; }
         if root.editing && !root.preview: ListFrame {
             vertical-stretch: 1;
-            min-height: 120px;
+            min-height: 64px;
             empty: root.child-rows.length == 0;
-            empty-text: "No editable brushes, detail entities, static props or nested instances.";
+            empty-text: "No editable brushes, detail entities, props or nested instances.";
             ListView {
                 for row[i] in root.child-rows: SelectableRow {
                     label: row;
@@ -147,8 +147,16 @@ export component InstanceContentsWindow inherits Window {
         }
         if !root.editing && !root.preview && (root.has-previous || root.has-next): Pager { previous: root.has-previous; next: root.has-next; label: root.page-summary; turn(step) => { if step < 0 { root.previous(); } else { root.next(); } } }
         if root.preview: Text { text: "Saving changes the shared map file, so every map that uses it changes too. Undo cannot bring it back."; color: Theme.warning; wrap: word-wrap; }
-        if root.editing && !root.preview: Text { text: "Enter X Y Z in the coordinates of the instance map. The preview updates every placement in this map."; color: Theme.text-muted; wrap: word-wrap; }
-        if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+        if root.editing && !root.preview && root.message == "": Text { text: "Use the instance map coordinates. Preview shows all placements."; color: Theme.text-muted; wrap: word-wrap; }
+        if root.message != "": ScrollView {
+            content-width: self.width;
+            height: min(48px, feedback.preferred-height);
+            VerticalLayout {
+                alignment: start;
+                padding-right: Theme.space-lg;
+                feedback := Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+            }
+        }
         HorizontalLayout {
             spacing: Theme.space;
             Button { text: "Close"; clicked => { root.close-dialog(); } }

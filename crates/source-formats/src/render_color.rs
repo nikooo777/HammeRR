@@ -324,7 +324,7 @@ pub fn rgb(value: Option<&str>) -> io::Result<[u8; 3]> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            "Model tint needs three integer RGB channels from 0 to 255; an optional fourth component does not set model opacity",
+            "Model tint needs three integer RGB channels from 0 to 255; an optional nonnegative fourth number does not set model opacity",
         )
     };
     let mut components = value.split_whitespace();
@@ -336,8 +336,12 @@ pub fn rgb(value: Option<&str>) -> io::Result<[u8; 3]> {
             .parse()
             .map_err(|_| invalid())?;
     }
-    components.next();
-    if components.next().is_some() {
+    if let Some(extra) = components.next()
+        && (!extra
+            .parse::<f64>()
+            .is_ok_and(|v| v.is_finite() && v >= 0.0)
+            || components.next().is_some())
+    {
         return Err(invalid());
     }
     Ok(color)

@@ -7,19 +7,28 @@ Place or edit a reference to a saved child VMF.
 1. Save the parent map.
 2. Put the child VMF inside the parent's directory tree.
 3. Click **Instance reference…**.
-4. Enter **VMF reference**, or use **Browse…**.
+4. Enter **Map file**, or use **Browse…**.
 5. Set **Position** and **Rotation**.
-6. Optionally click **Check file**.
+6. If the child uses parameters, open **Parameters**. Enter each name and value in one slot.
 7. Click **Create**.
 
 For an existing helper, use **Edit instance reference…**, then **Apply**.
 Use **Instance contents… → Load contents** to resolve and inspect the child.
-The file check confirms presence only; it does not validate child contents.
+**Check file** checks the path. **Load contents** checks the child and the values for each placement.
+
+## Set values for one placement
+
+1. Select the reference. Open **Edit instance reference… → Parameters**.
+2. In an unused slot from **replace01** to **replace10**, enter a name, a space and a value. For example, enter `$Tint 240 198 90` for a prop with `rendercolor` set to `$Tint`.
+3. Click **Apply**. Load the contents again.
+
+Use **Clear** to remove one slot. Each used name needs one value.
+See [fields you can bind](instances.md#entity-values-per-reference).
 
 ## Forward light values through nested references
 
 1. In the leaf map, use **Advanced properties** to set a supported light field, such as `_light`, to `$Lamp`. Save the leaf.
-2. Open the map containing that leaf's `func_instance`. Set **Property key** to an unused `replace01`–`replace10` slot and **Value** to `$Lamp $RoomLight`, then press Enter and save.
+2. Open the map containing that leaf's `func_instance`. Open **Edit instance reference… → Parameters**. Enter `$Lamp $RoomLight` in an unused slot. Click **Apply** and save.
 3. In the next containing map, select its reference and set an unused replacement slot to `$RoomLight 255 220 180 400`.
 4. Save the root map, then use **Instance contents… → Load contents** or compile.
 
@@ -29,7 +38,7 @@ The root supplies literals. Up to four helper levels and ten replacement slots p
 
 The forwarding operand must be exactly one whole `$identifier`, without surrounding spaces or embedded text. The final `$name literal` field must fit 512 bytes, including its local name and separating space.
 Missing, duplicate or unused declarations fail. Passing a value into an unused descendant slot still fails, and invalid field values fail before compile-region filtering.
-Use the same steps for [static props](instances.md#static-props-per-reference).
+Use the same steps for [static](instances.md#static-props-per-reference) or [runtime props](instances.md#runtime-props-per-reference).
 For example, pass `$Finish $RoomFinish` to the child and `$RoomFinish 1` to its parent.
 You can also [bind brush materials](instances.md#brush-materials-per-reference).
 Keep file paths literal. You can [bind a nested name and style](instances.md#names-and-parameters).
@@ -139,7 +148,7 @@ Only the immediately containing reference supplies the value; use [explicit forw
 - Absolute paths, traversal, child symlinks and self-reference aliases reject.
 - Nested references resolve from the saved root directory, not each child's directory.
 - Position must fit ±16384; rotation must be finite at native precision.
-- The form edits file, origin and angles. Unsupported imported fields can block Apply.
+- The form edits the file, position, rotation and parameters. Unsupported imported fields can block Apply.
 - No automatic file copying, path search, extension inference or child-content editing.
 - Source changes stale the form. **Cancel** discards only the owned form.
 

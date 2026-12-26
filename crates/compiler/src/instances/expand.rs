@@ -1520,6 +1520,7 @@ impl<'a> Expansion<'a> {
             entities::Kind::Environment => self.stats.environment_lights += 1,
             entities::Kind::Fog => self.stats.fog_controllers += 1,
             entities::Kind::Sprite => self.stats.sprites += 1,
+            entities::Kind::RuntimeProp => self.stats.runtime_props += 1,
             entities::Kind::LightingOrigin => self.stats.lighting_origins += 1,
             entities::Kind::SpotlightTarget => self.stats.spotlight_targets += 1,
             entities::Kind::PlayerSpawn => self.stats.player_spawns += 1,

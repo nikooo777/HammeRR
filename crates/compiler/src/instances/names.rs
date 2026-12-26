@@ -305,7 +305,9 @@ impl Plan {
     ) -> Result<(), NameError> {
         use entities::Kind;
         let key = match kind {
-            Kind::LightingOrigin | Kind::SpotlightTarget | Kind::Sprite => "targetname",
+            Kind::LightingOrigin | Kind::SpotlightTarget | Kind::Sprite | Kind::RuntimeProp => {
+                "targetname"
+            }
             Kind::Spot => "target",
             Kind::StaticProp => "lightingorigin",
             _ => return Ok(()),

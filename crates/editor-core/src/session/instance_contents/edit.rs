@@ -77,7 +77,10 @@ fn editable_objects(vmf: &Vmf) -> impl Iterator<Item = ObjectId> + '_ {
                 && (map_core::brush::is_detail(entity)
                     || entity.classname().is_some_and(|class| {
                         class.eq_ignore_ascii_case("func_instance")
-                            || class.eq_ignore_ascii_case("prop_static")
+                            || source_formats::entity_resources::ModelUse::prop(
+                                &class.to_ascii_lowercase(),
+                            )
+                            .is_some()
                     }))
         })
         .map(|entity| ObjectId::Entity(entity.id));
@@ -125,7 +128,7 @@ impl ChildChange {
         for &id in ids {
             if !available.contains(&id) {
                 return Err(format!(
-                    "Cannot edit {id} here. Select a visible child brush, whole detail, static prop or nested reference"
+                    "Cannot edit {id} here. Select a visible child brush, whole detail, prop or nested reference"
                 ));
             }
             if matches!(self, Self::Scale { .. })

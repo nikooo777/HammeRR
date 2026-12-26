@@ -768,14 +768,13 @@ impl GpuScene {
         } else if view.tool_textures {
             Some("Turn off Tool textures to preview water refraction")
         } else if view.lighting_preview
-            || view.instance_contents
             || view.sky3d_preview
             || view.rope_preview
             || crate::fog::for_color(view.fog, camera, view.surface).is_some()
             || crate::fog::far_z(view.fog, camera).is_some()
         {
             Some(
-                "Water refraction requires fixed shading without world fog, instance, rope or 3D sky previews",
+                "Water refraction requires fixed shading without world fog, rope or 3D sky previews",
             )
         } else {
             let near_half_height = (camera.fov_y_degrees.to_radians() * 0.5).tan() * NATIVE_NEAR;

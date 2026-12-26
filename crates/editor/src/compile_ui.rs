@@ -83,6 +83,22 @@ fn admitted(
 }
 
 pub(crate) fn append_instance_helpers(summary: &mut String, stats: &serde_json::Value) {
+    let mut has_props = false;
+    for (key, label) in [
+        ("static_props", "static props"),
+        ("runtime_props", "runtime props"),
+    ] {
+        if let Some(n) = stats[key].as_u64().filter(|&count| count > 0) {
+            summary.push_str(&format!(
+                "\nExpanded {label}: {n} · before compile-region filtering"
+            ));
+            has_props = true;
+        }
+    }
+    if has_props {
+        summary.push('\n');
+        summary.push_str(editor_core::session::instance_contents::PROP_PREVIEW_REASON);
+    }
     for (key, label, _, reason) in editor_core::session::instance_contents::HELPER_PREVIEWS {
         if let Some(n) = stats[key].as_u64().filter(|&count| count > 0) {
             summary.push_str(&format!(
@@ -1296,12 +1312,6 @@ impl Controller {
                 if let Some(origins) = stats["consumed_origin_brushes"].as_u64().filter(|&count| count > 0) {
                     summary.push_str(&format!(
                         "\nConsumed child origin brushes: {origins} · expanded before compile-region filtering"
-                    ));
-                }
-                if let Some(props) = stats["static_props"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nExpanded static props: {props} · before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::STATIC_PROP_PREVIEW_REASON
                     ));
                 }
                 append_instance_helpers(&mut summary, stats);

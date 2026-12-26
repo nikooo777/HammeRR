@@ -66,6 +66,7 @@ fn search_terms(id: &str) -> &'static str {
         "browse-particle" => "browse browser effect",
         "preferences" => "settings options",
         "world-settings" => "map properties skybox worldspawn",
+        "pool-settings" => "water slime liquid current pressure damping physics brush",
         "textures" => "uv offset scale rotation align justify fit lightmap material",
         "face-textures" => "wrap connected sample paint random offsets uv atlas pack",
         "place-overlay" => "decal poster sign graffiti picture stain",

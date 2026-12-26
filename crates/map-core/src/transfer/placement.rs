@@ -1,15 +1,14 @@
 use super::*;
 
-pub(crate) fn placement_solid(solid: &Solid) -> std::result::Result<(), EditError> {
+pub(crate) fn placement_solid(solid: &Solid, world: bool) -> std::result::Result<(), EditError> {
+    crate::liquid::validate_brush_metadata(solid, world).map_err(invalid)?;
     let precise = solid
         .sides
         .iter()
         .map(|side| side.precise_vertices())
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| invalid(error.to_string()))?;
-    if !solid.extra_properties.0.is_empty()
-        || !solid.extra.is_empty()
-        || precise.iter().flatten().any(|ring| ring.has_opaque_fields)
+    if precise.iter().flatten().any(|ring| ring.has_opaque_fields)
         || solid.sides.iter().any(|side| {
             !side.extra_properties.0.is_empty()
                 || side
@@ -105,7 +104,7 @@ pub(crate) fn placement_entity_scale(
         }
     }
     for solid in &entity.solids {
-        placement_solid(solid)?;
+        placement_solid(solid, false)?;
     }
     scaled_model(entity, scale)
 }
@@ -198,7 +197,7 @@ impl Payload {
         let mut model_scales = Vec::new();
         if affine {
             for solid in &self.document.vmf().world.solids {
-                placement_solid(solid)?;
+                placement_solid(solid, true)?;
             }
             for entity in &self.document.vmf().entities {
                 if let Some(value) = placement_entity_scale(entity, catalog, transform.scale)? {

@@ -69,9 +69,10 @@ pub struct ConnectionBatchTokenArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PropertyTargetArgs {
-    /// World settings when true. Otherwise use entity IDs or the selection.
+    /// World settings when true. Otherwise use entities or a single water or slime brush.
     #[serde(default)]
     pub world: bool,
+    /// Entity IDs or one solid:ID for pool settings. Omit to use the selection.
     pub ids: Option<Vec<String>>,
     /// Optional guards from get_property_inspector or get_object_report.
     pub generation: Option<u64>,
@@ -91,20 +92,16 @@ impl PropertyTargetArgs {
         }
         if self.world {
             if self.ids.is_some() {
-                return Err("Use world or entity IDs, not both".into());
+                return Err("Choose either world settings or object IDs.".into());
             }
             return Ok(PropertyTarget::World);
         }
-        let ids = ids_or_selection(session, self.ids.as_deref())?
-            .into_iter()
-            .map(|id| match id {
-                ObjectId::Entity(id) => Ok(id),
-                _ => {
-                    Err("Property batches require entities; use world=true for map settings".into())
-                }
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok(PropertyTarget::Entities(ids))
+        let ids = object_ids_or_selection(session, self.ids.as_deref())?;
+        let target = PropertyTarget::for_objects(&ids)?;
+        if self.ids.is_some() && !matches!(target, PropertyTarget::Pool(_)) {
+            session.require_root_objects(&ids)?;
+        }
+        Ok(target)
     }
 }
 

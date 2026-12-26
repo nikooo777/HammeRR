@@ -780,16 +780,8 @@ pub(super) fn show_properties_window(app: &AppWindow, ui: &SharedUi, world: bool
     let target = if world {
         session::PropertyTarget::World
     } else {
-        let ids = session
-            .selected_ids()
-            .into_iter()
-            .map(|id| match id {
-                ObjectId::Entity(id) => Ok(id),
-                _ => Err("Select entities to edit their common properties."),
-            })
-            .collect::<Result<Vec<_>, _>>();
-        match ids {
-            Ok(ids) => session::PropertyTarget::Entities(ids),
+        match session::PropertyTarget::for_objects(&session.selected_ids()) {
+            Ok(target) => target,
             Err(error) => {
                 app.set_message(error.into());
                 return;

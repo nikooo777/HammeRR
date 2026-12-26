@@ -85,12 +85,11 @@ pub use lighting::emission::{
     validate_material_emission_native_direct,
 };
 pub use lighting::load_prop_vertex_material;
-pub use physics::current::{
-    MAX_WATER_CURRENT_SPEED, MAX_WATER_CURRENT_VALUE_BYTES, WATER_CURRENT_COMPONENTS,
-    WATER_CURRENT_VELOCITY_KEY, validate_water_current_velocity,
-};
-pub use physics::damping::{
-    DEFAULT_WATER_DAMPING, MAX_WATER_DAMPING, MAX_WATER_DAMPING_VALUE_BYTES, WATER_DAMPING_KEY,
+pub use map::validate_pool_brush;
+pub use map_core::liquid::{
+    DEFAULT_WATER_DAMPING, MAX_WATER_CURRENT_SPEED, MAX_WATER_CURRENT_VALUE_BYTES,
+    MAX_WATER_DAMPING, MAX_WATER_DAMPING_VALUE_BYTES, WATER_CURRENT_COMPONENTS,
+    WATER_CURRENT_VELOCITY_KEY, WATER_DAMPING_KEY, validate_water_current_velocity,
     validate_water_damping,
 };
 pub use portals::Leak;
@@ -1216,8 +1215,7 @@ fn build(
     let mut face_origins = face_origins::FaceOrigins::prepare(vmf, prepared_instances);
     options.validate()?;
     let emission_file = lighting::emission::file(&vmf.world.properties)?;
-    let water_current = physics::current::from_world(vmf, options.physics)?;
-    let water_damping = physics::damping::from_world(vmf, options.physics)?;
+
     control.advance(Stage::Loading)?;
     for entity in &vmf.entities {
         control.checkpoint()?;
@@ -1371,8 +1369,6 @@ fn build(
             liquid_cuts: Some(&prepared.liquid_cuts),
         },
     )?;
-    map.water_current = water_current;
-    map.water_damping = water_damping;
     if !output.report.has_errors() {
         if let Some(sources) = &material_sources {
             vscripts::capture(vmf, &map.entities, fs, sources, &mut output.report, control)?;
@@ -1523,8 +1519,7 @@ fn build(
     if options.lighting.performs_lighting() {
         output.stats.switchable_light_groups = lighting::styles::prepare(&mut map, control)?;
     }
-    physics::current::admit_map(&map, control)?;
-    physics::damping::admit_map(&map, control)?;
+    map.liquid = physics::liquid::Controls::prepare(&map, vmf, options.physics, control)?;
     let neighbors = map.connect_terrain(&mut output.report, control)?;
     output.stats.displacement_neighbor_pairs = neighbors.pairs;
     output.stats.displacement_corner_neighbor_pairs = neighbors.corner_pairs;

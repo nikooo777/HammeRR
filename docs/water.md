@@ -112,22 +112,23 @@ Steam must be running. Original inputs must remain unchanged until the build fin
 Without paired capture, runtime `env_cubemap` liquid packing fails explicitly.
 Water bottom and underwater-overlay dependencies must use explicit named static LDR/HDR envmaps throughout their graphs. Runtime dependencies below the applied surface material, omitted Water envmaps and material cycles remain unsupported. Water materials with runtime envmaps require an absent or zero `$envmapframe`; their scalar Patch chains cannot edit a key in multiple materials. The build retains every original declared resource, including textures and named cube pairs overridden by a Patch.
 
-## Steady physical current
+## Set current and damping
 
-1. Open **World settings…**.
-2. Find **Liquid current · world units/s**.
-3. Set **X**, **Y** and **Z**.
-4. Click **Apply properties**.
+1. To set the whole map, open **Map → World settings…**.
+   To change one pool, select its world brush and open **Map → Pool settings…**.
+2. Set **Liquid current** along world **X**, **Y** and **Z** in units per second.
+   The maximum speed is 128. The default is zero.
+3. Set **Liquid pressure damping** from 0 to 0.01. The default is 0.01.
+4. Click **Apply properties** or **Apply pool settings**.
 5. Compile with **CS:S engine physics**.
 
-The vector length must not exceed 128 units/s. It applies uniformly to eligible physical objects in water and slime, not player movement.
-Use **Remove override** to restore the absent setting.
+These settings affect floating physics objects. They do not push players.
+Each field inherits its world value until you edit it. Zero is an explicit
+value. Click **Remove override** beside a field to inherit it again.
 
-## Liquid pressure damping
-
-Set **Liquid pressure damping** in **World settings…**, then click **Apply properties**.
-The coefficient is 0–0.01 and applies uniformly to eligible water and slime with engine physics.
-Use **Remove override** to restore the absent setting.
+For a pool made of joined brushes with the same liquid, level and surface
+material, use the same effective values on each brush. Separate pools can
+use different values even if they have the same level and material.
 
 ## Stationary invisible water
 
@@ -158,11 +159,14 @@ Movement, parenting and rendered surfaces are unsupported.
   Use separate or overlapping boxes to cut one pool. Each part needs open
   liquid space. Keep each [overlay or water transition](overlays.md)
   on exposed faces. It can cross a seam but cannot cross a gap.
-- Exposed vertical sides and negative-Z bottoms can generate inward surfaces from their own bottom materials.
-- Sloped liquid tops, sloped inward Water surfaces and detail/model liquids remain unsupported.
+- For a sloping bank, keep the top flat and make the pool narrower at the
+  bottom. Apply a Water material with a `$bottommaterial` to the bank.
+  The dry side uses the applied material. The wet side uses its bottom
+  material. This also works on vertical sides and flat bottoms.
+- Fog and reflections use the horizontal water level. Sloped upper surfaces
+  and detail or model liquids remain unsupported.
 - Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.
 - Connected compatible liquids share depth metadata. Conflicting overlapping liquids fail.
-- All structural pools use the same current and damping.
 - Other water materials keep their editor appearance and report unavailable preview effects.
 - Invalid controls, missing required assets and exceeded geometry budgets fail without replacing the previous BSP.
 - Sampled textures must meet the [native texture limits](textures.md#native-texture-files).

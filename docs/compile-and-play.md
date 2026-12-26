@@ -423,8 +423,7 @@ See [terrain](terrain.md).
 ## Water
 
 Horizontal structural-world water supports depth metadata, inward surfaces and optional fluid physics.
-Currents and damping are map-wide physical controls.
-See [water](water.md).
+Set [current and pressure damping](water.md#set-current-and-damping) for the map or for one pool.
 
 ## Static props
 

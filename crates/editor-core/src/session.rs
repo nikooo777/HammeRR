@@ -1758,15 +1758,10 @@ impl Session {
         {
             compiler::validate_generated_detail_lighting_tint(value)?;
         }
-        if classname.eq_ignore_ascii_case("worldspawn")
-            && key.eq_ignore_ascii_case(compiler::WATER_CURRENT_VELOCITY_KEY)
-        {
-            compiler::validate_water_current_velocity(value)?;
-        }
-        let water_damping = classname.eq_ignore_ascii_case("worldspawn")
-            && key.eq_ignore_ascii_case(compiler::WATER_DAMPING_KEY);
-        if water_damping {
-            compiler::validate_water_damping(value)?;
+        let liquid = inspector::LiquidField::from_key(key)
+            .filter(|_| classname.eq_ignore_ascii_case("worldspawn"));
+        if let Some(field) = liquid {
+            field.validate(value)?;
         }
         if let Some(property) = self
             .definitions
@@ -1777,7 +1772,7 @@ impl Session {
                 return Err(format!("{key} is read-only"));
             }
             if let Some(value) = value
-                && !water_damping
+                && liquid != Some(inspector::LiquidField::Damping)
                 && !Self::template_field(classname, key, value, &property.kind)
             {
                 property.validate(value)?;

@@ -25,6 +25,7 @@ pub mod instance_parameters;
 pub mod layers;
 pub mod light;
 pub mod linked_path;
+pub mod liquid;
 pub mod measurements;
 pub mod merge;
 mod metadata;

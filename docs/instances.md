@@ -19,6 +19,7 @@ assets and blocked team spawns before compilation.
 | Content | Support |
 | --- | --- |
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
+| [World water and slime](water.md#set-current-and-damping) | Brush overrides stay with the pool. Unset fields use the parent map's world settings. Current uses world axes even when you rotate the instance. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
 | [Sprites](instance-contents.md#show-child-sprites) | `env_sprite` points with local links. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |

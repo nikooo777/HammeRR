@@ -341,7 +341,8 @@ pub(super) fn parsed_side_references(
     Ok(ids)
 }
 
-fn face_metadata(solid: &Solid) -> Result<(), String> {
+fn brush_metadata(solid: &Solid, world: bool) -> Result<(), String> {
+    map_core::liquid::validate_brush_metadata(solid, world)?;
     let precise = solid
         .sides
         .iter()
@@ -371,8 +372,11 @@ pub(in crate::session) fn require_known_face_topology_metadata(vmf: &Vmf) -> Res
 fn require_topology_metadata(vmf: &Vmf, overlays: bool) -> Result<(), String> {
     let views = map_core::saved_views::Views::parse(vmf)?;
     views.validate()?;
-    for solid in vmf.solids() {
-        face_metadata(solid)?;
+    for solid in &vmf.world.solids {
+        brush_metadata(solid, true)?;
+    }
+    for solid in vmf.entities.iter().flat_map(|entity| &entity.solids) {
+        brush_metadata(solid, false)?;
     }
     if !vmf.world.extra.is_empty()
         || !vmf.visgroups_extra.is_empty()
@@ -400,9 +404,6 @@ fn require_topology_metadata(vmf: &Vmf, overlays: bool) -> Result<(), String> {
             !entity.extra.is_empty()
                 && !(overlays && map_core::overlay::water::topology_fields_known(entity))
         })
-        || vmf
-            .solids()
-            .any(|solid| !solid.extra.is_empty() || !solid.extra_properties.0.is_empty())
     {
         return Err("Unknown world, group, object, face or saved-view extension metadata cannot be proven independent of changed face IDs".into());
     }

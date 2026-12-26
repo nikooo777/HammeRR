@@ -1394,9 +1394,11 @@ export struct TypedValue {
 export component PropertiesWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Properties - HammeRR";
+    title: root.pool-settings ? "Pool settings - HammeRR" : "Properties - HammeRR";
     preferred-width: 740px;
-    preferred-height: 780px;
+    preferred-height: root.pool-settings ? 400px : 780px;
+    min-width: 460px;
+    min-height: 320px;
     in-out property <string> draft-token;
     in-out property <string> shown-stamp;
     in-out property <[TypedValue]> typed-values;
@@ -1406,6 +1408,7 @@ export component PropertiesWindow inherits Window {
     in property <bool> can-apply;
     in property <[ManagedFieldRow]> fields;
     in property <bool> world-settings;
+    in property <bool> pool-settings;
     in-out property <bool> stored-only;
     property <bool> show-custom;
     in-out property <string> filter;
@@ -1432,7 +1435,12 @@ export component PropertiesWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: root.heading; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
-            HorizontalLayout {
+            if root.pool-settings: MutedText {
+                text: root.fields.length > 0 && root.fields[0].field.read-only
+                    ? "This brush can no longer use pool settings. Remove its overrides or correct the brush."
+                    : "Current uses world X, Y and Z in units per second. Match settings on joined brushes with the same liquid, level and material. Use CS:S engine physics.";
+            }
+            if !root.pool-settings: HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit { text <=> root.filter; placeholder-text: "Find a property…"; horizontal-stretch: 1; edited => { root.search(); } }
                 CheckBox { text: "Only values set here"; checked <=> root.stored-only; toggled => { root.search(); } }
@@ -1445,7 +1453,7 @@ export component PropertiesWindow inherits Window {
                     PropertyField {
                         label-width: 190px;
                         field: row.field;
-                        detail: row.status;
+                        detail: root.pool-settings ? row.field.key : row.status;
                         edited(value) => { root.edit(row.field.key, value); }
                         typed(value) => { root.typed(row.field.key, value); }
                         component-edited(index, value) => { root.component-edit(row.field.key, index, value); }
@@ -1454,14 +1462,15 @@ export component PropertiesWindow inherits Window {
                         pick-color => { root.pick-color(row.field.key); }
                         pick-material => { root.pick-material(row.field.key); }
                         if row.mixed: VerticalLayout { alignment: center; Badge { text: "Mixed"; } }
-                        IconButton { y: -1px; icon: Icon.undo; tooltip: row.reset-label; enabled: row.can-reset && !row.field.read-only; clicked => { root.reset(row.field.key); } }
-                        IconButton { y: -1px; icon: Icon.close; tooltip: "Remove override"; enabled: row.can-remove && !row.field.read-only; clicked => { root.remove(row.field.key); } }
+                        if !root.pool-settings: IconButton { y: -1px; icon: Icon.undo; tooltip: row.reset-label; enabled: row.can-reset && !row.field.read-only; clicked => { root.reset(row.field.key); } }
+                        IconButton { y: -1px; icon: Icon.close; tooltip: "Remove override"; enabled: row.can-remove && (root.pool-settings || !row.field.read-only); clicked => { root.remove(row.field.key); } }
                     }
+                    if root.pool-settings: MutedText { text: row.status; }
                 }
             }
-            if root.fields.length == 0: MutedText { text: root.stored-only ? "No values are set here yet." : "No property matches this search."; }
-            SectionHeader { inset: false; text: "CUSTOM PROPERTY"; expanded <=> root.show-custom; }
-            if root.show-custom: HorizontalLayout {
+            if root.fields.length == 0: MutedText { text: root.pool-settings ? "Select one water or slime brush." : root.stored-only ? "No values are set here yet." : "No property matches this search."; }
+            if !root.pool-settings: SectionHeader { inset: false; text: "CUSTOM PROPERTY"; expanded <=> root.show-custom; }
+            if !root.pool-settings && root.show-custom: HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit { text <=> root.custom-key; placeholder-text: "Custom property key"; }
                 LineEdit { text <=> root.custom-value; placeholder-text: "Value"; }
@@ -1474,7 +1483,7 @@ export component PropertiesWindow inherits Window {
                 if root.world-settings: Button { text: "Inspect applied sky…"; clicked => { root.inspect-sky-assets(); } }
                 if root.world-settings: Button { text: "Edit applied detail dictionary…"; clicked => { root.edit-detail-dictionary(); } }
                 Text { text: root.summary; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                Button { text: "Apply properties"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
+                Button { text: root.pool-settings ? "Apply pool settings" : "Apply properties"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
             }
         }
     }
@@ -2435,6 +2444,7 @@ export component AppWindow inherits Window {
     in property <bool> has-selection;
     in property <bool> whole-object-selection;
     in property <bool> whole-entity-selection;
+    in property <bool> single-brush-selection;
     in property <bool> face-mode;
     in property <bool> has-faces;
     in property <bool> can-sample-face;
@@ -3203,6 +3213,7 @@ export component AppWindow inherits Window {
         { id: "instance-reference", title: "Instance reference…", group: "Entity › Instances", enabled: true },
         { id: "edit-instance-reference", title: "Edit instance reference…", group: "Entity › Instances", enabled: root.can-edit-instance-reference, needs: "Select an instance first" },
         { id: "world-settings", title: "World settings…", group: "Map", enabled: true },
+        { id: "pool-settings", title: "Pool settings…", group: "Map", enabled: root.single-brush-selection, needs: "Select one water or slime brush" },
         { id: "map-statistics", title: "Map statistics…", group: "Map", enabled: true },
         { id: "map-checks", title: "Check map…", group: "Map", enabled: true },
         { id: "pointfile", title: "Pointfile…", group: "Map", enabled: true },
@@ -3426,6 +3437,7 @@ export component AppWindow inherits Window {
         else if id == "instance-reference" { root.create-instance-reference(); }
         else if id == "edit-instance-reference" { root.edit-instance-reference(); }
         else if id == "world-settings" { root.world-settings(); }
+        else if id == "pool-settings" { root.batch-properties(); }
         else if id == "map-statistics" { root.map-statistics(); }
         else if id == "map-checks" { root.map-checks(); }
         else if id == "pointfile" { root.pointfile(); }
@@ -3648,6 +3660,7 @@ export component AppWindow inherits Window {
         Menu {
             title: "Map";
             MenuItem { title: "World settings…"; activated => { root.world-settings(); } }
+            MenuItem { title: "Pool settings…"; enabled: root.single-brush-selection; activated => { root.batch-properties(); } }
             MenuItem { title: "Map statistics…"; activated => { root.map-statistics(); } }
             MenuItem { title: "Check map…"; activated => { root.map-checks(); } }
             MenuItem { title: "Pointfile…"; activated => { root.pointfile(); } }

@@ -818,7 +818,7 @@ fn validate_placements(
                             let solid = document
                                 .solid(id)
                                 .ok_or(EditError::NotFound(ObjectId::Solid(id)))?;
-                            crate::transfer::placement_solid(solid)?;
+                            crate::transfer::placement_solid(solid, true)?;
                         }
                         ObjectId::Entity(id) => {
                             let entity = document

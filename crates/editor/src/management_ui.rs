@@ -145,11 +145,54 @@ fn keep_row_order(
     properties.sort_by_key(|property| (group(property), places[&property.field.key]));
 }
 
+fn pool_status(property: &ManagedProperty) -> SharedString {
+    let local = &property.values[0];
+    if property.field.read_only {
+        return if local.stored.is_some() {
+            format!(
+                "Removal only · {}",
+                local
+                    .issue
+                    .as_deref()
+                    .expect("A read-only pool has a reason")
+            )
+            .into()
+        } else {
+            "No override".into()
+        };
+    }
+    if let Some(issue) = &local.issue {
+        return issue.as_str().into();
+    }
+    let inherited = property
+        .inherited
+        .as_ref()
+        .expect("Pool settings inherit from the world");
+    if let Some(issue) = &inherited.issue {
+        return format!("Pool override · {issue}").into();
+    }
+    match (local.stored.is_some(), inherited.stored.is_some()) {
+        (false, true) => "Inherited from World settings".into(),
+        (false, false) => "Using the engine default".into(),
+        (true, true) => format!(
+            "Pool override · Remove to use {} from World settings",
+            inherited.effective
+        )
+        .into(),
+        (true, false) => format!(
+            "Pool override · Remove to use the engine default ({})",
+            inherited.effective
+        )
+        .into(),
+    }
+}
+
 pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
     window.set_shown_stamp(draft_stamp(session));
     window.set_can_apply(false);
     window.set_world_settings(false);
     let Some(draft) = session.property_draft() else {
+        window.set_pool_settings(false);
         window.set_fields(ModelRc::default());
         window.set_typed_values(ModelRc::default());
         window.set_message("Property edit closed. Reopen properties to start again.".into());
@@ -162,6 +205,8 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
     }
     window.set_draft_token(draft.token.to_string().into());
     window.set_world_settings(draft.target == PropertyTarget::World);
+    let pool = matches!(draft.target, PropertyTarget::Pool(_));
+    window.set_pool_settings(pool);
     let preview = match session.preview_property_edit() {
         Ok(preview) => preview,
         Err(error) => {
@@ -169,14 +214,14 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             return;
         }
     };
-    window.set_heading(if preview.target == PropertyTarget::World {
-        "World settings".into()
-    } else {
-        format!(
+    window.set_heading(match preview.target {
+        PropertyTarget::World => "World settings".into(),
+        PropertyTarget::Pool(id) => format!("Pool settings · brush {id}").into(),
+        PropertyTarget::Entities(_) => format!(
             "Properties · {}",
             crate::count::count(preview.count, "entity", "entities")
         )
-        .into()
+        .into(),
     });
     show_pending(window, preview.pending);
     window.set_message("".into());
@@ -200,6 +245,14 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
     let mut rows = properties
         .into_iter()
         .map(|mut property| {
+            if pool {
+                return ManagedFieldRow {
+                    status: pool_status(&property),
+                    can_remove: property.stored_count > 0,
+                    field: crate::ui::property_row(property.field),
+                    ..Default::default()
+                };
+            }
             let defaults = property
                 .values
                 .iter()
@@ -247,12 +300,14 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
         })
         .collect::<Vec<_>>();
     let lost_unfinished = keep_typed_values(window, &mut rows);
-    rows.retain(|row| {
-        (!stored_only || row.can_remove)
-            && format!("{} {}", row.field.label, row.field.key)
-                .to_lowercase()
-                .contains(&filter)
-    });
+    if !pool {
+        rows.retain(|row| {
+            (!stored_only || row.can_remove)
+                && format!("{} {}", row.field.label, row.field.key)
+                    .to_lowercase()
+                    .contains(&filter)
+        });
+    }
     if world {
         name_groups(&mut rows);
     }
@@ -318,11 +373,19 @@ fn stage(window: &PropertiesWindow, session: &mut Session, change: PropertyChang
     }
 }
 
-fn show_typed_value(window: &PropertiesWindow, value: TypedValue) {
+fn show_typed_value(
+    window: &PropertiesWindow,
+    value: TypedValue,
+    pool: Option<(SharedString, bool)>,
+) {
     let fields = window.get_fields();
     let place = fields.iter().position(|row| row.field.key == value.key);
     if let Some((place, mut row)) = place.and_then(|n| Some((n, fields.row_data(n)?))) {
         set_row_text(&mut row, value.component, &value.text);
+        if let Some((status, can_remove)) = pool {
+            row.status = status;
+            row.can_remove = can_remove;
+        }
         fields.set_row_data(place, row);
     }
     let mut values = typed_values(window);
@@ -369,10 +432,14 @@ fn stage_typed(
         unfinished: refusal.is_some(),
         ..known.unwrap_or_default()
     };
+    let mut pool = None;
     if let Ok(preview) = preview {
         show_pending(window, preview.pending);
         let mut properties = preview.properties.into_iter();
         if let Some(property) = properties.find(|property| property.field.key == key) {
+            if window.get_pool_settings() {
+                pool = Some((pool_status(&property), property.stored_count > 0));
+            }
             let row = ManagedFieldRow {
                 field: crate::ui::property_row(property.field),
                 ..Default::default()
@@ -381,7 +448,7 @@ fn stage_typed(
             value.draft_text = row_text(&row, component).unwrap_or_default();
         }
     }
-    show_typed_value(window, value);
+    show_typed_value(window, value, pool);
     if let Some(error) = refusal {
         window.set_can_apply(false);
         window.set_message(error.into());
@@ -398,7 +465,12 @@ fn component_change(
     index: i32,
     value: &str,
 ) -> Result<PropertyChange, String> {
-    let value = property_component(window.get_world_settings(), &key, index, value)?;
+    let value = property_component(
+        window.get_world_settings() || window.get_pool_settings(),
+        &key,
+        index,
+        value,
+    )?;
     Ok(PropertyChange::Component {
         key: key.into(),
         index: index as usize,
@@ -406,9 +478,9 @@ fn component_change(
     })
 }
 
-fn property_component(world: bool, key: &str, index: i32, value: &str) -> Result<f64, String> {
+fn property_component(liquids: bool, key: &str, index: i32, value: &str) -> Result<f64, String> {
     let index = usize::try_from(index).map_err(|_| "Enter a finite number".to_owned())?;
-    if world && key.eq_ignore_ascii_case(compiler::WATER_CURRENT_VELOCITY_KEY) {
+    if liquids && key.eq_ignore_ascii_case(compiler::WATER_CURRENT_VELOCITY_KEY) {
         let mut parts = ["0"; compiler::WATER_CURRENT_COMPONENTS];
         let component = parts
             .get_mut(index)

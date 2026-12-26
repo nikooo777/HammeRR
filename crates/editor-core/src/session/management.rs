@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use source_formats::vmf::{Entity, Properties, Solid};
 
 use super::{Actor, SelectMode, Session};
-use crate::inspector;
+use crate::inspector::{self, LiquidField};
+
+mod pool;
 
 const SKY_KEY: &str = "skyname";
 
@@ -225,11 +227,47 @@ impl PropertyChange {
     }
 }
 
+fn replace_component(key: &str, current: &str, index: usize, value: f64) -> Result<String, String> {
+    let mut parts = current
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let part = parts
+        .get_mut(index)
+        .ok_or_else(|| format!("{key} has no component {index}"))?;
+    *part = value.to_string();
+    Ok(parts.join(" "))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PropertyTarget {
     World,
     Entities(Vec<u32>),
+    Pool(u32),
+}
+
+impl PropertyTarget {
+    pub fn for_objects(objects: &[ObjectId]) -> Result<Self, String> {
+        if let [ObjectId::Solid(id)] = objects {
+            return Ok(Self::Pool(*id));
+        }
+        let ids = objects
+            .iter()
+            .map(|object| match object {
+                ObjectId::Entity(id) => Ok(*id),
+                ObjectId::Solid(_) => {
+                    Err("Select entities or one water or slime brush.".to_owned())
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::Entities(ids))
+    }
+}
+
+enum EditedProperties {
+    Entities(Vec<Entity>),
+    Pool { id: u32, properties: Properties },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -240,6 +278,8 @@ pub struct PropertyDraft {
     pub definitions: u64,
     pub target: PropertyTarget,
     pub changes: Vec<PropertyChange>,
+    #[serde(skip)]
+    removal_only: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -248,6 +288,8 @@ pub struct PropertyValue {
     pub stored: Option<String>,
     pub default: Option<String>,
     pub effective: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -258,6 +300,8 @@ pub struct ManagedProperty {
     pub stored_count: usize,
     pub can_reset: bool,
     pub values: Vec<PropertyValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inherited: Option<PropertyValue>,
 }
 
 #[derive(Debug, Serialize)]
@@ -498,12 +542,31 @@ impl Session {
         Ok(())
     }
 
-    fn property_entities(&self, target: &PropertyTarget) -> Result<Vec<Entity>, String> {
-        match target {
+    fn edited_properties(
+        &self,
+        target: &PropertyTarget,
+        changes: &[PropertyChange],
+        removal_only: Option<&str>,
+    ) -> Result<EditedProperties, String> {
+        let mut entities = match target {
+            PropertyTarget::Pool(id) => {
+                let (_, solid) = map_core::subobject::solid(&self.document, *id)
+                    .map_err(|error| error.to_string())?;
+                let properties = pool::edit(
+                    solid,
+                    &self.document.vmf().world.properties,
+                    changes,
+                    removal_only,
+                )?;
+                return Ok(EditedProperties::Pool {
+                    id: *id,
+                    properties,
+                });
+            }
             PropertyTarget::World => {
                 let mut entity = Entity::new(self.document.vmf().world.id, "worldspawn");
                 entity.properties = self.document.vmf().world.properties.clone();
-                Ok(vec![entity])
+                vec![entity]
             }
             PropertyTarget::Entities(ids) => {
                 if ids.is_empty() {
@@ -516,9 +579,11 @@ impl Session {
                             .cloned()
                             .ok_or_else(|| format!("entity:{id} does not exist"))
                     })
-                    .collect()
+                    .collect::<Result<_, _>>()?
             }
-        }
+        };
+        self.apply_property_changes(&mut entities, changes)?;
+        Ok(EditedProperties::Entities(entities))
     }
 
     pub fn begin_property_edit(&mut self, target: PropertyTarget) -> Result<(), String> {
@@ -531,7 +596,8 @@ impl Session {
             ),
             target => target,
         };
-        self.property_entities(&target)?;
+        let removal_only = pool::removal_only(self, &target)?;
+        self.edited_properties(&target, &[], removal_only.as_deref())?;
         self.management_serial += 1;
         self.property_draft = Some(PropertyDraft {
             token: self.management_serial,
@@ -540,6 +606,7 @@ impl Session {
             definitions: self.definitions_serial,
             target,
             changes: vec![],
+            removal_only,
         });
         Ok(())
     }
@@ -563,9 +630,8 @@ impl Session {
         changes: Vec<PropertyChange>,
     ) -> Result<(), String> {
         self.check_property_draft(token)?;
-        let target = &self.property_draft.as_ref().unwrap().target;
-        let mut entities = self.property_entities(target)?;
-        self.apply_property_changes(&mut entities, &changes)?;
+        let draft = self.property_draft.as_ref().unwrap();
+        self.edited_properties(&draft.target, &changes, draft.removal_only.as_deref())?;
         self.property_draft.as_mut().unwrap().changes = changes;
         self.management_serial += 1;
         Ok(())
@@ -711,15 +777,12 @@ impl Session {
                     .definitions
                     .class(&classname)
                     .and_then(|class| class.property(key));
-                let water_current = classname.eq_ignore_ascii_case("worldspawn")
-                    && key.eq_ignore_ascii_case(compiler::WATER_CURRENT_VELOCITY_KEY);
-                let water_damping = classname.eq_ignore_ascii_case("worldspawn")
-                    && key.eq_ignore_ascii_case(compiler::WATER_DAMPING_KEY);
+                let liquid = LiquidField::from_key(key)
+                    .filter(|_| classname.eq_ignore_ascii_case("worldspawn"));
                 let default = property.and_then(|property| property.default_value());
                 let current = stored
                     .map(str::to_owned)
-                    .or_else(|| water_current.then(|| inspector::WATER_CURRENT_DEFAULT.into()))
-                    .or_else(|| water_damping.then(|| compiler::DEFAULT_WATER_DAMPING.to_string()))
+                    .or_else(|| liquid.map(LiquidField::default_value))
                     .or_else(|| default.clone())
                     .unwrap_or_default();
                 let value = match change {
@@ -761,12 +824,10 @@ impl Session {
                             "_light" | "_ambient" => "color255",
                             _ => "",
                         };
-                        let kind = if water_current {
-                            "vector"
-                        } else if water_damping {
-                            "float"
-                        } else {
-                            property.map_or(fallback, |property| property.kind.as_str())
+                        let kind = match liquid {
+                            Some(LiquidField::Current) => "vector",
+                            Some(LiquidField::Damping) => "float",
+                            None => property.map_or(fallback, |property| property.kind.as_str()),
                         };
                         if !value.is_finite()
                             || !["origin", "vector", "angle", "angles", "color255", "color1"]
@@ -774,15 +835,7 @@ impl Session {
                         {
                             return Err(format!("{key} is not a supported vector or color"));
                         }
-                        let mut parts = current
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>();
-                        let part = parts
-                            .get_mut(*index)
-                            .ok_or_else(|| format!("{key} has no component {index}"))?;
-                        *part = value.to_string();
-                        let value = parts.join(" ");
+                        let value = replace_component(key, &current, *index, *value)?;
                         let components = source_formats::fgd::vector(&value, 3)
                             .or_else(|| {
                                 if kind == "color255" {
@@ -821,23 +874,45 @@ impl Session {
     }
 
     pub fn inspect_properties(&self, target: PropertyTarget) -> Result<PropertyPreview, String> {
-        self.describe_properties(target.clone(), self.property_entities(&target)?, 0)
+        let removal_only = pool::removal_only(self, &target)?;
+        self.describe_properties(target, &[], removal_only.as_deref())
     }
 
     pub fn preview_property_edit(&self) -> Result<PropertyPreview, String> {
         let draft = self.property_draft.as_ref().ok_or("No property draft")?;
         self.check_property_draft(draft.token)?;
-        let mut entities = self.property_entities(&draft.target)?;
-        self.apply_property_changes(&mut entities, &draft.changes)?;
-        self.describe_properties(draft.target.clone(), entities, draft.changes.len())
+        self.describe_properties(
+            draft.target.clone(),
+            &draft.changes,
+            draft.removal_only.as_deref(),
+        )
     }
 
     fn describe_properties(
         &self,
         target: PropertyTarget,
-        entities: Vec<Entity>,
-        pending: usize,
+        changes: &[PropertyChange],
+        removal_only: Option<&str>,
     ) -> Result<PropertyPreview, String> {
+        let pending = changes.len();
+        let entities = match self.edited_properties(&target, changes, removal_only)? {
+            EditedProperties::Entities(entities) => entities,
+            EditedProperties::Pool { id, properties } => {
+                return Ok(PropertyPreview {
+                    generation: self.document_generation,
+                    revision: self.document.revision(),
+                    target,
+                    count: 1,
+                    properties: pool::describe(
+                        id,
+                        removal_only,
+                        &properties,
+                        &self.document.vmf().world.properties,
+                    ),
+                    pending,
+                });
+            }
+        };
         let first = &entities[0];
         let mut fields = inspector::inspect(
             first,
@@ -866,12 +941,8 @@ impl Session {
                 && field
                     .key
                     .eq_ignore_ascii_case(compiler::GENERATED_DETAIL_LIGHTING_TINT_KEY);
-            let water_current = target == PropertyTarget::World
-                && field
-                    .key
-                    .eq_ignore_ascii_case(compiler::WATER_CURRENT_VELOCITY_KEY);
-            let water_damping = target == PropertyTarget::World
-                && field.key.eq_ignore_ascii_case(compiler::WATER_DAMPING_KEY);
+            let liquid =
+                LiquidField::from_key(&field.key).filter(|_| target == PropertyTarget::World);
             let mut values = Vec::new();
             let mut compatible = true;
             for entity in &entities {
@@ -889,16 +960,11 @@ impl Session {
                         break;
                     }
                 };
-                if stored.is_none()
-                    && property.is_none()
-                    && !water_current
-                    && !water_damping
-                    && !material_emission
+                if stored.is_none() && property.is_none() && liquid.is_none() && !material_emission
                     || !duplicate
                         && property.is_some_and(|property| {
                             (!generated_detail_tint
-                                && !water_current
-                                && !water_damping
+                                && liquid.is_none()
                                 && property.kind != field.kind)
                                 || property.read_only != field.read_only
                         })
@@ -928,14 +994,12 @@ impl Session {
                     },
                     effective: stored
                         .clone()
-                        .or_else(|| water_current.then(|| inspector::WATER_CURRENT_DEFAULT.into()))
-                        .or_else(|| {
-                            water_damping.then(|| compiler::DEFAULT_WATER_DAMPING.to_string())
-                        })
+                        .or_else(|| liquid.map(LiquidField::default_value))
                         .or_else(|| default.clone())
                         .unwrap_or_default(),
                     stored,
                     default,
+                    issue: None,
                 });
             }
             if !compatible {
@@ -963,6 +1027,7 @@ impl Session {
                 stored_count: values.iter().filter(|value| value.stored.is_some()).count(),
                 can_reset: values.iter().all(|value| value.default.is_some()),
                 values,
+                inherited: None,
             });
         }
         Ok(PropertyPreview {
@@ -1002,19 +1067,32 @@ impl Session {
         self.require_seen_draft(actor, "properties")?;
         self.check_property_draft(token)?;
         let draft = self.property_draft.as_ref().unwrap().clone();
-        let mut entities = self.property_entities(&draft.target)?;
-        self.apply_property_changes(&mut entities, &draft.changes)?;
-        let label = self.property_draft_label(&draft, &entities);
-        self.edit(actor, &label, |tx| {
-            for entity in entities {
-                if draft.target == PropertyTarget::World {
-                    *tx.world_properties_mut() = entity.properties;
-                } else {
-                    tx.entity_mut(entity.id)?.properties = entity.properties;
-                }
+        let removal_only = pool::removal_only(self, &draft.target)?;
+        match self.edited_properties(&draft.target, &draft.changes, removal_only.as_deref())? {
+            EditedProperties::Pool { id, properties, .. } => {
+                self.edit(
+                    actor,
+                    &format!("change pool settings on brush {id}"),
+                    |tx| {
+                        tx.solid_mut(id)?.extra_properties = properties;
+                        Ok(())
+                    },
+                )?;
             }
-            Ok(())
-        })?;
+            EditedProperties::Entities(entities) => {
+                let label = self.property_draft_label(&draft, &entities);
+                self.edit(actor, &label, |tx| {
+                    for entity in entities {
+                        if draft.target == PropertyTarget::World {
+                            *tx.world_properties_mut() = entity.properties;
+                        } else {
+                            tx.entity_mut(entity.id)?.properties = entity.properties;
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+        }
         self.cancel_property_edit(token)
     }
 }

@@ -5,11 +5,57 @@ use source_formats::fgd::{Class, Property, vector};
 use source_formats::render_color::{self, RenderFx};
 use source_formats::vmf::Entity;
 
-pub(crate) const WATER_CURRENT_DEFAULT: &str = "0 0 0";
+pub(crate) use map_core::liquid::LiquidField;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) fn liquid_field(liquid: LiquidField, key: String, value: String, stored: bool) -> Field {
+    let mut field = Field {
+        key,
+        value,
+        stored,
+        ..Default::default()
+    };
+    match liquid {
+        LiquidField::Current => {
+            field.label = "Liquid current".into();
+            field.kind = "vector".into();
+            field.description = format!(
+                "Pushes floating physics objects in water and slime along the world X, Y and Z axes. The maximum speed is {} units per second. It does not move players. Needs CS:S engine physics and a world pool with a visible flat top.",
+                compiler::MAX_WATER_CURRENT_SPEED
+            );
+        }
+        LiquidField::Damping => {
+            field.label = "Liquid pressure damping".into();
+            field.kind = "float".into();
+            field.description = format!(
+                "How strongly liquids slow down floating physics objects, from 0 to {}. The default is {}. Needs CS:S engine physics and a world pool with a visible flat top.",
+                compiler::MAX_WATER_DAMPING,
+                compiler::DEFAULT_WATER_DAMPING
+            );
+            field.range = Some([0.0, compiler::MAX_WATER_DAMPING]);
+        }
+    }
+    match liquid.validate(Some(&field.value)) {
+        Err(error) => field
+            .description
+            .push_str(&format!(" Invalid value: {error}")),
+        Ok(()) if liquid == LiquidField::Current => {
+            field.control = Control::Vector;
+            field.components = field
+                .value
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect();
+            field.component_labels = ["X", "Y", "Z"].map(str::to_owned).into();
+        }
+        Ok(()) => field.control = Control::Number,
+    }
+    field
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Control {
+    #[default]
     Text,
     Number,
     Slider,
@@ -33,7 +79,7 @@ pub struct Inspector {
     pub properties: Vec<Field>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Field {
     pub key: String,
     pub value: String,
@@ -271,20 +317,19 @@ fn field(
         && entity
             .classname()
             .is_some_and(|class| class.eq_ignore_ascii_case("worldspawn"));
-    let water_current = lower == compiler::WATER_CURRENT_VELOCITY_KEY
+    if !duplicate
         && entity
             .classname()
-            .is_some_and(|class| class.eq_ignore_ascii_case("worldspawn"));
-    let water_damping = lower == compiler::WATER_DAMPING_KEY
-        && entity
-            .classname()
-            .is_some_and(|class| class.eq_ignore_ascii_case("worldspawn"));
+            .is_some_and(|class| class.eq_ignore_ascii_case("worldspawn"))
+        && let Some(liquid) = LiquidField::from_key(&key)
+    {
+        let value = stored_value.map_or_else(|| liquid.default_value(), str::to_owned);
+        let mut field = liquid_field(liquid, key, value, stored_value.is_some());
+        field.read_only = property.is_some_and(|property| property.read_only);
+        return field;
+    }
     let kind = if emission_policy {
         "boolean"
-    } else if water_current {
-        "vector"
-    } else if water_damping {
-        "float"
     } else if detail_tint || generated_detail_tint {
         "string"
     } else if let Some(property) = property {
@@ -305,8 +350,6 @@ fn field(
             _ => None,
         })
         .or_else(|| emission_policy.then(|| "0".into()))
-        .or_else(|| water_current.then(|| WATER_CURRENT_DEFAULT.into()))
-        .or_else(|| water_damping.then(|| compiler::DEFAULT_WATER_DAMPING.to_string()))
         .or_else(|| property.and_then(Property::default_value))
         .unwrap_or_default();
     let mut result = Field {
@@ -432,24 +475,6 @@ fn field(
             result.description.push_str(&format!(" {error}"));
         }
     }
-    if water_current {
-        result.label = "Liquid current".into();
-        result.description = format!(
-            "Pushes physics objects that float in water and slime, in X, Y and Z units per second. The maximum speed is {}. It does not move players. Needs CS:S engine physics and a world pool with a visible flat top.",
-            compiler::MAX_WATER_CURRENT_SPEED
-        );
-        result.advanced = false;
-    }
-    if water_damping {
-        result.label = "Liquid pressure damping".into();
-        result.description = format!(
-            "How strongly liquids slow down floating physics objects, from 0 to {}. The default is {}. Needs CS:S engine physics and a world pool with a visible flat top.",
-            compiler::MAX_WATER_DAMPING,
-            compiler::DEFAULT_WATER_DAMPING
-        );
-        result.advanced = false;
-        result.range = Some([0.0, compiler::MAX_WATER_DAMPING]);
-    }
     match kind {
         "choices" => {
             result.control = Control::Choices;
@@ -529,8 +554,7 @@ fn field(
             }
         }
         "integer" | "float" | "angle" => {
-            if !water_damping
-                && let Ok(value) = result.value.parse::<f64>()
+            if let Ok(value) = result.value.parse::<f64>()
                 && value.is_finite()
             {
                 result.control = Control::Number;
@@ -648,24 +672,6 @@ fn field(
             result.control = Control::Text;
         }
     }
-    if water_current
-        && let Err(error) = compiler::validate_water_current_velocity(Some(&result.value))
-    {
-        result.control = Control::Text;
-        result.components.clear();
-        result.component_labels.clear();
-        result
-            .description
-            .push_str(&format!(" Stored current is invalid: {error}"));
-    }
-    if water_damping {
-        match compiler::validate_water_damping(Some(&result.value)) {
-            Ok(()) => result.control = Control::Number,
-            Err(error) => result
-                .description
-                .push_str(&format!(" Stored damping is invalid: {error}")),
-        }
-    }
     result
 }
 
@@ -733,10 +739,7 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
                 None,
             ));
         }
-        for key in [
-            compiler::WATER_CURRENT_VELOCITY_KEY,
-            compiler::WATER_DAMPING_KEY,
-        ] {
+        for key in LiquidField::ALL.map(LiquidField::key) {
             if !names.iter().any(|(name, _)| name.eq_ignore_ascii_case(key)) {
                 names.push((key.into(), None));
             }

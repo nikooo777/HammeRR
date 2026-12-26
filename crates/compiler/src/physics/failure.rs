@@ -129,7 +129,7 @@ impl Failure {
                 .iter()
                 .find(|shape| shape.brush == tag)
                 .ok_or("Physics worker failure references an unrequested hull tag")?;
-            if body.surface.is_some() {
+            if body.fluid.is_some() {
                 let mut mins = DVec3::splat(f64::INFINITY);
                 let mut maxs = DVec3::splat(f64::NEG_INFINITY);
                 for point in &shape.corners {

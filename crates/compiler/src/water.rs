@@ -6,6 +6,7 @@ use source_formats::vmt;
 
 use crate::faces::Face;
 use crate::map::{Map, MapBrush, MapSide};
+use crate::physics::liquid::Flow;
 use crate::portals::Portal;
 use crate::tree::Tree;
 use crate::{Control, Diagnostic, Report};
@@ -73,11 +74,11 @@ pub(crate) fn inward_material(
     })
 }
 
-pub(crate) fn paired_surface(normal: DVec3) -> bool {
-    normal.z.abs() <= NORMAL_EPSILON || normal.abs_diff_eq(DVec3::NEG_Z, NORMAL_EPSILON)
+fn paired_surface(normal: DVec3) -> bool {
+    normal.z <= NORMAL_EPSILON
 }
 
-pub(crate) fn inward_surface(normal: DVec3, horizontal_pool: bool) -> bool {
+fn inward_surface(normal: DVec3, horizontal_pool: bool) -> bool {
     normal.abs_diff_eq(DVec3::Z, NORMAL_EPSILON) || (horizontal_pool && paired_surface(normal))
 }
 
@@ -139,10 +140,17 @@ pub(crate) fn prepare_materials(
         }
         let horizontal_pool = has_horizontal_surface(map, brush);
         for side in brush.material_sides() {
-            if !side.visible
-                || map.materials.get(side.material).contents & contents::WATER == 0
-                || !inward_surface(map.planes.get(side.plane).normal, horizontal_pool)
-            {
+            if !side.visible || map.materials.get(side.material).contents & contents::WATER == 0 {
+                continue;
+            }
+            if !inward_surface(map.planes.get(side.plane).normal, horizontal_pool) {
+                if horizontal_pool {
+                    report.diagnostics.push(Diagnostic::warning(
+                        "Sloped upper Water faces have no inward surface. Keep the water level horizontal",
+                        Some(format!("solid:{}", brush.id)),
+                        side.winding.as_ref().map(|winding| winding.center()),
+                    ));
+                }
                 continue;
             }
             surfaces
@@ -203,23 +211,46 @@ pub(crate) struct Water {
     pub leaves: Vec<i16>,
     pub fog_tests: Vec<bool>,
     pub records: Vec<bsp::LeafWaterData>,
+    pub fluids: Vec<FluidRegion>,
     surfaces: Vec<(DVec3, DVec3)>,
+}
+
+pub(crate) struct FluidRegion {
+    pub record: usize,
+    pub flow: Flow,
+    pub leaves: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
 struct Candidate {
+    brush: usize,
     surface: f64,
     texinfo: usize,
     material: usize,
+    depth_material: usize,
     contents: i32,
     bottom: f64,
 }
 
 impl Candidate {
-    fn compatible(self, other: Self) -> bool {
-        self.surface == other.surface
-            && self.material == other.material
-            && self.contents == other.contents
+    fn joins(self, other: Self, map: &Map) -> Result<bool, String> {
+        if self.surface != other.surface
+            || self.material != other.material
+            || self.contents != other.contents
+        {
+            return Ok(false);
+        }
+        let first = &map.brushes[self.brush];
+        let second = &map.brushes[other.brush];
+        if self.brush != other.brush && map.liquid.flow(first.id) != map.liquid.flow(second.id) {
+            return Err(format!(
+                "Connected liquid brushes {} and {} have different currents or damping. Match the effective pool settings or separate the brushes",
+                liquid_source(map, first),
+                liquid_source(map, second)
+            ));
+        }
+        // A reflection alias can split depth records, but it cannot isolate currents.
+        Ok(self.depth_material == other.depth_material)
     }
 }
 
@@ -244,6 +275,7 @@ pub(crate) fn build(
         leaves: vec![-1; tree.nodes.len()],
         fog_tests: vec![false; tree.nodes.len()],
         records: Vec::new(),
+        fluids: Vec::new(),
         surfaces: Vec::new(),
     };
     let mut brushes = vec![None; map.brushes.len()];
@@ -291,7 +323,8 @@ pub(crate) fn build(
             report.diagnostics.push(Diagnostic::error("Native liquid leaf metadata requires a visible horizontal top face; sloped or enclosed liquid volumes are not supported yet", Some(format!("solid:{}", brush.id)), Some((brush.mins + brush.maxs) * 0.5)));
             continue;
         };
-        if brush.submerged_top.is_some()
+        if map.liquid.has_override(brush.id)
+            || brush.submerged_top.is_some()
             || top
                 .source_id
                 .is_some_and(|id| map.split_liquid_sides.contains_key(&id))
@@ -299,16 +332,18 @@ pub(crate) fn build(
             required_wet.insert(index);
         }
         // A submerged top has no rendered face to carry its reflection alias.
-        let material = if submerged_materials.contains(&top.material) {
+        let depth_material = if submerged_materials.contains(&top.material) {
             map.texdata[map.texinfos.infos[top.texinfo].texdata as usize]
         } else {
             top.material
         };
         let plane = map.planes.get(top.plane);
         brushes[index] = Some(Candidate {
+            brush: index,
             surface: plane.dist,
             texinfo: top.texinfo,
-            material,
+            material: top.material,
+            depth_material,
             contents: brush.contents & LIQUID_CONTENTS,
             bottom: brush.mins.z,
         });
@@ -340,7 +375,9 @@ pub(crate) fn build(
             let Some(candidate) = brushes[brush] else {
                 continue;
             };
-            if chosen.is_some_and(|prior| !prior.compatible(candidate)) {
+            if let Some(prior) = chosen
+                && !prior.joins(candidate, map)?
+            {
                 report.diagnostics.push(Diagnostic::error("Overlapping liquid brushes with different surfaces or materials are not supported yet; split them into non-overlapping volumes", Some(liquid_source(map, &map.brushes[brush])), Some(node.volume.bounds().0)));
                 break;
             }
@@ -365,6 +402,12 @@ pub(crate) fn build(
     }
     if let Some(&index) = required_wet.first() {
         let brush = &map.brushes[index];
+        if map.liquid.has_override(brush.id) {
+            return Err(format!(
+                "Pool settings at {} have no open wet leaf. Expose part of the liquid and include a point entity in open space",
+                liquid_source(map, brush)
+            ));
+        }
         return Err(format!(
             "Compile region liquid piece at {} has no open wet leaf ({}). Include more of the liquid and a point entity in open space",
             (brush.mins + brush.maxs) * 0.5,
@@ -375,17 +418,21 @@ pub(crate) fn build(
     for portal in portals {
         control.checkpoint()?;
         let [a, b] = portal.leaves;
-        if a < candidates.len()
-            && b < candidates.len()
-            && candidates[a].is_some()
-            && candidates[b].is_some()
+        if let (Some(&Some(left)), Some(&Some(right))) = (candidates.get(a), candidates.get(b))
+            && portal
+                .winding
+                .0
+                .iter()
+                .all(|point| point.z <= left.surface + SURFACE_EPSILON)
+            && left.joins(right, map)?
         {
-            edges[a].push((b, &portal.winding));
-            edges[b].push((a, &portal.winding));
+            edges[a].push(b);
+            edges[b].push(a);
         }
     }
     let mut visited = vec![false; tree.nodes.len()];
     let mut stored = HashMap::new();
+    let mut fluid_ids = HashMap::new();
     for index in order {
         control.checkpoint()?;
         let Some(base) = candidates[index] else {
@@ -402,14 +449,8 @@ pub(crate) fn build(
             control.checkpoint()?;
             region.push(leaf);
             bottom = bottom.min(candidates[leaf].unwrap().bottom);
-            for &(next, winding) in &edges[leaf] {
-                if !visited[next]
-                    && candidates[next].is_some_and(|candidate| base.compatible(candidate))
-                    && winding
-                        .0
-                        .iter()
-                        .all(|point| point.z <= base.surface + SURFACE_EPSILON)
-                {
+            for &next in &edges[leaf] {
+                if !visited[next] {
                     visited[next] = true;
                     pending.push(next);
                 }
@@ -439,12 +480,23 @@ pub(crate) fn build(
             stored.insert(key, id);
             id
         };
+        // Separate pools can share a depth record but need different fluid controllers.
+        let flow = map.liquid.flow(map.brushes[base.brush].id);
+        let fluid = *fluid_ids.entry((id, flow.key())).or_insert_with(|| {
+            water.fluids.push(FluidRegion {
+                record: id as usize,
+                flow,
+                leaves: Vec::new(),
+            });
+            water.fluids.len() - 1
+        });
         for leaf in region {
             water.leaves[leaf] = id;
+            water.fluids[fluid].leaves.push(leaf);
         }
     }
-    if !water.records.is_empty() {
-        report.diagnostics.push(Diagnostic::warning("Native liquid leaf and surface metadata compiled; sloped inward Water faces remain unsupported", None, None));
+    for fluid in &mut water.fluids {
+        fluid.leaves.sort_unstable();
     }
     Ok(water)
 }

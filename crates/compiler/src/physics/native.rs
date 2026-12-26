@@ -573,7 +573,7 @@ pub(super) fn write(request: &Request, directory: &Path, output: &Path) -> Resul
             let collide = api
                 .body(body)
                 .map_err(|failure| failure.context(model.index, index))?;
-            let material = if model.index == 0 && body.surface.is_none() {
+            let material = if model.index == 0 && body.fluid.is_none() {
                 1
             } else {
                 if mass_api.is_none() {
@@ -671,8 +671,8 @@ fn append_body_keys(
     volume: f32,
     mass_api: Option<&mass::MassApi>,
 ) -> Result<(), String> {
-    if let Some(surface) = body.surface {
-        append_keys(keys, &fluid_keys(index, body, surface)?)
+    if let Some(fluid) = body.fluid {
+        append_keys(keys, &fluid_keys(index, body.contents, fluid)?)
     } else if model == 0 {
         append_keys(
             keys,
@@ -709,17 +709,14 @@ fn append_material_keys(keys: &mut String, materials: &[String]) -> Result<(), S
     append_keys(keys, "}\n")
 }
 
-fn fluid_keys(index: usize, body: &Body, surface: f32) -> Result<String, String> {
-    let property = super::world_keys::fluid_property(body.contents)?;
-    let damping = body
-        .damping
-        .unwrap_or(super::damping::DEFAULT_WATER_DAMPING);
-    let damping = if damping == 0.0 { 0.0 } else { damping };
+fn fluid_keys(index: usize, contents: i32, fluid: super::Fluid) -> Result<String, String> {
+    let property = super::world_keys::fluid_property(contents)?;
+    let damping = fluid.flow.damping;
+    let surface = fluid.surface;
     let [nx, ny, nz] = super::world_keys::FLUID_NORMAL;
-    let [x, y, z] = super::current::native(body.current_hu);
+    let [x, y, z] = fluid.flow.native_current();
     Ok(format!(
-        "fluid {{\n\"index\" \"{index}\"\n\"surfaceprop\" \"{property}\"\n\"damping\" \"{damping}\"\n\"contents\" \"{}\"\n\"surfaceplane\" \"{nx} {ny} {nz} {surface}\"\n\"currentvelocity\" \"{x} {y} {z}\"\n}}\n",
-        body.contents
+        "fluid {{\n\"index\" \"{index}\"\n\"surfaceprop\" \"{property}\"\n\"damping\" \"{damping}\"\n\"contents\" \"{contents}\"\n\"surfaceplane\" \"{nx} {ny} {nz} {surface}\"\n\"currentvelocity\" \"{x} {y} {z}\"\n}}\n"
     ))
 }
 

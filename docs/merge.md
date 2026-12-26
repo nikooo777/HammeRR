@@ -14,6 +14,8 @@ Join adjacent or overlapping brushes into one convex solid.
 
 - 2–16 brushes, with at most 64 faces per source and result.
 - Sources must share their world or brush-entity owner.
+- Match the [pool overrides](water.md#set-current-and-damping) on all sources.
+  An inherited value and an explicit value can diverge when world settings change.
 - The complete filled volume must be convex. Gaps, cavities and concave unions reject.
   Brushes at odd angles can have gaps that are too small to see.
 - If precision prevents a reliable volume check, merge fewer brushes at a time.

@@ -1358,6 +1358,11 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
             .iter()
             .all(|id| matches!(id, ObjectId::Entity(_)));
     app.set_whole_entity_selection(entity_selection);
+    app.set_single_brush_selection(
+        !session.face_mode()
+            && session.selection().len() == 1
+            && matches!(session.selection().first(), Some(ObjectId::Solid(_))),
+    );
     app.set_brush_entity_selected(entity_selection && session.selection().iter().all(|id| {
         matches!(id, ObjectId::Entity(id) if doc.entity(*id).is_some_and(|entity| !entity.solids.is_empty()))
     }));

@@ -2,13 +2,12 @@ use super::*;
 use map_core::{context, measurements, partition_metadata};
 use source_formats::vmf::{Properties, Solid};
 
-fn solid(solid: &Solid) -> Result<(), String> {
+fn solid(solid: &Solid, world: bool) -> Result<(), String> {
+    map_core::liquid::validate_brush_metadata(solid, world)?;
     if solid.hidden {
         return Err("Hidden selected brushes cannot be extracted".into());
     }
     if solid.sides.len() > instances::MAX_BRUSH_SIDES
-        || !solid.extra.is_empty()
-        || !solid.extra_properties.0.is_empty()
         || solid.sides.iter().any(|side| {
             side.material.len() > instances::MAX_FIELD_BYTES || side.displacement.is_some()
         })
@@ -97,7 +96,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
     for brush in &vmf.world.solids {
         if session.selection.contains(&ObjectId::Solid(brush.id)) {
             world_selected = true;
-            solid(brush)?;
+            solid(brush, true)?;
             side_count += brush.sides.len();
             if side_count > MAX_SIDES {
                 return Err("Extraction exceeds 2048 sides".into());
@@ -164,7 +163,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
         detail_selected = true;
         metadata::editor(entity.editor.as_ref(), false)?;
         for brush in &entity.solids {
-            solid(brush)?;
+            solid(brush, false)?;
             side_count += brush.sides.len();
             if side_count > MAX_SIDES {
                 return Err("Extraction exceeds 2048 sides".into());
@@ -390,6 +389,7 @@ fn solid_bytes(solid: &Solid) -> usize {
                     + side.extra.iter().map(node_bytes).sum::<usize>()
             })
             .sum::<usize>()
+        + properties_bytes(&solid.extra_properties)
         + solid.editor.as_ref().map_or(0, properties_bytes)
 }
 

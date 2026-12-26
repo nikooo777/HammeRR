@@ -1304,7 +1304,7 @@ impl<'a> Expansion<'a> {
                             let ObjectId::Solid(id) = id else {
                                 unreachable!()
                             };
-                            checked_solid_controlled(tx.solid_mut(id)?, self.control)
+                            checked_solid_geometry_controlled(tx.solid_mut(id)?, self.control)
                                 .map_err(EditError::Invalid)?;
                         }
                         Ok(())
@@ -1802,7 +1802,8 @@ impl<'a> Expansion<'a> {
             .expanded(original, transforms.len(), self.control)
             .map_err(EditError::Invalid)?;
         let mut solid = original.clone();
-        checked_solid_controlled(&solid, self.control).map_err(EditError::Invalid)?;
+        checked_placement_geometry(&solid, self.control, detail_owner.is_none())
+            .map_err(EditError::Invalid)?;
         if local_sides.is_some() {
             cubemaps::charge_bindings(&mut self.work, original.sides.len() * 2, self.control)
                 .map_err(EditError::Invalid)?;
@@ -1856,7 +1857,7 @@ impl<'a> Expansion<'a> {
             let ObjectId::Solid(solid) = id else {
                 unreachable!()
             };
-            checked_solid_controlled(tx.solid_mut(solid)?, self.control)
+            checked_placement_geometry(tx.solid_mut(solid)?, self.control, detail_owner.is_none())
                 .map_err(EditError::Invalid)?;
         }
         if let Some(owner) = detail_owner {

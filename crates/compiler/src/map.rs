@@ -245,8 +245,7 @@ pub struct Map<'a> {
     pub texdata: Vec<usize>,
     pub(crate) water_bottom_texinfos: HashMap<usize, usize>,
     pub(crate) split_liquid_sides: BTreeMap<u32, (u32, DVec3)>,
-    pub(crate) water_current: Option<[f32; 3]>,
-    pub(crate) water_damping: Option<f32>,
+    pub(crate) liquid: crate::physics::liquid::Controls,
     pub(crate) water_analogs: Vec<crate::water_analog::Carrier>,
     pub brushes: Vec<MapBrush>,
     /// Entity 0 is worldspawn.
@@ -312,6 +311,30 @@ enum GeometryScope {
     TerrainCollision,
 }
 
+pub fn validate_pool_brush(vmf: &Vmf, solid: &Solid, fs: &GameFs) -> Result<(), String> {
+    if solid.hidden || solid.sides.iter().any(|side| side.displacement.is_some()) {
+        return Err(crate::physics::liquid::ineligible(solid.id));
+    }
+    let mut map = Map::empty(fs, Requirements::GeometrySemantics);
+    map.add_world(vmf);
+    let mut report = Report::default();
+    map.add_brush(solid, 0, 0, None, &mut report, &Control::default())?;
+    if report.has_errors() {
+        return Err(report.preparation_error(
+            "Pool settings",
+            crate::physics::liquid::ineligible(solid.id),
+        ));
+    }
+    if !map
+        .brushes
+        .first()
+        .is_some_and(|brush| crate::water::horizontal_surface(&map, brush).is_some())
+    {
+        return Err(crate::physics::liquid::ineligible(solid.id));
+    }
+    Ok(())
+}
+
 impl<'a> Map<'a> {
     fn empty(fs: &'a GameFs, requirements: Requirements) -> Self {
         Self {
@@ -321,8 +344,7 @@ impl<'a> Map<'a> {
             texdata: Vec::new(),
             water_bottom_texinfos: HashMap::new(),
             split_liquid_sides: BTreeMap::new(),
-            water_current: None,
-            water_damping: None,
+            liquid: Default::default(),
             water_analogs: Vec::new(),
             brushes: Vec::new(),
             entities: Vec::new(),
@@ -352,8 +374,7 @@ impl<'a> Map<'a> {
                     && !key.eq_ignore_ascii_case(crate::MATERIAL_EMISSION_NATIVE_DIRECT_KEY)
                     && !key.eq_ignore_ascii_case(crate::MATERIAL_EMISSION_EXACT_VISIBILITY_KEY)
                     && !key.eq_ignore_ascii_case(crate::GENERATED_DETAIL_LIGHTING_TINT_KEY)
-                    && !key.eq_ignore_ascii_case(crate::WATER_CURRENT_VELOCITY_KEY)
-                    && !key.eq_ignore_ascii_case(crate::WATER_DAMPING_KEY)
+                    && map_core::liquid::LiquidField::from_key(key).is_none()
             })
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();

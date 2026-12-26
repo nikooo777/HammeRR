@@ -174,21 +174,17 @@ pub(super) fn validate(
             .trim_ascii()
             .parse::<i32>()
             .map_err(|_| "body contents must be an integer")?;
-        if fluid != body.surface.is_some() || contents != body.contents {
+        if fluid != body.fluid.is_some() || contents != body.contents {
             return Err("world key body role or contents disagree with the request".into());
         }
-        if let Some(height) = body.surface {
+        if let Some(fluid) = body.fluid {
             let plane = vector::<4>(field(values, "surfaceplane")?)?;
             if plane[..3] != FLUID_NORMAL[..]
-                || plane[3] != height
+                || plane[3] != fluid.surface
                 || !field(values, "surfaceprop")?
                     .eq_ignore_ascii_case(fluid_property(body.contents)?)
-                || number(field(values, "damping")?)?
-                    != body
-                        .damping
-                        .unwrap_or(super::damping::DEFAULT_WATER_DAMPING)
-                || vector::<3>(field(values, "currentvelocity")?)?
-                    != super::current::native(body.current_hu)
+                || number(field(values, "damping")?)? != fluid.flow.damping
+                || vector::<3>(field(values, "currentvelocity")?)? != fluid.flow.native_current()
             {
                 return Err(
                     "fluid surface, property, damping or current disagrees with the request".into(),

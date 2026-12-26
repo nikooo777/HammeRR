@@ -171,6 +171,15 @@ fn plan(document: &Document, sources: &[u32]) -> std::result::Result<(Solid, Res
         inputs.push((owner, solid));
     }
     let (owner, first) = inputs[0];
+    let liquid = crate::liquid::Overrides::from_solid(first).map_err(invalid)?;
+    for (_, solid) in &inputs[1..] {
+        if crate::liquid::Overrides::from_solid(solid).map_err(invalid)? != liquid {
+            return Err(invalid(format!(
+                "Brushes {} and {} have different liquid overrides. Match or remove the overrides before merging",
+                first.id, solid.id
+            )));
+        }
+    }
     let mut merged = first.clone();
     let precise = inputs
         .iter()

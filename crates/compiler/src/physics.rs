@@ -15,9 +15,8 @@ use crate::emit;
 use crate::map::{MAX_COMPILE_COORD, Map};
 use crate::{Control, Diagnostic, Report};
 
-pub(crate) mod current;
-pub(crate) mod damping;
 mod failure;
+pub(crate) mod liquid;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod native;
 pub(super) mod surface_data;
@@ -39,48 +38,11 @@ const MASK_SOLID: i32 =
     contents::SOLID | contents::WINDOW | contents::GRATE | contents::MOVEABLE | contents::MONSTER;
 const WORLD_MASKS: [i32; 3] = [MASK_SOLID, contents::PLAYERCLIP, contents::MONSTERCLIP];
 
-fn finite_decimal(word: &str) -> Option<f64> {
-    let value = word.parse::<f64>().ok()?;
-    let significand = word.split(['e', 'E']).next().unwrap_or(word);
-    if !value.is_finite()
-        || (value == 0.0 && significand.bytes().any(|byte| matches!(byte, b'1'..=b'9')))
-    {
-        return None;
-    }
-    Some(value)
-}
-
-fn admit_authored_liquid(map: &Map, control: &Control, key: &str) -> Result<(), String> {
-    let property = if key == current::WATER_CURRENT_VELOCITY_KEY {
-        "Liquid current"
-    } else {
-        "Liquid damping"
-    };
-    let world = map
-        .entities
-        .first()
-        .ok_or_else(|| format!("{property} requires a world entity"))?
-        .id;
-    let mut eligible = false;
-    for brush in &map.brushes {
-        control.checkpoint()?;
-        if brush.contents & (contents::WATER | contents::SLIME) == 0 {
-            continue;
-        }
-        if crate::water::horizontal_surface(map, brush).is_none() {
-            return Err(format!(
-                "World {world} {key} requires only structural world WATER or SLIME with visible horizontal tops; solid {} is unsupported",
-                brush.id
-            ));
-        }
-        eligible = true;
-    }
-    if !eligible {
-        return Err(format!(
-            "World {world} {key} requires retained structural world WATER or SLIME"
-        ));
-    }
-    Ok(())
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fluid {
+    surface: f32,
+    flow: liquid::Flow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,12 +61,8 @@ struct Shape {
 struct Body {
     contents: i32,
     shapes: Vec<Shape>,
-    #[serde(default)]
-    surface: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    current_hu: Option<[f32; 3]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    damping: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fluid: Option<Fluid>,
     #[serde(default)]
     surface_property: Option<String>,
     #[serde(default)]
@@ -391,9 +349,7 @@ fn plan(
                 groups.remove(&contents).map(|shapes| Body {
                     contents,
                     shapes,
-                    surface: None,
-                    current_hu: None,
-                    damping: None,
+                    fluid: None,
                     surface_property: mass.as_ref().map(|(name, _)| name.clone()),
                     mass_area: mass.as_ref().map(|(_, area)| *area),
                     mesh: None,
@@ -464,20 +420,19 @@ fn plan(
                 bodies.push(Body {
                     contents: MASK_SOLID,
                     shapes: Vec::new(),
-                    surface: None,
-                    current_hu: None,
-                    damping: None,
+                    fluid: None,
                     surface_property: None,
                     mass_area: None,
                     mesh: Some(mesh),
                 });
             }
-            let mut fluids = vec![Vec::new(); water.records.len()];
-            for (index, node) in model.tree.nodes.iter().enumerate() {
-                control.checkpoint()?;
-                let region = water.leaves[index];
-                if region >= 0 && !node.solid() && node.split.is_none() {
-                    fluids[region as usize].push(
+            for fluid in &water.fluids {
+                let record = &water.records[fluid.record];
+                let mut shapes = Vec::with_capacity(fluid.leaves.len());
+                for &index in &fluid.leaves {
+                    control.checkpoint()?;
+                    let node = &model.tree.nodes[index];
+                    shapes.push(
                         hull(
                             map,
                             map.brushes.len() + index,
@@ -499,11 +454,6 @@ fn plan(
                         })?,
                     );
                 }
-            }
-            for (record, shapes) in water.records.iter().zip(fluids) {
-                if shapes.is_empty() {
-                    continue;
-                }
                 let info = &map.texinfos.infos[record.surface_texinfo as usize];
                 let material = map.texdata[info.texdata as usize];
                 let contents =
@@ -511,9 +461,10 @@ fn plan(
                 bodies.push(Body {
                     contents,
                     shapes,
-                    surface: Some(record.surface_z),
-                    current_hu: map.water_current,
-                    damping: map.water_damping,
+                    fluid: Some(Fluid {
+                        surface: record.surface_z,
+                        flow: fluid.flow,
+                    }),
                     surface_property: None,
                     mass_area: None,
                     mesh: None,
@@ -542,9 +493,7 @@ fn plan(
                 return false;
             };
             body.contents == MASK_SOLID
-                && body.surface.is_none()
-                && body.current_hu.is_none()
-                && body.damping.is_none()
+                && body.fluid.is_none()
                 && body.mesh.is_none()
                 && body.shapes.len() == 1
                 && body.shapes[0].brush as usize == carrier.brush
@@ -558,31 +507,10 @@ fn plan(
             return Err("Stationary water physics body prerequisite failed".into());
         }
     }
-    if map.water_current.is_some()
-        && !request
-            .models
-            .iter()
-            .flat_map(|model| &model.bodies)
-            .any(|body| body.current_hu.is_some())
-    {
-        return Err(format!(
-            "World {} {} requires emitted structural world WATER or SLIME fluid bodies",
-            map.entities[0].id,
-            current::WATER_CURRENT_VELOCITY_KEY
-        ));
-    }
-    if map.water_damping.is_some()
-        && !request
-            .models
-            .iter()
-            .flat_map(|model| &model.bodies)
-            .any(|body| body.damping.is_some())
-    {
-        return Err(format!(
-            "World {} {} requires emitted structural world WATER or SLIME fluid bodies",
-            map.entities[0].id,
-            damping::WATER_DAMPING_KEY
-        ));
+    if map.liquid.authored() && water.fluids.is_empty() {
+        return Err(
+            "Liquid settings require emitted structural world water or slime fluid bodies".into(),
+        );
     }
     validate(&request)?;
     Ok(request)
@@ -669,11 +597,6 @@ fn validate(request: &Request) -> Result<(), String> {
     let mut convexes = 0;
     let mut vertices = 0;
     let mut mesh_triangles = 0;
-    let mut uniform_current = None;
-    let mut controlled_fluids = 0_usize;
-    let mut uniform_damping = None;
-    let mut damped_fluids = 0_usize;
-    let mut fluids = 0_usize;
     for model in &request.models {
         if model.index >= request.model_count
             || !seen_models.insert(model.index)
@@ -682,57 +605,15 @@ fn validate(request: &Request) -> Result<(), String> {
         {
             return Err("Physics request has invalid or duplicate model records".into());
         }
+        if model.bodies[0].fluid.is_some() {
+            return Err("CS:S reserves physics body 0 for solid geometry. Add a solid world brush before compiling liquid physics".into());
+        }
         let mut seen_masks = BTreeSet::new();
         let mut seen_mesh = false;
         for body in &model.bodies {
-            if body.surface.is_some() {
-                fluids += 1;
-            }
-            if let Some(value) = body.current_hu {
-                if model.index != 0
-                    || body.surface.is_none()
-                    || body.mesh.is_some()
-                    || !matches!(body.contents, contents::WATER | contents::SLIME)
-                {
-                    return Err(
-                        "Authored liquid current requires a structural world WATER or SLIME fluid body"
-                            .into(),
-                    );
-                }
-                current::validate(value)?;
-                if uniform_current.is_some_and(|previous| previous != value) {
-                    return Err(
-                        "Authored liquid current must be uniform across all world WATER or SLIME fluids"
-                            .into(),
-                    );
-                }
-                uniform_current = Some(value);
-                controlled_fluids += 1;
-            }
-            if let Some(value) = body.damping {
-                if model.index != 0
-                    || body.surface.is_none()
-                    || body.mesh.is_some()
-                    || !matches!(body.contents, contents::WATER | contents::SLIME)
-                {
-                    return Err(
-                        "Authored liquid damping requires a structural world WATER or SLIME fluid body"
-                            .into(),
-                    );
-                }
-                damping::validate(value)?;
-                if uniform_damping.is_some_and(|previous| previous != value) {
-                    return Err(
-                        "Authored liquid damping must be uniform across all world WATER or SLIME fluids"
-                            .into(),
-                    );
-                }
-                uniform_damping = Some(value);
-                damped_fluids += 1;
-            }
             if let Some(name) = &body.surface_property
                 && (model.index == 0
-                    || body.surface.is_some()
+                    || body.fluid.is_some()
                     || body.mesh.is_some()
                     || !valid_surface_property(name))
             {
@@ -765,7 +646,7 @@ fn validate(request: &Request) -> Result<(), String> {
                     request.materials.len(),
                 )?;
                 if model.index != 0
-                    || body.surface.is_some()
+                    || body.fluid.is_some()
                     || !body.shapes.is_empty()
                     || body.contents != MASK_SOLID
                     || seen_mesh
@@ -805,8 +686,9 @@ fn validate(request: &Request) -> Result<(), String> {
                 }
                 continue;
             }
-            let fluid = body.surface.is_some();
-            let valid = if let Some(surface) = body.surface {
+            let fluid = body.fluid.is_some();
+            let valid = if let Some(Fluid { surface, flow }) = body.fluid {
+                flow.validate()?;
                 model.index == 0
                     && matches!(body.contents, contents::WATER | contents::SLIME)
                     && surface.is_finite()
@@ -840,7 +722,7 @@ fn validate(request: &Request) -> Result<(), String> {
                     );
                 }
                 topology::validate(shape)?;
-                if let Some(surface) = body.surface
+                if let Some(Fluid { surface, .. }) = body.fluid
                     && shape
                         .corners
                         .iter()
@@ -850,18 +732,6 @@ fn validate(request: &Request) -> Result<(), String> {
                 }
             }
         }
-    }
-    if uniform_current.is_some() && controlled_fluids != fluids {
-        return Err(
-            "Authored liquid current must cover every fluid body without unsupported liquids"
-                .into(),
-        );
-    }
-    if uniform_damping.is_some() && damped_fluids != fluids {
-        return Err(
-            "Authored liquid damping must cover every fluid body without unsupported liquids"
-                .into(),
-        );
     }
     Ok(())
 }
@@ -1096,7 +966,7 @@ pub(crate) fn bake(
             .models
             .iter()
             .flat_map(|model| &model.bodies)
-            .filter(|body| body.surface.is_some())
+            .filter(|body| body.fluid.is_some())
             .count(),
         mesh_triangles: request
             .models

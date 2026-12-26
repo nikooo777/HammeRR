@@ -771,14 +771,19 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
     Ok(())
 }
 
-fn checked_solid_controlled(solid: &Solid, control: &Control) -> Result<(), String> {
-    checked_solid_geometry_controlled(solid, control).map(|_| ())
-}
-
 pub(crate) fn checked_solid_geometry_controlled(
     solid: &Solid,
     control: &Control,
 ) -> Result<BrushGeometry, String> {
+    checked_placement_geometry(solid, control, false)
+}
+
+fn checked_placement_geometry(
+    solid: &Solid,
+    control: &Control,
+    world: bool,
+) -> Result<BrushGeometry, String> {
+    map_core::liquid::validate_brush_metadata(solid, world)?;
     let precise = solid
         .sides
         .iter()
@@ -786,8 +791,6 @@ pub(crate) fn checked_solid_geometry_controlled(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
     if solid.sides.len() > MAX_BRUSH_SIDES
-        || !solid.extra.is_empty()
-        || !solid.extra_properties.0.is_empty()
         || precise.iter().flatten().any(|ring| ring.has_opaque_fields)
     {
         return Err(format!(

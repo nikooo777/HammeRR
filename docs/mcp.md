@@ -3251,15 +3251,25 @@ without substituting LDR content or invalidating an otherwise valid Legacy pane.
 
 `get_compile_status` marks a completed job stale when consumed material, detail or physics-definition inputs change. `job.material_source_issue` gives the cause; unused runtime assets remain outside this check.
 
-Use `begin_property_edit` with `world:true`, then `update_property_edit` and
-`commit_property_edit` for map-wide liquid physics. The stored keys are
-`_hammerr_water_current_velocity` and `_hammerr_water_damping`. These controls
-apply to structural water and slime. Retain at least one pool. Stationary
-water boxes use separate native controllers. The shared property fields are
-**Liquid current · world units/s** and **Liquid pressure damping**. Compile with
-engine physics. A [compile region](compile-regions.md) can trim a structural
+To change [liquid physics](water.md#set-current-and-damping) for one pool:
+
+1. Call `get_property_inspector {"ids":["solid:10"]}` with the pool's brush ID.
+   Each field shows the override in `values[0].stored`, the result in
+   `values[0].effective` and the world value in `inherited.effective`.
+   Resolve any `issue` before compiling.
+2. Call `begin_property_edit` with the same arguments. Use `{"world":true}`
+   instead to change settings for the whole map.
+3. Send the returned token to `update_property_edit`. For example, use
+   `changes:[{"action":"set","key":"_hammerr_water_current_velocity","value":"48 0 0"},{"action":"remove","key":"_hammerr_water_damping"}]`
+   to set a current and inherit damping. Each update replaces the pending list.
+4. Call `commit_property_edit` with the token. Compile with engine physics.
+
+Keep at least one structural pool for world controls. Stationary water boxes
+use separate native controllers. A [compile region](compile-regions.md) can trim a structural
 world liquid on all six sides. A submerged region keeps the original level
 for fog and buoyancy. Use the original top side ID for cubemap bindings.
+Use `edit_faces` to apply a Water material with a `$bottommaterial` to a
+vertical or downward-facing bank. The compiler builds the wet side from it.
 See [Water and slime](water.md) for material and volume limits.
 Set `pack_water_assets:true` for **Pack liquid assets**, including supported static slime materials, including named envmaps with matching LDR/HDR cubemap files. Settings, recipes and build results retain the `pack_water_assets` and `water_assets` field names. Unsupported closures stop the build.
 For supported static Water surfaces or opaque slime with an explicit `$envmap env_cubemap`, combine `pack_water_assets:true`, `generate_reflections:true` and `lighting:"direct_ldr_hdr"`. The existing sample bindings select generated LDR/HDR pairs; incomplete captures or changed original inputs stop publication. Water bottom and underwater-overlay graphs still require explicit named static LDR/HDR envmaps. Omitted Water envmaps, runtime dependencies below the surface root and material cycles refuse. Water runtime envmap frames must be absent or zero; scalar Patch chains cannot edit the same key in multiple materials. All original declared resources remain packed, including overridden references.

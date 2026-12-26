@@ -806,6 +806,8 @@ pub struct PropVertexLightingStats {
     pub vertices: usize,
     pub ldr_bytes: usize,
     pub hdr_bytes: usize,
+    pub texel_props: usize,
+    pub texel_bytes: usize,
     pub work: usize,
     pub asset_bytes: usize,
     pub reflected_source_props: usize,
@@ -1908,6 +1910,7 @@ fn build(
         material_sources
             .as_ref()
             .filter(|_| options.pack_static_prop_assets),
+        options.bake_static_prop_vertices,
     )?;
     let prop_origins = static_prop_origins::StaticPropOrigins::prepare(
         &prop_stats.sources,

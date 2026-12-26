@@ -11,6 +11,7 @@ pub mod model;
 pub mod model_scale;
 pub mod native_math;
 pub mod particle;
+pub mod ppl;
 pub mod render_color;
 pub mod sound;
 pub mod vhv;

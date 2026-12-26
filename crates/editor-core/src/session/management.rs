@@ -779,7 +779,7 @@ impl Session {
                     .and_then(|class| class.property(key));
                 let liquid = LiquidField::from_key(key)
                     .filter(|_| classname.eq_ignore_ascii_case("worldspawn"));
-                let default = property.and_then(|property| property.default_value());
+                let default = inspector::property_default(&classname, key, property);
                 let current = stored
                     .map(str::to_owned)
                     .or_else(|| liquid.map(LiquidField::default_value))
@@ -943,10 +943,17 @@ impl Session {
                     .eq_ignore_ascii_case(compiler::GENERATED_DETAIL_LIGHTING_TINT_KEY);
             let liquid =
                 LiquidField::from_key(&field.key).filter(|_| target == PropertyTarget::World);
+            let prop_lightmap =
+                inspector::prop_lightmap_key(first.classname().unwrap_or(""), &field.key);
             let mut values = Vec::new();
             let mut compatible = true;
             for entity in &entities {
-                let class = self.definitions.class(entity.classname().unwrap_or(""));
+                let classname = entity.classname().unwrap_or("");
+                if inspector::prop_lightmap_key(classname, &field.key) != prop_lightmap {
+                    compatible = false;
+                    break;
+                }
+                let class = self.definitions.class(classname);
                 let property = if material_emission {
                     None
                 } else {
@@ -960,11 +967,16 @@ impl Session {
                         break;
                     }
                 };
-                if stored.is_none() && property.is_none() && liquid.is_none() && !material_emission
+                if stored.is_none()
+                    && property.is_none()
+                    && liquid.is_none()
+                    && prop_lightmap.is_none()
+                    && !material_emission
                     || !duplicate
                         && property.is_some_and(|property| {
                             (!generated_detail_tint
                                 && liquid.is_none()
+                                && prop_lightmap.is_none()
                                 && property.kind != field.kind)
                                 || property.read_only != field.read_only
                         })
@@ -984,7 +996,7 @@ impl Session {
                 let default = if native_emission || exact_emission {
                     Some("0".into())
                 } else {
-                    property.and_then(|property| property.default_value())
+                    inspector::property_default(classname, &field.key, property)
                 };
                 values.push(PropertyValue {
                     object: if target == PropertyTarget::World {

@@ -199,10 +199,11 @@ pub(super) fn prepare(
         .channels
         .iter()
         .map(|channel| match channel {
-            prop_lighting_assets::Channel::Ldr => LightingChannel::Ldr,
-            prop_lighting_assets::Channel::Hdr => LightingChannel::Hdr,
+            prop_lighting_assets::Channel::Ldr => Ok(LightingChannel::Ldr),
+            prop_lighting_assets::Channel::Hdr => Ok(LightingChannel::Hdr),
+            prop_lighting_assets::Channel::Texels => Err("PPL is not a vertex lighting channel"),
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let mut scene = Scene::new(channels)?;
     let mut model_indices = BTreeMap::<String, usize>::new();
     let mut models = Vec::<ModelData>::new();

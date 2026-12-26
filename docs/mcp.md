@@ -3003,6 +3003,16 @@ remain in native WorldLight records and are excluded from VHV.
 `prop_vertex_lighting.limits.runtime_direct` describe the separation.
 The editor's VHV preview shows the stored base.
 
+For a [per-texel prop lightmap](static-props.md#bake-prop-lightmaps), use
+`set_entity_properties` on a `prop_static` with
+`set: {"generatelightmaps":"1","lightmapresolutionx":"64","lightmapresolutiony":"32"}`.
+Both dimensions must be powers of two from 4 through 512. In `set_compile_settings`,
+enable `bake_static_prop_vertices` with `lighting:"direct_ldr"` or `"direct_ldr_hdr"`.
+Use static lights and a single-LOD model with plain opaque `VertexLitGeneric` materials and
+nonoverlapping, untransformed UVs in [0, 1]. `compile_map` writes one PPL per
+requested prop. LDR and HDR keep separate VHV files but must encode identical
+PPL images. A lightmap component above `2^2.2` in linear RGB stops the build.
+
 Set `styled_model_bounces:true` in `set_compile_settings` with
 `lighting:"direct_ldr"` or `"direct_ldr_hdr"` and `bounces:1` through `4`.
 [Switchable reflections on models](compile-and-play.md#bounce-switchable-lights-onto-models)
@@ -3449,6 +3459,11 @@ verified capture. Source copies cap at 128 KiB per report, within the
 256 KiB report cap. Reduce the existing `prop_limit` (1–32) after a page-budget
 refusal.
 
+`inspect_baked_prop_vertices` returns `props.rows[].ppl` and `selected_prop.ppl`.
+Each is null for a prop without a lightmap or contains `width`, `height`,
+`mip_count`, `path`, `sha256` and `bytes`. The `channel` selection applies to
+vertex colors. `preview_note` explains how to see per-texel lighting in CS:S.
+
 `inspect_baked_lightmaps` previews follow the native rectangular grid, not the actual bake sampling points. The BSP does not store those positions. Builds use [covered boundary sampling and checked contact origins](compile-and-play.md#lightmap-boundary-sampling), and remove [whole matching internal detail caps](compile-and-play.md#world-geometry-and-visibility). These use the existing compile operations without a new setting; geometry, clearance and resource failures remain errors.
 
 `inspect_baked_lightmaps` instance contributors include the complete `occurrence` helper/file route and a readable `occurrence_label`. An instance `source` selector may supply that ordered route to match only the captured occurrence (its first helper must equal `instance` and its last file must equal `file`); omitting it preserves grouped matches across repeated leaf faces with the same legacy instance/file/solid/side identity. Contributor clicks in the human inspector supply the exact captured route. Paths remain historical after source changes. The existing 8 MiB face metadata cap includes actual shared route storage; contributor response copies cap at 512 KiB per page and report unavailable on overflow.
@@ -3571,9 +3586,10 @@ owning-hull shadows.
 Colour selection keeps nearest mip0 RGB and binary64 UV semantics. The coverage
 proof does not certify real-arithmetic UV boundaries or native filtering parity.
 `source_support_certificate` reports face requirements and scopes.
-`integral_representation` reports a method selected from the original source
-triangle plane before integration. Axial planes keep the existing native analytic
-kernel. Their converted binary64 fragments must lie exactly on the original
+`integral_representation` selects rational integration for prop lightmap texels
+on all source planes. Exact shadows exclude the receiving triangle and keep
+the prop's other triangles unless self-shadowing is off.
+For other receivers, axial planes use the native analytic kernel. Their converted binary64 fragments must lie exactly on the original
 source plane and inside their exact constant-transmission regions;
 `fragment_conversion`, `fragment_conversion_candidates` and
 `fragment_conversion_bound_policy` now describe that native axial path only.
@@ -3662,11 +3678,11 @@ legacy native angular arithmetic, native prefix sums before the first rational
 contribution and final lighting scaling. They are not full RGB, BSP quantization
 or native image error bounds.
 In **Build results…**, **Emission visibility policy** reads **Exact byte coverage ·
-native axial / rational oblique integration**. The separate rows are
+native and rational integration**. The separate rows are
 **Native fragment conversion bound (dimensionless)**,
 **Rational numerical enclosure bound, before radiance** and
 **Conversion + rational enclosure bound, before radiance**. **Native axial
-integration cells**, **Rational oblique integration cells** and **Rational
+integration cells**, **Rational integration cells** and **Rational
 numeric work units** show the per-channel work.
 
 Use `[ldr:|hdr:] texture: material R G B brightness` for nearest mip0

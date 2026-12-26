@@ -58,9 +58,16 @@ fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
                     return Err(format!("Static child prop requires {key} 0 or 1"));
                 }
             }
-            "fademindist" | "fademaxdist" | "fadescale" | "screenspacefade" | "mindxlevel"
-            | "maxdxlevel" => {}
-            "body" | "spawnflags" | "generatelightmaps" | "rendermode" | "renderfx" => {
+            "fademindist"
+            | "fademaxdist"
+            | "fadescale"
+            | "screenspacefade"
+            | "mindxlevel"
+            | "maxdxlevel"
+            | "generatelightmaps"
+            | "lightmapresolutionx"
+            | "lightmapresolutiony" => {}
+            "body" | "spawnflags" | "rendermode" | "renderfx" => {
                 if value.parse::<i32>().ok() != Some(0) {
                     return Err(format!("Static child prop requires {key} 0"));
                 }
@@ -92,6 +99,7 @@ fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
     }
     crate::static_props::model_path(entity)?;
     crate::static_props::visibility(entity)?;
+    crate::static_props::lightmap_size(entity)?;
     source_formats::render_color::model_tint(entity)?;
     source_formats::render_color::appearance(entity)?;
     check_pose(entity)?;

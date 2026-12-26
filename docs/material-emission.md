@@ -149,7 +149,7 @@ Resolve opaque, cutout and supported scalar or RGB fractional shadows across the
 2. Enable **Exact emission visibility**, then click **Apply properties**.
 3. Compile with **Direct LDR** or **Direct LDR + HDR**.
 4. Open **Build results…**. **Emission visibility policy** should read
-   **Exact byte coverage · native axial / rational oblique integration**.
+   **Exact byte coverage · native and rational integration**.
    Check the conversion and numerical bounds below.
 
 Exact mode supports uniquely owned world/detail and eligible stationary
@@ -178,17 +178,16 @@ mip0 RGB and binary64 UV calculations. Exact real-arithmetic UV boundaries and
 native filtering parity are not certified. The zero-residual texture path is
 unchanged.
 
-Each original source triangle plane selects its integration method automatically.
-Axial planes keep the existing native analytic kernel: converted binary64
-fragments must stay exactly on the source plane and inside their exact
-constant-transmission regions. Oblique planes integrate those regions directly
-in the exact rational source chart, with exact receiver-horizon clipping for
-normal reception. Original geometry, kernel and shadow points stay unchanged.
-The existing **Exact emission visibility** policy controls both paths; there is
-no new setting. A failure stops the build without switching integration methods.
+[Prop lightmaps](static-props.md#bake-prop-lightmaps) use rational integration
+for all source planes. Each sample excludes its own triangle. Other triangles
+of the same prop still cast shadows unless you disable self-shadowing.
 
-The oblique path evaluates bounded analytic integrals along the actual rational
-domain edges. Certified arithmetic, square-root and angular enclosures bound
+For other receivers, axial sources use the native analytic method. Converted
+fragments must stay on the source plane and inside their exact regions.
+Oblique sources always use rational integration. A failure stops the build.
+
+Rational integration clips the receiver horizon for normal reception and
+evaluates the original regions along their exact edges. Certified arithmetic, square-root and angular enclosures bound
 the numerical result. Both normal reception and the existing angular factor
 for receivers that ignore normals are supported.
 
@@ -273,7 +272,7 @@ scaling. Rational enclosures include byte transmission. Bounds exclude legacy
 native angular arithmetic, native sums before the first rational contribution,
 and final lighting scaling; they are not full RGB, BSP quantization or native
 image error bounds.
-**Native axial integration cells**, **Rational oblique integration cells** and
+**Native axial integration cells**, **Rational integration cells** and
 **Rational numeric work units** report each channel separately.
 **Native direct emission** keeps its separate point approximation.
 Disable **Exact emission visibility** to use the original sampled bake.

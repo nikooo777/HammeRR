@@ -521,7 +521,7 @@ pub(crate) fn preflight<'a>(
         channel_maximum_visibility_integral_error: [0.0; 2],
         channel_total_visibility_integral_error: [0.0; 2],
         visibility_integral_error_scope: "per_LDR_HDR_receiver_dimensionless_sum_of_native_fragment_conversion_and_rational_integration_enclosures_before_radiance_excludes_legacy_native_angular_arithmetic_native_prefix_accumulation_and_final_lighting_scaling",
-        rational_integration_policy: "original_oblique_rational_domain_boundary_integral_exact_ray_cross_dot_certified_positive_sqrt_atan2_via_half_angle_reduced_interval_atan_alternating_Horner_through_degree33_with_tail_exact_rational_Machin_pi_bracket_completed_domain_triangle_cells_no_subdivision",
+        rational_integration_policy: "oblique_or_prop_texel_rational_domain_boundary_integral_exact_ray_cross_dot_certified_positive_sqrt_atan2_via_half_angle_reduced_interval_atan_alternating_Horner_through_degree33_with_tail_exact_rational_Machin_pi_bracket_completed_domain_triangle_cells_no_subdivision",
         numeric_work_policy: "per_LDR_HDR_rational_boundary_kernel_and_RGB_accumulation_raw_work_units_charged_once_to_shared_budget_native_path_zero_exact_geometry_retains_existing_8x_charge",
         native_policy: if native_enabled {
             "native_centroid_direct_indexed_reflected_ambient"
@@ -530,7 +530,7 @@ pub(crate) fn preflight<'a>(
         },
     };
     let visibility = if exact_enabled {
-        "Exact emission visibility integrates original byte-coverage domains with additive saturated transport: original axial source planes retain the certified native analytic kernel; oblique planes use a rational-domain analytic boundary integral with exact ray cross/dot products and certified positive sqrt, atan2 and pi enclosures. Rational cells count completed domain triangles without subdivision. Source geometry, shadow points and native centroid policy remain unchanged; unsupported providers, sources, arithmetic or exhausted resources fail the request"
+        "Exact emission visibility integrates original byte-coverage domains with additive saturated transport: prop lightmap texels and oblique sources use a rational-domain analytic boundary integral. Other axial sources use the certified native analytic kernel. The boundary integral works with exact ray cross/dot products and certified positive sqrt, atan2 and pi enclosures. Rational cells count completed domain triangles without subdivision. Source geometry, shadow points and native centroid policy remain unchanged; unsupported providers, sources, arithmetic or exhausted resources fail the request"
     } else {
         "Material emission uses sampled segment shadows"
     };
@@ -821,6 +821,7 @@ pub(super) struct Sample {
     pub normal: DVec3,
     pub origin: DVec3,
     pub face: Option<usize>,
+    pub receiving_triangle: Option<super::props::PropPrimitive>,
     pub angular: ReceiverAngularMode,
 }
 
@@ -1968,7 +1969,9 @@ impl Prepared {
                             &mut |amount| work.borrow_mut().consume(amount),
                             &mut |_, provider| {
                                 work.borrow_mut().consume(1)?;
-                                if !provider.owned_by(context.skip_owner) {
+                                if !provider.owned_by(context.skip_owner)
+                                    && Some(provider.primitive()) != sample.receiving_triangle
+                                {
                                     let result = if let Some((material, coordinates)) =
                                         provider.exact_alpha()
                                     {

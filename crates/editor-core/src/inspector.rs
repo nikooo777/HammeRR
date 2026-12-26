@@ -7,6 +7,33 @@ use source_formats::vmf::Entity;
 
 pub(crate) use map_core::liquid::LiquidField;
 
+const PROP_LIGHTMAP_KEYS: [&str; 3] = [
+    "generatelightmaps",
+    "lightmapresolutionx",
+    "lightmapresolutiony",
+];
+
+pub(crate) fn prop_lightmap_key(classname: &str, key: &str) -> Option<&'static str> {
+    if !classname.eq_ignore_ascii_case("prop_static") {
+        return None;
+    }
+    PROP_LIGHTMAP_KEYS
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case(key))
+}
+
+pub(crate) fn property_default(
+    classname: &str,
+    key: &str,
+    property: Option<&Property>,
+) -> Option<String> {
+    match prop_lightmap_key(classname, key) {
+        Some("generatelightmaps") => Some("0".into()),
+        Some(_) => None,
+        None => property.and_then(Property::default_value),
+    }
+}
+
 pub(crate) fn liquid_field(liquid: LiquidField, key: String, value: String, stored: bool) -> Field {
     let mut field = Field {
         key,
@@ -142,6 +169,9 @@ pub(crate) fn label(key: &str, property: Option<&Property>) -> String {
         "targetname" => "Name".into(),
         "origin" => "Position".into(),
         "angles" => "Rotation".into(),
+        "generatelightmaps" => "Bake lightmap".into(),
+        "lightmapresolutionx" => "Lightmap width".into(),
+        "lightmapresolutiony" => "Lightmap height".into(),
         "_light" => "Light color".into(),
         "_ambient" => "Ambient color".into(),
         "_cone" => "Outer cone angle".into(),
@@ -222,10 +252,10 @@ fn moves(entity: &Entity) -> bool {
     })
 }
 
-fn preview_choices(
+fn preview_choices<V: ToString, L: Into<String>>(
     field: &mut Field,
     property: Option<&Property>,
-    options: impl IntoIterator<Item = (u8, &'static str)>,
+    options: impl IntoIterator<Item = (V, L)>,
 ) {
     field.kind = "choices".into();
     field.control = Control::Choices;
@@ -262,7 +292,11 @@ fn preview_choices(
             0,
             Choice {
                 value: field.value.clone(),
-                label: format!("{} (stored)", field.value),
+                label: if !field.stored && field.value.is_empty() {
+                    "Choose…".into()
+                } else {
+                    format!("{} (stored)", field.value)
+                },
             },
         );
     }
@@ -287,6 +321,8 @@ fn field(
     stored_value: Option<&str>,
     duplicate: bool,
 ) -> Field {
+    let classname = entity.classname().unwrap_or_default();
+    let prop_lightmap = prop_lightmap_key(classname, &key);
     let material_emission = compiler::is_material_emission_key(&key)
         && entity
             .classname()
@@ -328,7 +364,13 @@ fn field(
         field.read_only = property.is_some_and(|property| property.read_only);
         return field;
     }
-    let kind = if emission_policy {
+    let kind = if let Some(key) = prop_lightmap {
+        if key == "generatelightmaps" {
+            "choices"
+        } else {
+            "integer"
+        }
+    } else if emission_policy {
         "boolean"
     } else if detail_tint || generated_detail_tint {
         "string"
@@ -350,7 +392,7 @@ fn field(
             _ => None,
         })
         .or_else(|| emission_policy.then(|| "0".into()))
-        .or_else(|| property.and_then(Property::default_value))
+        .or_else(|| property_default(classname, &key, property))
         .unwrap_or_default();
     let mut result = Field {
         label: label(&key, property),
@@ -417,7 +459,14 @@ fn field(
             "Stored in the water transition projection. Use Edit overlays… to refit or move it."
                 .into();
     }
-    let classname = entity.classname().unwrap_or_default();
+    if let Some(key) = prop_lightmap {
+        result.advanced = false;
+        result.description = if key == "generatelightmaps" {
+            "Set both lightmap dimensions to bake lighting per texel. Enable Bake static-prop vertex lighting in Compile and keep vertex lighting enabled on this prop."
+        } else {
+            "Size in texels. Choose a power of two from 4 through 512 for each dimension."
+        }.into();
+    }
     if compiler::instances::entity_parameter(classname, &result.key, &result.value).is_some()
         || property.is_some()
             && crate::session::Session::template_field(classname, &result.key, &result.value, kind)
@@ -429,6 +478,19 @@ fn field(
         if matches!(kind, "choices" | "flags" | "integer" | "float") {
             return result;
         }
+    }
+    if let Some(key) = prop_lightmap {
+        if key == "generatelightmaps" {
+            preview_choices(&mut result, property, [(0, "Off"), (1, "On")]);
+        } else {
+            preview_choices(
+                &mut result,
+                property,
+                source_formats::ppl::SIDES.map(|size| (size, size.to_string())),
+            );
+            result.kind = kind.into();
+        }
+        return result;
     }
     if detail_tint {
         result.description = "Tints the baked light on this detail prop. White keeps the full light; 128 is about half. Enter red, green and blue from 0 to 255.".into();
@@ -704,6 +766,16 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
             }
         }
     }
+    if entity
+        .classname()
+        .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
+    {
+        for key in PROP_LIGHTMAP_KEYS {
+            if !names.iter().any(|(name, _)| name.eq_ignore_ascii_case(key)) {
+                names.push((key.into(), None));
+            }
+        }
+    }
     if dynamic_model(entity, class) {
         for key in ["rendermode", "renderamt", "renderfx"]
             .into_iter()
@@ -766,6 +838,9 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
             compiler::MATERIAL_EMISSION_FILE_KEY => 5,
             compiler::MATERIAL_EMISSION_NATIVE_DIRECT_KEY => 6,
             compiler::MATERIAL_EMISSION_EXACT_VISIBILITY_KEY => 7,
+            "generatelightmaps" => 9,
+            "lightmapresolutionx" => 10,
+            "lightmapresolutiony" => 11,
             _ => 8,
         };
         (field.advanced, priority)

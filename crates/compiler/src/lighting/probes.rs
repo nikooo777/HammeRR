@@ -450,6 +450,7 @@ pub(super) fn bake(
                             normal,
                             origin: point,
                             face: None,
+                            receiving_triangle: None,
                             angular: super::ReceiverAngularMode::Normal,
                         },
                         super::emission::Context {

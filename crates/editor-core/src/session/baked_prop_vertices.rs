@@ -1,9 +1,9 @@
 use std::io::{self, Write};
 
-use compiler::prop_lighting_assets::{self, ValidatedPropLighting};
+use compiler::prop_lighting_assets::{self, Receiver, ValidatedPropLighting};
 use serde_json::{Value, json};
 use source_formats::bsp::{Bsp, PakLimits};
-use source_formats::vhv;
+use source_formats::{ppl, vhv};
 
 use super::{Actor, Session, baked_build};
 use glam::Vec3;
@@ -426,6 +426,7 @@ fn empty_report(query: &Query, build: Value) -> Value {
         "selected_prop":null,"channels":[],"props":page_value(query.prop_offset,query.prop_limit,0,Vec::new()),
         "selected":null,"sections":page_value(query.section_offset,query.section_limit,0,Vec::new()),
         "vertices":page_value(query.vertex_offset,query.vertex_limit,0,Vec::new()),"statistics":null,
+        "preview_note":"The prop preview shows vertex colors (VHV) only. Choose Run map to see per-texel lighting (PPL) in CS:S.",
         "color_encoding":{"storage":"bgra8","range":[0,255],"alpha":"stored component; current writer emits 255; not an authored opacity measurement","units":"encoded_vertex_color_bytes","explanation":"Raw lossy gamma/overbright encoded vertex-color bytes, not linear RGBExp32 intensity, irradiance, material-modulated screen pixels or exposure-adapted brightness. HDR uses the same byte encoding independently. RGBA is only byte reordering."},
         "limits":{"bsp_bytes":baked_build::MAX_BSP_BYTES,"pak_bytes":PakLimits::default().max_total_bytes,"source_bytes":SOURCE_BYTES,"live_bytes":MAX_CALL_BYTES,"report_bytes":MAX_REPORT_BYTES,"page_source_bytes":MAX_PAGE_SOURCE_BYTES,"page_props":MAX_PAGE_PROPS,"page_sections":MAX_PAGE_SECTIONS,"page_vertices":MAX_PAGE_VERTICES,"diagnostics":MAX_DIAGNOSTICS,"diagnostic_bytes":MAX_DIAGNOSTIC_BYTES,"receiver_sections":prop_lighting_assets::MAX_RECEIVER_MESHES},
         "diagnostics":[]
@@ -456,6 +457,27 @@ fn source_association(
     Ok(json!({"status":"available","origin":origin,"label":label,"description":description}))
 }
 
+fn prop_lightmap(
+    bundle: &ValidatedPropLighting,
+    receiver: Option<&Receiver>,
+) -> Result<Value, String> {
+    let Some(Receiver {
+        ordinal,
+        texel_size: Some(size),
+        ..
+    }) = receiver
+    else {
+        return Ok(Value::Null);
+    };
+    let (asset, _) = bundle
+        .asset(*ordinal, prop_lighting_assets::Channel::Texels)
+        .ok_or("Baked prop lightmap is missing from the validated build")?;
+    Ok(json!({
+        "width":size[0],"height":size[1],"mip_count":ppl::mip_count(*size),
+        "path":asset.path,"sha256":asset.sha256,"bytes":asset.bytes
+    }))
+}
+
 fn inspect_bundle(
     bundle: &ValidatedPropLighting,
     query: &Query,
@@ -481,6 +503,15 @@ fn inspect_bundle(
         Ok(_) => json!({"status":"available","diagnostics":[]}),
         Err(reason) => json!({"status":"unavailable","diagnostics":[reason]}),
     };
+    let receiver_for = |ordinal: u32| {
+        manifest.and_then(|manifest| {
+            manifest
+                .receivers
+                .binary_search_by_key(&ordinal, |receiver| receiver.ordinal)
+                .ok()
+                .map(|index| &manifest.receivers[index])
+        })
+    };
     let mut source_bytes = 0usize;
     let mut rows = Vec::new();
     if let Some(props) = props {
@@ -491,16 +522,20 @@ fn inspect_bundle(
             .skip(query.prop_offset)
             .take(query.prop_limit)
         {
-            let receiver = manifest.and_then(|manifest| {
-                manifest
-                    .receivers
-                    .binary_search_by_key(&(ordinal as u32), |receiver| receiver.ordinal)
-                    .ok()
-                    .map(|index| &manifest.receivers[index])
-            });
+            let receiver = receiver_for(ordinal as u32);
             let source_association =
                 source_association(source_associations, ordinal, &mut source_bytes)?;
-            rows.push(json!({"source_association":source_association,"ordinal":ordinal,"model":props.model_name(prop.model as usize).map_err(|error|error.to_string())?,"origin":prop.origin,"skin":prop.skin,"flags":prop.flags,"status":if prop.flags & 0x40 != 0{"disabled_by_prop"}else if receiver.is_some(){"baked"}else{"not_baked"},"checksum":receiver.map(|receiver|receiver.checksum),"section_count":receiver.map_or(0,|receiver|receiver.meshes.len()),"vertex_count":receiver.map_or(0,|receiver|receiver.meshes.iter().map(|mesh|mesh.vertex_count as usize).sum::<usize>()),"channels":if receiver.is_some(){manifest.map(|manifest|manifest.channels.as_slice()).unwrap_or_default()}else{&[]}}));
+            rows.push(json!({
+                "source_association":source_association,"ordinal":ordinal,
+                "model":props.model_name(prop.model as usize).map_err(|error|error.to_string())?,
+                "origin":prop.origin,"skin":prop.skin,"flags":prop.flags,
+                "status":if prop.flags & 0x40 != 0{"disabled_by_prop"}else if receiver.is_some(){"baked"}else{"not_baked"},
+                "checksum":receiver.map(|receiver|receiver.checksum),
+                "section_count":receiver.map_or(0,|receiver|receiver.meshes.len()),
+                "vertex_count":receiver.map_or(0,|receiver|receiver.meshes.iter().map(|mesh|mesh.vertex_count as usize).sum::<usize>()),
+                "channels":if receiver.is_some(){manifest.map(|manifest|manifest.channels.as_slice()).unwrap_or_default()}else{&[]},
+                "ppl":prop_lightmap(bundle, receiver)?
+            }));
         }
     }
     report["props"] = page_value(query.prop_offset, query.prop_limit, total, rows);
@@ -523,7 +558,12 @@ fn inspect_bundle(
     {
         let association =
             source_association(source_associations, ordinal as usize, &mut source_bytes)?;
-        report["selected_prop"] = json!({"ordinal":ordinal,"model":props.model_name(props.props[ordinal as usize].model as usize).map_err(|error|error.to_string())?,"source_association":association});
+        report["selected_prop"] = json!({
+            "ordinal":ordinal,
+            "model":props.model_name(props.props[ordinal as usize].model as usize).map_err(|error|error.to_string())?,
+            "source_association":association,
+            "ppl":prop_lightmap(bundle, receiver_for(ordinal))?
+        });
     }
     let selected = ordinal.and_then(|ordinal| bundle.asset(ordinal, channel));
     let Some((asset, data)) = selected else {

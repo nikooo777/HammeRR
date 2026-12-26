@@ -30,6 +30,7 @@ pub(super) struct Sample {
 pub(super) struct Reception {
     pub angular: ReceiverAngularMode,
     pub skip_owner: Option<u32>,
+    pub receiving_triangle: Option<super::props::PropPrimitive>,
     pub styles: Styles,
 }
 
@@ -98,6 +99,7 @@ pub(super) fn direct_skipping_owner(
         Reception {
             angular: ReceiverAngularMode::Normal,
             skip_owner,
+            receiving_triangle: None,
             styles: Styles::All,
         },
         budget,
@@ -197,6 +199,7 @@ pub(super) fn direct_with_reception(
                 normal: sample.normal,
                 origin: sample.origin,
                 face: None,
+                receiving_triangle: reception.receiving_triangle,
                 angular: reception.angular,
             },
             super::emission::Context {

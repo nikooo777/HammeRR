@@ -7,7 +7,7 @@ use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use source_formats::bsp::{self, Bsp, Lump, PakArchive, PakEntry, PakLimits};
 use source_formats::gamefs::{AssetSourcePaths, GameFs, asset_relative};
-use source_formats::{mdl, vhv};
+use source_formats::{mdl, ppl, vhv};
 
 use crate::Control;
 use crate::asset_sources::{AssetSourceGuard, SourceGuardPolicy, capture_asset_source_guard, hash};
@@ -15,7 +15,7 @@ use crate::asset_sources::{AssetSourceGuard, SourceGuardPolicy, capture_asset_so
 pub const MANIFEST_PATH: &str = "hammerr/generated-prop-lighting.json";
 pub const LDR_MAP_FLAG: u32 = 1;
 pub const HDR_MAP_FLAG: u32 = 2;
-pub const MAX_RECEIVER_MESHES: usize = 256;
+pub const MAX_RECEIVER_MESHES: usize = ppl::MAX_MESHES;
 const MAP_FLAGS: u32 = LDR_MAP_FLAG | HDR_MAP_FLAG;
 const DISABLE_VERTEX_LIGHTING: u32 = 0x40;
 const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -32,6 +32,16 @@ const MAX_CHANNELS: usize = 2;
 pub enum Channel {
     Ldr,
     Hdr,
+    Texels,
+}
+
+impl From<bsp::LightingKind> for Channel {
+    fn from(kind: bsp::LightingKind) -> Self {
+        match kind {
+            bsp::LightingKind::Ldr => Self::Ldr,
+            bsp::LightingKind::Hdr => Self::Hdr,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +76,23 @@ pub struct Receiver {
     pub checksum: u32,
     #[serde(deserialize_with = "bounded_vec::<_, _, MAX_MESHES>")]
     pub meshes: Vec<MeshLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texel_size: Option<[u32; 2]>,
+}
+
+pub(crate) fn texel_layout(receiver: &Receiver) -> io::Result<ppl::Layout> {
+    let size = receiver
+        .texel_size
+        .ok_or_else(|| invalid("Prop lighting receiver has no requested lightmap dimensions"))?;
+    if receiver.meshes.iter().any(|mesh| mesh.vertex_count == 0) {
+        return Err(invalid("Prop lightmaps require nonempty hardware sections"));
+    }
+    if receiver.meshes.iter().any(|mesh| mesh.lod != 0) {
+        return Err(invalid(
+            "Prop lightmaps require a single draw LOD with one UV atlas",
+        ));
+    }
+    ppl::Layout::new(size, receiver.meshes.iter().map(|mesh| mesh.lod))
 }
 
 #[derive(Debug)]
@@ -215,7 +242,7 @@ impl PropLightingPlan {
         for asset in generated {
             checkpoint(control)?;
             if asset.data.len() > PakLimits::default().max_entry_bytes {
-                return Err(invalid("Generated VHV exceeds 16 MiB"));
+                return Err(invalid("Generated prop lighting file exceeds 16 MiB"));
             }
             total = total
                 .checked_add(asset.data.len())
@@ -477,36 +504,32 @@ fn validate_metadata(manifest: &PropLightingManifest, assets: bool) -> io::Resul
         if vertices == 0 {
             return Err(invalid("Prop lighting receiver has no color vertices"));
         }
+        if receiver.texel_size.is_some() {
+            texel_layout(receiver)?;
+        }
     }
     if !assets {
         return Ok(());
     }
-    let count = manifest
-        .receivers
-        .len()
-        .checked_mul(manifest.channels.len())
-        .ok_or_else(|| invalid("Prop lighting asset count overflow"))?;
-    if manifest.assets.len() != count {
+    let expected = manifest.receivers.iter().flat_map(|receiver| {
+        manifest
+            .channels
+            .iter()
+            .copied()
+            .chain(receiver.texel_size.map(|_| Channel::Texels))
+            .map(move |channel| (receiver, channel))
+    });
+    if manifest.assets.len() != expected.clone().count() {
         return Err(invalid(
-            "Prop lighting assets do not cover every receiver and channel",
+            "Prop lighting assets must cover every vertex channel and requested lightmap",
         ));
     }
     let mut bytes = 0_usize;
-    for (asset, (receiver, channel)) in
-        manifest
-            .assets
-            .iter()
-            .zip(manifest.receivers.iter().flat_map(|receiver| {
-                manifest
-                    .channels
-                    .iter()
-                    .map(move |channel| (receiver, channel))
-            }))
-    {
+    for (asset, (receiver, channel)) in manifest.assets.iter().zip(expected) {
         digest(&asset.sha256)?;
         if asset.ordinal != receiver.ordinal
-            || asset.channel != *channel
-            || asset.path != asset_path(receiver.ordinal, *channel)
+            || asset.channel != channel
+            || asset.path != asset_path(receiver.ordinal, channel)
             || asset.bytes == 0
             || asset.bytes > PakLimits::default().max_entry_bytes
         {
@@ -605,6 +628,18 @@ fn verify_archive(
             .binary_search_by_key(&asset.ordinal, |receiver| receiver.ordinal)
             .map(|index| &manifest.receivers[index])
             .map_err(|_| invalid("Generated lighting has no receiver"))?;
+        if asset.channel == Channel::Texels {
+            let view = ppl::View::parse(data)?;
+            if view.checksum() != receiver.checksum
+                || Some(view.size()) != receiver.texel_size
+                || !view.lods().eq(receiver.meshes.iter().map(|mesh| mesh.lod))
+            {
+                return Err(invalid(
+                    "Generated PPL checksum, dimensions or hardware sections differ",
+                ));
+            }
+            continue;
+        }
         let metadata = vhv::inspect(data, vhv::Limits::default())?;
         if metadata.checksum != receiver.checksum || metadata.mesh_count != receiver.meshes.len() {
             return Err(invalid(
@@ -827,6 +862,7 @@ fn channel_flags(channels: &[Channel]) -> u32 {
             | match channel {
                 Channel::Ldr => LDR_MAP_FLAG,
                 Channel::Hdr => HDR_MAP_FLAG,
+                Channel::Texels => 0,
             }
     })
 }
@@ -835,13 +871,15 @@ fn asset_path(ordinal: u32, channel: Channel) -> String {
     match channel {
         Channel::Ldr => format!("sp_{ordinal}.vhv"),
         Channel::Hdr => format!("sp_hdr_{ordinal}.vhv"),
+        Channel::Texels => format!("texelslighting_{ordinal}.ppl"),
     }
 }
 
 fn generated_name(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     let base = path.rsplit('/').next().unwrap_or(&path);
-    base.starts_with("sp_") && base.ends_with(".vhv")
+    (base.starts_with("sp_") && base.ends_with(".vhv"))
+        || (base.starts_with("texelslighting_") && base.ends_with(".ppl"))
 }
 
 fn path(path: &str) -> io::Result<()> {

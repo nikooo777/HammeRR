@@ -6,7 +6,7 @@ export component BakedPropVerticesWindow inherits Window {
     preferred-width: 920px;
     preferred-height: 640px;
     min-width: 760px;
-    min-height: 520px;
+    min-height: 600px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Baked prop vertices - HammeRR";
@@ -22,6 +22,7 @@ export component BakedPropVerticesWindow inherits Window {
     in property <string> build-state;
     in property <string> channels;
     in property <string> selected;
+    in property <string> lightmap;
     in property <string> statistics;
     in property <string> diagnostics;
     in property <[string]> prop-rows;
@@ -62,7 +63,7 @@ export component BakedPropVerticesWindow inherits Window {
                 IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
             }
             if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
-            if root.channels != "": MutedText { text: root.channels; }
+            if root.channels != "": MutedText { text: "VHV · " + root.channels; }
             HorizontalLayout {
                 spacing: Theme.space-xl;
                 vertical-stretch: 1;
@@ -111,6 +112,7 @@ export component BakedPropVerticesWindow inherits Window {
                 }
             }
             if root.selected != "": Text { text: root.selected; wrap: word-wrap; }
+            if root.lightmap != "": MutedText { text: root.lightmap; }
             if root.leaf-bounds-state != "": MutedText { text: root.leaf-bounds-state; }
             if root.diagnostics != "": MutedText { text: root.diagnostics; }
             HorizontalLayout {

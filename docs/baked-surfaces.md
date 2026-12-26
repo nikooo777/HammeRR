@@ -144,7 +144,7 @@ prepare again. Other objects still cast shadows on the prop.
 - The preview shows initial brush-model poses. Runtime motion, native
   adaptation and exact game appearance are unavailable. Settled dynamic
   lights affect particle tint only.
-- Static props require generated vertex lighting. Prop inspection is double-sided. Face density and smoothing groups do not apply to props. Prop lightmaps remain unavailable.
+- Static props require generated vertex lighting. Prop inspection is double-sided. Face density and smoothing groups do not apply to props. Use **Run map** to see [prop lightmaps](static-props.md#bake-prop-lightmaps).
 - Resource and GPU adapter limits can refuse preparation or display. For prepared static props, **Show** checks the combined CPU working budget before enabling the layer. If compiled mesh generation fails, the layer is disabled and its diagnostic is retained. Authored geometry stays available. An upload failure does not publish a successful frame.
 
 Use `inspect_baked_surfaces` and `set_baked_surfaces` through MCP.

@@ -2453,7 +2453,8 @@ impl Visibility {
         remaining_cells: usize,
         budget: &mut Budget<'_>,
     ) -> Result<Integration, String> {
-        if self.normal_squared == Rational::ONE {
+        // UV clipping can leave prop texel shadows thinner than one binary64 step on axial sources.
+        if self.normal_squared == Rational::ONE && sample.receiving_triangle.is_none() {
             self.finish_native(sample.point, budget)
                 .map(Integration::Native)
         } else {

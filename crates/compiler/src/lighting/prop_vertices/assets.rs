@@ -124,10 +124,16 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
         &mut self,
         model: &Model,
         index: usize,
+        texels: bool,
         budget: &mut Budget<'_>,
     ) -> Result<(), String> {
         let _decoded = budget.reserve_bytes(MAX_MATERIAL_BYTES * 128)?;
-        self.find_material(model, index, budget).map(|_| ())
+        let (name, material) = self.find_material(model, index, budget)?;
+        if texels {
+            budget.consume(material.params.len() + 32)?;
+            texel_base(&material).map_err(|error| format!("{name}: {error}"))?;
+        }
+        Ok(())
     }
 
     fn find_material(
@@ -170,23 +176,27 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
         &mut self,
         model: &Model,
         index: usize,
+        texels: bool,
         budget: &mut Budget<'_>,
     ) -> Result<Arc<SourceMaterial>, String> {
         let _decoded = budget.reserve_bytes(MAX_MATERIAL_BYTES * 128)?;
         let (name, material) = self.find_material(model, index, budget)?;
         budget.consume(material.params.len() + 32)?;
-        let primary = material
-            .primary_base_texture_key()
-            .map_err(|error| error.to_string())?;
-        let key =
-            primary.ok_or("Reflected prop sources require a selected original base texture")?;
-        let base = HeaderProvider::new(&material, key)?;
-        if base.runtime() {
-            return Err(format!(
-                "Reflected prop source {name} uses a runtime base texture"
-            ));
-        }
-        let reflectivity = match ReflectivityProvider::new(&material, primary)? {
+        let base = if texels {
+            texel_base(&material).map_err(|error| format!("{name}: {error}"))?
+        } else {
+            let key = material
+                .primary_base_texture_key()?
+                .ok_or("Reflected prop sources require a selected original base texture")?;
+            let base = HeaderProvider::new(&material, key)?;
+            if base.runtime() {
+                return Err(format!(
+                    "Reflected prop source {name} uses a runtime base texture"
+                ));
+            }
+            base
+        };
+        let reflectivity = match ReflectivityProvider::new(&material, Some(base.key))? {
             ReflectivityProvider::CompileDefault => {
                 return Err(format!(
                     "Reflected prop source {name} requires measured VTF or authored reflectivity"
@@ -237,6 +247,25 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
     pub fn finish(self) -> Vec<Allocation> {
         self.inner.into_allocations()
     }
+}
+
+fn texel_base(material: &Material) -> Result<HeaderProvider, String> {
+    validate_material(material)?;
+    if material.get("$basetexturetransform").is_some() {
+        return Err("Prop lightmaps require untransformed primary UVs".into());
+    }
+    if material
+        .params
+        .iter()
+        .any(|(key, value)| key == "$nocull" && value.trim().parse::<f64>() != Ok(0.0))
+    {
+        return Err("Prop lightmaps require a single-sided material".into());
+    }
+    let base = HeaderProvider::new(material, "$basetexture")?;
+    if base.runtime() {
+        return Err("Prop lightmaps cannot use a runtime base texture".into());
+    }
+    Ok(base)
 }
 
 pub(super) fn validate_material(material: &Material) -> Result<(), String> {

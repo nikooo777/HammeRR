@@ -1627,6 +1627,16 @@ fn bake_inner(
             "Baked static-prop vertex colors for {} props, {} models, {} hardware sections and {} vertices in {} channel(s)",
             prop_stats.props, prop_stats.models, prop_stats.meshes, prop_stats.vertices,
             if dual { 2 } else { 1 }), None, None));
+        if prop_stats.texel_props > 0 {
+            report.diagnostics.push(Diagnostic::info(
+                format!(
+                    "Baked per-texel static-prop lighting for {} props ({} PPL bytes)",
+                    prop_stats.texel_props, prop_stats.texel_bytes
+                ),
+                None,
+                None,
+            ));
+        }
         stats.prop_lighting_assets = Some(plan);
         stats.prop_vertex_lighting = Some(prop_stats);
     }
@@ -1872,6 +1882,12 @@ fn bake_channel(
         .unwrap_or_default();
     if sun_directions.len() > 1 {
         budget.consume(sun_directions.len())?;
+    }
+    let has_texels = prop_vertices
+        .as_ref()
+        .is_some_and(|prepared| prepared.has_texels());
+    if has_texels && world_lights.iter().any(|light| light.style != 0) {
+        return Err("Per-texel prop lighting requires static lights. Remove switched and animated styles or turn off Bake lightmap on the props.".into());
     }
     let prop_context = super::prop_vertices::Context {
         map,
@@ -2198,6 +2214,7 @@ fn bake_channel(
                                     normal: shading,
                                     origin,
                                     face: Some(plan.face),
+                                    receiving_triangle: None,
                                     angular: super::ReceiverAngularMode::Normal,
                                 },
                                 super::emission::Context {
@@ -2349,7 +2366,7 @@ fn bake_channel(
                 prop_bounce_work += budget.work - prop_start;
                 budget.phase(LightingPhase::Bounce);
             }
-            if !options.reflect_static_props
+            if (!options.reflect_static_props || has_texels)
                 && prop_vertices.is_some()
                 && index + 1 == options.bounces
             {
@@ -2397,21 +2414,25 @@ fn bake_channel(
         budget.phase(LightingPhase::PropVertices);
         super::prop_vertices::publish_channel(prepared, state, budget)?;
     }
-    if !options.reflect_static_props
-        && options.bounces > 0
+    if ((!options.reflect_static_props && options.bounces > 0)
+        || (options.reflect_static_props && has_texels))
         && let Some(prepared) = prop_vertices
     {
-        let surfaces = prop_source
-            .as_ref()
-            .ok_or("Bounced prop source lighting is missing")?;
+        let indirect = if options.bounces > 0 {
+            Some(super::prop_vertices::Indirect {
+                surfaces: prop_source
+                    .as_ref()
+                    .ok_or("Bounced prop source lighting is missing")?,
+                quality: sky_quality,
+            })
+        } else {
+            None
+        };
         budget.phase(LightingPhase::PropVertices);
         super::prop_vertices::bake_channel(
             prepared,
             &prop_context,
-            Some(super::prop_vertices::Indirect {
-                surfaces,
-                quality: sky_quality,
-            }),
+            indirect,
             kind,
             &mut candidates,
             report,

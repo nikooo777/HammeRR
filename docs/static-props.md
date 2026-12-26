@@ -36,7 +36,7 @@ Use supported opaque, cutout or translucent prop triangles to attenuate [materia
 3. Enable **Exact emission visibility**, then click **Apply properties**.
 4. Open **Build settings…** and choose **Direct LDR** or **Direct LDR + HDR**. For RGB transmission, enable **Brush texture shadows** and **Colored texture shadows**.
 5. Compile.
-6. Open **Build results…**. **Emission visibility policy** reads **Exact byte coverage · native axial / rational oblique integration**. Check **Diagnostics** and the separate conversion and numerical bounds.
+6. Open **Build results…**. **Emission visibility policy** reads **Exact byte coverage · native and rational integration**. Check **Diagnostics** and the separate conversion and numerical bounds.
 
 Shadows use actual triangles from body 0 and LOD 0 with the selected **Skin**
 and compiled pose, including supported referenced props. Materials require plain
@@ -108,6 +108,33 @@ Cutout receivers accept the same base texture edits and material keys as packing
 Every hardware vertex keeps its lighting colors; receiver textures are read only
 when shadow casting, packing or enabled reflected sources need them.
 Use [baked prop inspection](baked-prop-vertices.md) to read the emitted samples.
+
+## Bake prop lightmaps
+
+Use a per-texel lightmap (PPL) for finer shadows on a static prop with widely
+spaced vertices. Each requested placement gets its own lightmap and full mip chain.
+
+1. Select the `prop_static`. In **Inspector**, set **Bake lightmap** to **On**.
+2. Set **Lightmap width** and **Lightmap height**. Choose a power of two from
+   4 through 512 for each dimension, such as 64 × 32.
+3. In **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR** and
+   enable **Bake static-prop vertex lighting**.
+4. Compile. Open **Build → Inspect compiled map → Baked prop vertices…** and
+   choose a **VHV + PPL** row. Check the dimensions, mip count and packed path.
+   **VHV only** marks props with vertex lighting alone.
+5. Choose **Run map** to see the lightmap in CS:S. The editor previews the
+   baked vertex colors (VHV) only.
+
+Use a model with one level of detail and plain opaque `VertexLitGeneric`
+materials. Its UVs must lie between 0 and 1 without overlap or texture
+transforms. Use static lights only. Switchable lights and patterns stop a
+build that requests prop lightmaps.
+
+CS:S uses one PPL per prop across LDR and HDR. A dual-channel build keeps
+separate VHV files and requires identical encoded lightmap images. Different
+images or any lightmap component above `2^2.2` (about 4.59 in linear RGB) stop the build.
+Choose **Direct LDR** for a single lighting channel, or set **Bake lightmap**
+to **Off** to keep independent vertex lighting.
 
 ## Reflect light from static props
 

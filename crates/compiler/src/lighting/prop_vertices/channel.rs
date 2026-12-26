@@ -52,11 +52,10 @@ pub(in crate::lighting) fn begin_channel(
         let result = (|| {
             for &original in &used.originals {
                 budget.consume(1)?;
-                let color = super::vertex_color(
-                    original as usize,
-                    &data.model.vertices[original as usize],
+                let color = super::receiver_color(
+                    super::SampleSite::Vertex(original as usize),
+                    super::vertex_sample(&data.model.vertices[original as usize], &placement)?,
                     receiver,
-                    &placement,
                     ctx,
                     None,
                     angular,
@@ -142,11 +141,10 @@ pub(in crate::lighting) fn advance_channel(
             for (compact, &original) in used.originals.iter().enumerate() {
                 budget.consume(1)?;
                 let direct = state.direct[plan.ranges[receiver_index].start + compact];
-                let color = super::vertex_color(
-                    original as usize,
-                    &data.model.vertices[original as usize],
+                let color = super::receiver_color(
+                    super::SampleSite::Vertex(original as usize),
+                    super::vertex_sample(&data.model.vertices[original as usize], &placement)?,
                     receiver,
-                    &placement,
                     ctx,
                     Some(&indirect),
                     angular,
@@ -190,13 +188,10 @@ pub(in crate::lighting) fn publish_channel(
     if state.direct.len() != plan.vertices || !state.snapshot.same_geometry(&plan.geometry) {
         return Err("Reflected prop publication lost its compact vertex bindings".into());
     }
-    let channel = if state.kind == LightingKind::Hdr {
-        Channel::Hdr
-    } else {
-        Channel::Ldr
-    };
+    let channel = Channel::from(state.kind);
     if prepared
-        .generated
+        .output
+        .assets
         .iter()
         .any(|asset| asset.channel == channel)
     {
@@ -224,22 +219,9 @@ pub(in crate::lighting) fn publish_channel(
                 colors,
             });
         }
-        let (asset, total) = super::encode_output(
-            receiver.metadata.ordinal,
-            data.layout.checksum as u32,
-            state.kind,
-            meshes,
-            prepared.generated_bytes,
-            &mut prepared.output_allocation,
-            budget,
-        )?;
-        let bytes = asset.data.len();
-        prepared.generated.push(asset);
-        prepared.generated_bytes = total;
-        match state.kind {
-            LightingKind::Ldr => prepared.stats.ldr_bytes += bytes,
-            LightingKind::Hdr => prepared.stats.hdr_bytes += bytes,
-        }
+        prepared
+            .output
+            .vertices(&receiver.metadata, state.kind, meshes, budget)?;
     }
     prepared.stats.work += state.work + budget.work() - start;
     Ok(())

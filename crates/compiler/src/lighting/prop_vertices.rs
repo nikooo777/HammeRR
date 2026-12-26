@@ -25,6 +25,7 @@ pub use assets::load_prop_vertex_material;
 mod color;
 mod indirect;
 mod sources;
+mod texels;
 pub(super) use sources::{SourceSnapshot, SourceTriangle};
 mod channel;
 pub(super) use channel::{advance_channel, begin_channel, publish_channel};
@@ -52,15 +53,20 @@ struct BoundReceiver {
 pub(super) struct Prepared {
     models: Vec<ModelData>,
     receivers: Vec<BoundReceiver>,
-    generated: Vec<GeneratedAsset>,
+    output: LightingOutput,
     sources: Vec<SourceAsset>,
     missing: Vec<String>,
     stats: PropVertexLightingStats,
     allocation: Allocation,
     source_allocation: Allocation,
-    output_allocation: Allocation,
-    generated_bytes: usize,
+
     reflection: Option<sources::Plan>,
+}
+
+impl Prepared {
+    pub(super) fn has_texels(&self) -> bool {
+        self.stats.texel_props != 0
+    }
 }
 
 pub(super) struct Context<'a> {
@@ -190,12 +196,12 @@ pub(super) fn prepare<'a>(
     let mut allocation = budget.reserve_bytes(
         count * size_of::<BoundReceiver>()
             + MAX_MODELS * size_of::<ModelData>()
-            + count * 2 * size_of::<GeneratedAsset>(),
+            + count * 3 * size_of::<GeneratedAsset>(),
     )?;
     let mut models = Vec::with_capacity(MAX_MODELS);
     let mut receivers = Vec::with_capacity(count);
     let mut by_model = BTreeMap::new();
-    let mut admitted_materials = std::collections::BTreeSet::new();
+    let mut admitted_materials = BTreeMap::new();
     let mut source_materials = BTreeMap::new();
     let mut total_vertices = 0usize;
     let mut total_meshes = 0usize;
@@ -221,6 +227,8 @@ pub(super) fn prepare<'a>(
                 .model_name(usize::from(prop.model))
                 .map_err(|error| error.to_string())?;
             admit_prop(entity, prop, path)?;
+            let texel_size = crate::static_props::lightmap_size(entity)?;
+            let texels = texel_size.is_some();
             let model_index = match by_model.get(path).copied() {
                 Some(index) => index,
                 None => {
@@ -295,18 +303,22 @@ pub(super) fn prepare<'a>(
                     false
                 };
                 let key = (model_index, material);
-                if reflected_material && !source_materials.contains_key(&key) {
-                    if !admitted_materials.contains(&key) {
+                let admitted = admitted_materials.get(&key).copied();
+                let need_source = reflected_material && !source_materials.contains_key(&key);
+                if need_source || admitted.is_none() || (texels && admitted == Some(false)) {
+                    if admitted.is_none() {
                         allocation.grow(budget, 128)?;
                     }
-                    allocation.grow(budget, 128 + 16 * size_of::<Allocation>())?;
-                    source_materials
-                        .insert(key, assets.source_material(&data.model, material, budget)?);
-                    admitted_materials.insert(key);
-                } else if !admitted_materials.contains(&key) {
-                    allocation.grow(budget, 128)?;
-                    assets.material(&data.model, material, budget)?;
-                    admitted_materials.insert(key);
+                    if need_source {
+                        allocation.grow(budget, 128 + 16 * size_of::<Allocation>())?;
+                        source_materials.insert(
+                            key,
+                            assets.source_material(&data.model, material, texels, budget)?,
+                        );
+                    } else {
+                        assets.material(&data.model, material, texels, budget)?;
+                    }
+                    admitted_materials.insert(key, texels || admitted == Some(true));
                 }
             }
             total_vertices = total_vertices
@@ -336,13 +348,19 @@ pub(super) fn prepare<'a>(
                     .into()
                 })
                 .collect();
+            let metadata = Receiver {
+                ordinal: ordinal as u32,
+                model: path.to_owned(),
+                checksum: data.layout.checksum as u32,
+                meshes,
+                texel_size,
+            };
+            if texels {
+                crate::prop_lighting_assets::texel_layout(&metadata)
+                    .map_err(|error| format!("{path}: {error}"))?;
+            }
             receivers.push(BoundReceiver {
-                metadata: Receiver {
-                    ordinal: ordinal as u32,
-                    model: path.to_owned(),
-                    checksum: data.layout.checksum as u32,
-                    meshes,
-                },
+                metadata,
                 prop: prop.clone(),
                 source: source_id,
                 model: model_index,
@@ -382,14 +400,23 @@ pub(super) fn prepare<'a>(
     let reflected_source_triangles = reflection.as_ref().map_or(0, sources::Plan::triangle_count);
     let reflected_source_vertices = reflection.as_ref().map_or(0, |plan| plan.source_vertices);
     let (sources, missing, source_allocation) = tracker.finish();
+    let texel_props = receivers
+        .iter()
+        .filter(|r| r.metadata.texel_size.is_some())
+        .count();
     Ok(Some(Prepared {
         models,
         receivers,
-        generated: Vec::with_capacity(count * 2),
+        output: LightingOutput {
+            assets: Vec::with_capacity(count * 3),
+            allocation: budget.reserve_bytes(0)?,
+            bytes: 0,
+        },
         sources,
         missing,
         stats: PropVertexLightingStats {
             props: count,
+            texel_props,
             models: by_model.len(),
             meshes: total_meshes,
             vertices: total_vertices,
@@ -401,16 +428,27 @@ pub(super) fn prepare<'a>(
         },
         allocation,
         source_allocation,
-        output_allocation: budget.reserve_bytes(0)?,
-        generated_bytes: 0,
+
         reflection,
     }))
 }
 
-fn sample(vertex: &Vertex, placement: &DAffine3) -> Result<receivers::Sample, String> {
-    let point = placement.transform_point3(DVec3::from_array(vertex.position.map(f64::from)));
+fn vertex_sample(vertex: &Vertex, placement: &DAffine3) -> Result<receivers::Sample, String> {
+    sample(
+        DVec3::from_array(vertex.position.map(f64::from)),
+        DVec3::from_array(vertex.normal.map(f64::from)),
+        placement,
+    )
+}
+
+fn sample(
+    position: DVec3,
+    normal: DVec3,
+    placement: &DAffine3,
+) -> Result<receivers::Sample, String> {
+    let point = placement.transform_point3(position);
     let normal = placement
-        .transform_vector3(DVec3::from_array(vertex.normal.map(f64::from)))
+        .transform_vector3(normal)
         .try_normalize()
         .ok_or("Baked prop vertex normal is invalid")?;
     if !point.is_finite() || point.abs().max_element() > MAX_COMPILE_COORD {
@@ -450,7 +488,7 @@ fn validate_point(
         },
     )?;
     if buried.is_some() {
-        return Err("Baked prop vertex is buried inside a world brush beyond the 1e-6 boundary band; embedded-vertex recovery is unsupported".into());
+        return Err("Baked prop sample is buried inside a world brush beyond the 1e-6 boundary band; embedded-vertex recovery is unsupported".into());
     }
     let terrain = ctx.terrain.nearest(
         point,
@@ -459,7 +497,7 @@ fn validate_point(
         &mut |triangle| Ok(triangle.point_contact(point)?.then_some((0.0, ()))),
     )?;
     if terrain.is_some() {
-        return Err("Baked prop vertex touches a terrain triangle within 1e-6 units; triangle support contacts are unsupported".into());
+        return Err("Baked prop sample touches a terrain triangle within 1e-6 units; triangle support contacts are unsupported".into());
     }
     let props = ctx.props.nearest(
         point,
@@ -468,17 +506,21 @@ fn validate_point(
         &mut |triangle| Ok(triangle.point_contact(point, ordinal)?.then_some((0.0, ()))),
     )?;
     if props.is_some() {
-        return Err("Baked prop vertex touches another prop triangle within 1e-6 units; triangle support contacts are unsupported".into());
+        return Err("Baked prop sample touches another prop triangle within 1e-6 units; triangle support contacts are unsupported".into());
     }
     Ok(())
 }
 
+enum SampleSite {
+    Vertex(usize),
+    Triangle(usize),
+}
+
 #[allow(clippy::too_many_arguments)]
-fn vertex_color(
-    index: usize,
-    vertex: &Vertex,
+fn receiver_color(
+    site: SampleSite,
+    sample: receivers::Sample,
     receiver: &BoundReceiver,
-    placement: &DAffine3,
     ctx: &Context<'_>,
     indirect: Option<&Indirect<'_>>,
     angular: super::ReceiverAngularMode,
@@ -493,7 +535,6 @@ fn vertex_color(
     } else {
         receivers::STYLE_COUNT + 4
     })?;
-    let sample = sample(vertex, placement)?;
     let point = sample.point;
     let normal = sample.normal;
     let result = (|| {
@@ -513,6 +554,13 @@ fn vertex_color(
                 receivers::Reception {
                     angular,
                     skip_owner: skipped_owner,
+                    receiving_triangle: match site {
+                        SampleSite::Vertex(_) => None,
+                        SampleSite::Triangle(triangle) => Some(super::props::PropPrimitive {
+                            owner: receiver.metadata.ordinal,
+                            triangle,
+                        }),
+                    },
                     styles: receivers::Styles::StaticOnly,
                 },
                 budget,
@@ -556,46 +604,58 @@ fn vertex_color(
         Ok::<_, String>(color)
     })();
     result.map_err(|error| {
+        let site = match site {
+            SampleSite::Vertex(index) => format!("vertex {index}"),
+            SampleSite::Triangle(index) => format!("lightmap triangle {index}"),
+        };
         format!(
-            "vertex {index} at ({:.6}, {:.6}, {:.6}): {error}",
+            "{site} at ({:.6}, {:.6}, {:.6}): {error}",
             point.x, point.y, point.z,
         )
     })
 }
 
-fn encode_output(
-    ordinal: u32,
-    checksum: u32,
-    kind: LightingKind,
-    meshes: Vec<vhv::Mesh>,
-    generated_bytes: usize,
-    output_allocation: &mut Allocation,
-    budget: &mut Budget<'_>,
-) -> Result<(GeneratedAsset, usize), String> {
-    let file = vhv::File { checksum, meshes };
-    let limits = vhv::Limits::default();
-    let bytes = file
-        .encoded_len(limits)
-        .map_err(|error| error.to_string())?;
-    let total = generated_bytes
-        .checked_add(bytes)
-        .filter(|bytes| *bytes <= MAX_GENERATED_BYTES)
-        .ok_or("Baked prop VHV output exceeds its aggregate 64 MiB limit")?;
-    output_allocation.grow(budget, bytes)?;
-    budget.consume(bytes.div_ceil(64))?;
-    let data = file.to_bytes(limits).map_err(|error| error.to_string())?;
-    Ok((
-        GeneratedAsset {
-            ordinal,
-            channel: if kind == LightingKind::Hdr {
-                Channel::Hdr
-            } else {
-                Channel::Ldr
-            },
-            data,
-        },
-        total,
-    ))
+struct LightingOutput {
+    assets: Vec<GeneratedAsset>,
+    allocation: Allocation,
+    bytes: usize,
+}
+
+impl LightingOutput {
+    fn reserve(&mut self, bytes: usize, budget: &mut Budget<'_>) -> Result<(), String> {
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .filter(|bytes| *bytes <= MAX_GENERATED_BYTES)
+            .ok_or("Baked prop VHV and PPL output exceeds its aggregate 64 MiB limit")?;
+        self.allocation.grow(budget, bytes)?;
+        budget.consume(bytes.div_ceil(64))
+    }
+
+    fn vertices(
+        &mut self,
+        receiver: &Receiver,
+        kind: LightingKind,
+        meshes: Vec<vhv::Mesh>,
+        budget: &mut Budget<'_>,
+    ) -> Result<(), String> {
+        let file = vhv::File {
+            checksum: receiver.checksum,
+            meshes,
+        };
+        let limits = vhv::Limits::default();
+        self.reserve(
+            file.encoded_len(limits)
+                .map_err(|error| error.to_string())?,
+            budget,
+        )?;
+        self.assets.push(GeneratedAsset {
+            ordinal: receiver.ordinal,
+            channel: kind.into(),
+            data: file.to_bytes(limits).map_err(|error| error.to_string())?,
+        });
+        Ok(())
+    }
 }
 
 pub(super) fn bake_channel(
@@ -612,8 +672,17 @@ pub(super) fn bake_channel(
         .receivers
         .iter()
         .try_fold(0usize, |count, receiver| {
+            let vertices = if prepared.reflection.is_none() {
+                prepared.models[receiver.model].layout.vertices.len()
+            } else {
+                0
+            };
+            let pixels = receiver
+                .metadata
+                .texel_size
+                .map_or(0, |[w, h]| (w * h) as usize);
             count
-                .checked_add(prepared.models[receiver.model].layout.vertices.len())
+                .checked_add(vertices + pixels)
                 .ok_or("Prop vertex planned sample count overflow")
         })?;
     budget.plan_samples(planned)?;
@@ -655,12 +724,40 @@ pub(super) fn bake_channel(
             .prop
             .transform()
             .map_err(|error| error.to_string())?;
-        let _cache = budget.reserve::<Option<vhv::Bgra8>>(data.model.vertices.len())?;
-        let _meshes = budget.reserve::<vhv::Mesh>(data.layout.sections.len())?;
-        let _colors = budget.reserve::<vhv::Bgra8>(data.layout.vertices.len())?;
-        let mut cached = vec![None; data.model.vertices.len()];
-        let mut meshes = Vec::with_capacity(data.layout.sections.len());
         let result = (|| {
+            if let Some(size) = receiver.metadata.texel_size {
+                texels::bake(
+                    &receiver.metadata,
+                    &data.model,
+                    size,
+                    kind,
+                    &mut prepared.output,
+                    budget,
+                    |triangle, point, normal, budget| {
+                        receiver_color(
+                            SampleSite::Triangle(triangle),
+                            sample(point, normal, &placement)?,
+                            receiver,
+                            ctx,
+                            indirect.as_ref(),
+                            angular,
+                            &directions,
+                            cone,
+                            None,
+                            candidates,
+                            budget,
+                        )
+                    },
+                )?;
+            }
+            if prepared.reflection.is_some() {
+                return Ok(());
+            }
+            let _cache = budget.reserve::<Option<vhv::Bgra8>>(data.model.vertices.len())?;
+            let _meshes = budget.reserve::<vhv::Mesh>(data.layout.sections.len())?;
+            let _colors = budget.reserve::<vhv::Bgra8>(data.layout.vertices.len())?;
+            let mut cached = vec![None; data.model.vertices.len()];
+            let mut meshes = Vec::with_capacity(data.layout.sections.len());
             for section in &data.layout.sections {
                 let mut colors = Vec::with_capacity(section.vertices.len());
                 for &index in &data.layout.vertices[section.vertices.clone()] {
@@ -669,11 +766,10 @@ pub(super) fn bake_channel(
                     let color = match cached[index] {
                         Some(color) => color,
                         None => {
-                            let color = color::encode(vertex_color(
-                                index,
-                                &data.model.vertices[index],
+                            let color = color::encode(receiver_color(
+                                SampleSite::Vertex(index),
+                                vertex_sample(&data.model.vertices[index], &placement)?,
                                 receiver,
-                                &placement,
                                 ctx,
                                 indirect.as_ref(),
                                 angular,
@@ -698,25 +794,9 @@ pub(super) fn bake_channel(
                     colors,
                 });
             }
-            let ordinal = receiver.metadata.ordinal;
-            let checksum = data.layout.checksum as u32;
-            let (asset, total) = encode_output(
-                ordinal,
-                checksum,
-                kind,
-                meshes,
-                prepared.generated_bytes,
-                &mut prepared.output_allocation,
-                budget,
-            )?;
-            let bytes = asset.data.len();
-            prepared.generated.push(asset);
-            prepared.generated_bytes = total;
-            match kind {
-                LightingKind::Ldr => prepared.stats.ldr_bytes += bytes,
-                LightingKind::Hdr => prepared.stats.hdr_bytes += bytes,
-            }
-            Ok::<_, String>(())
+            prepared
+                .output
+                .vertices(&receiver.metadata, kind, meshes, budget)
         })();
         if let Err(error) = result {
             let receiver = &prepared.receivers[receiver_index];
@@ -726,7 +806,7 @@ pub(super) fn bake_channel(
                 Some(format!("entity:{}", receiver.source)),
                 Some(DVec3::from_array(receiver.prop.origin.map(f64::from))),
             ));
-            return Err("Static-prop vertex lighting failed".into());
+            return Err("Static-prop lighting failed".into());
         }
     }
     prepared.stats.work += budget.work() - start;
@@ -744,18 +824,30 @@ pub(super) fn finish(
     let Prepared {
         models,
         receivers,
-        generated,
+        output:
+            LightingOutput {
+                assets: generated,
+                allocation: output_allocation,
+                bytes: generated_bytes,
+            },
         sources,
         missing,
         mut stats,
         allocation,
         source_allocation,
-        output_allocation,
-        generated_bytes,
+
         reflection,
     } = prepared;
     drop(reflection);
     drop(models);
+    for asset in &generated {
+        let bytes = asset.data.len();
+        match asset.channel {
+            Channel::Ldr => stats.ldr_bytes += bytes,
+            Channel::Hdr => stats.hdr_bytes += bytes,
+            Channel::Texels => stats.texel_bytes += bytes,
+        }
+    }
     let source_bytes = sources.iter().map(|source| source.bytes).sum::<usize>();
     let _publication = budget.reserve_bytes(
         MAX_GENERATED_BYTES * 3 + generated_bytes * 3 + source_bytes * 2 + 2 * 1024 * 1024,

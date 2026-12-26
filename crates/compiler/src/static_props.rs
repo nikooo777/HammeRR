@@ -49,6 +49,43 @@ pub(crate) fn skin(entity: &Entity) -> Result<i32, String> {
     integer(entity, "skin", 0)
 }
 
+pub fn lightmap_value(key: &str, value: &str) -> Result<u32, String> {
+    match key {
+        "generatelightmaps" => match value {
+            "0" => Ok(0),
+            "1" => Ok(1),
+            _ => Err("generatelightmaps must be 0 or 1".into()),
+        },
+        "lightmapresolutionx" | "lightmapresolutiony" => value
+            .parse::<u32>()
+            .ok()
+            .filter(|size| source_formats::ppl::SIDES.contains(size))
+            .ok_or_else(|| format!("Set {key} to a power of two from 4 through 512")),
+        _ => Err(format!("Unknown static-prop lightmap key {key}")),
+    }
+}
+
+pub(crate) fn lightmap_size(entity: &Entity) -> Result<Option<[u32; 2]>, String> {
+    let value = |key: &str| {
+        entity
+            .properties
+            .unique(key)?
+            .map(|raw| lightmap_value(key, raw))
+            .transpose()
+    };
+    if value("generatelightmaps")? != Some(1) {
+        return Ok(None);
+    }
+    if integer(entity, "disablevertexlighting", 0)? != 0 {
+        return Err("Set disablevertexlighting to 0 to bake a prop lightmap".into());
+    }
+    let side = |key: &str| value(key)?.ok_or_else(|| format!("Set {key} to bake a prop lightmap"));
+    Ok(Some([
+        side("lightmapresolutionx")?,
+        side("lightmapresolutiony")?,
+    ]))
+}
+
 pub(crate) struct Visibility {
     fade_min: f32,
     fade_max: f32,
@@ -218,9 +255,7 @@ pub fn authored(entity: &Entity, header: ModelHeader) -> Result<StaticProp, Stri
         }
     }
     source_formats::model_scale::scale(entity)?;
-    if integer(entity, "generatelightmaps", 0)? != 0 {
-        return Err("Per-texel static-prop lightmaps are not supported yet".into());
-    }
+    lightmap_size(entity)?;
     if integer(entity, "body", 0)? != 0 {
         return Err("Static props require body 0; use prop_dynamic for bodygroups".into());
     }
@@ -249,6 +284,7 @@ pub(crate) fn bake(
     mut source_reads: Option<&mut crate::lighting::asset_tracking::SourceReads>,
     instance_metadata: &crate::instances::StaticPropMetadata<'_>,
     retained_sources: Option<&crate::asset_sources::BuildMaterialSources>,
+    bake_static_prop_vertices: bool,
 ) -> Result<Stats, String> {
     let mut props = StaticProps {
         version: 6,
@@ -293,6 +329,12 @@ pub(crate) fn bake(
         let result = (|| {
             if props.props.len() >= bsp::MAX_STATIC_PROPS {
                 return Err("Static-prop count exceeds the native limit".into());
+            }
+            if !bake_static_prop_vertices && lightmap_size(entity)?.is_some() {
+                return Err(
+                    "Enable Bake static-prop vertex lighting in Compile to bake a prop lightmap"
+                        .into(),
+                );
             }
             let path = model_path(entity)?;
             if !models.contains_key(&path) {

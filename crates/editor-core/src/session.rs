@@ -1772,6 +1772,12 @@ impl Session {
         if let Some(field) = liquid {
             field.validate(value)?;
         }
+        if let Some(value) = value
+            && let Some(lightmap) = inspector::prop_lightmap_key(classname, key)
+            && compiler::instances::static_prop_parameter(classname, key, value).is_none()
+        {
+            compiler::static_props::lightmap_value(lightmap, value)?;
+        }
         if let Some(property) = self
             .definitions
             .class(classname)

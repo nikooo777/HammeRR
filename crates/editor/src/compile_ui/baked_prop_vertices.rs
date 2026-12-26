@@ -1,4 +1,5 @@
 use super::inspection_text;
+use crate::count::count;
 use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -63,6 +64,7 @@ fn clear(window: &BakedPropVerticesWindow, state: &RefCell<State>) {
     window.set_section_page("".into());
     window.set_vertex_page("".into());
     window.set_selected("".into());
+    window.set_lightmap("".into());
     window.set_statistics("".into());
     window.set_channels("".into());
     window.set_can_frame(false);
@@ -103,6 +105,29 @@ fn source_text(association: &Value, historical: bool, compact: bool) -> String {
                 .unwrap_or("No captured metadata")
         )
     }
+}
+
+fn lightmap_text(report: &Value) -> String {
+    let lightmap = &report["selected_prop"]["ppl"];
+    if lightmap.is_null() {
+        return String::new();
+    }
+    let (Some(width), Some(height), Some(levels), Some(path), Some(bytes), Some(hash), Some(note)) = (
+        lightmap["width"].as_u64(),
+        lightmap["height"].as_u64(),
+        lightmap["mip_count"].as_u64(),
+        lightmap["path"].as_str(),
+        lightmap["bytes"].as_u64(),
+        lightmap["sha256"].as_str(),
+        report["preview_note"].as_str(),
+    ) else {
+        return "Prop lightmap details are incomplete. Refresh the build.".into();
+    };
+    format!(
+        "PPL · {width}×{height} · {} · {path} · {} · SHA256 {hash}\n{note}",
+        count(levels as usize, "mip level", "mip levels"),
+        count(bytes as usize, "byte", "bytes")
+    )
 }
 
 fn present(window: &BakedPropVerticesWindow, report: &Value) {
@@ -148,14 +173,27 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
             .into(),
     );
     window.set_prop_rows(strings(rows(&report["props"]).iter().map(|prop| {
+        let model = prop["model"].as_str().unwrap_or("unknown model");
+        let label = match prop["status"].as_str() {
+            Some("baked") => {
+                let lighting = if prop["ppl"].is_object() {
+                    "VHV + PPL"
+                } else {
+                    "VHV only"
+                };
+                match prop["vertex_count"].as_u64() {
+                    Some(vertices) => format!(
+                        "{lighting} · {model} · {}",
+                        count(vertices as usize, "vertex", "vertices")
+                    ),
+                    None => format!("{lighting} · {model} · Vertex count unavailable"),
+                }
+            }
+            Some("disabled_by_prop") => format!("Disabled · {model}"),
+            _ => format!("No baked colors · {model}"),
+        };
         format!(
-            "{} · {} · at {} · {}",
-            prop["model"].as_str().unwrap_or("unknown model"),
-            match (prop["status"].as_str(), prop["vertex_count"].as_u64()) {
-                (Some("not_baked"), _) => "no baked colors".into(),
-                (_, Some(vertices)) => crate::count::count(vertices as usize, "vertex", "vertices"),
-                (status, None) => status.unwrap_or("unavailable").replace('_', " "),
-            },
+            "{label} · at {} · {}",
             inspection_text::position(&prop["origin"]),
             source_text(
                 &prop["source_association"],
@@ -198,6 +236,7 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
             report["vertices"]["lod"], selected["path"].as_str().unwrap_or("?"), selected["bytes"],
             selected["sha256"].as_str().unwrap_or("?"), report["bake"]["source_closure"].as_str().unwrap_or("unverifiable"))
     } else if report["selected_prop"].is_object(){source}else { String::new() }.into());
+    window.set_lightmap(lightmap_text(report).into());
     let statistics = &report["statistics"];
     window.set_statistics(
         if statistics.is_object() {

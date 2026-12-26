@@ -95,7 +95,7 @@ what it does. A greyed-out option says what it needs.
 | **Postprocess order** | Run lighting before physics, or physics before lighting. |
 | **Brush texture shadows** | Use supported cutout or translucent brush and terrain textures for light blocking. |
 | **Colored texture shadows** | Tint baked light through admitted fractional textures; requires **Brush texture shadows** and lit mode. Default off. |
-| **Bake static-prop vertex lighting** | Write supported per-vertex prop lighting. |
+| **Bake static-prop vertex lighting** | Bake vertex colors and any [lightmaps requested on individual props](static-props.md#bake-prop-lightmaps). |
 | **Generate reflections** | Capture and pack scene cubemaps with private CS:S clients. |
 | **Reflection bounces** | Choose 1–4. Extra bounces let reflective faces show other reflections. |
 | **Generate radar overview** | Draw a top-down cutaway and pack the CS:S overview into the BSP. |
@@ -250,6 +250,8 @@ Use **50 percent falloff distance** and **0 percent falloff distance** for contr
 Named lights can use supported switching and built-in patterns. Custom or unsupported appearances reject.
 These point/spot styles can coexist with **Bake static-prop vertex lighting**.
 The VHV base stores style 0. The game adds direct light as the style changes.
+[Per-texel prop lightmaps](static-props.md#bake-prop-lightmaps) require static lights
+and one encoded image shared by all baked lighting channels.
 Each face supports four styles, including Normal. If this limit is exceeded,
 the build error identifies the source side, sample position and light groups.
 Remove unnecessary light names or reduce overlapping groups.
@@ -524,7 +526,7 @@ Use **Previous**, **Next** and **Go to point** to inspect points. **Unload path*
 Open **Build results…** after a lit build:
 
 - [**Baked lightmaps…**](baked-lightmaps.md) shows face samples and source contributors.
-- [**Baked prop vertices…**](baked-prop-vertices.md) shows prop vertex colors.
+- [**Baked prop vertices…**](baked-prop-vertices.md) shows vertex colors and identifies each packed prop lightmap by size, mip count, path and hash.
 - [**Compiled lights…**](compiled-lights.md) shows emitted light records.
 - [**Compiled details…**](compiled-details.md) shows final detail placements.
 

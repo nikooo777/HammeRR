@@ -211,7 +211,7 @@ fn material_emission_details(stats: &serde_json::Value) -> String {
             "sampled_segments" => "Sampled segments",
             "exact_byte_coverage_original_plane_native_axial_or_rational_boundary_kernel"
             | "exact_byte_coverage_original_plane_native_axial_or_rational_bernstein_kernel" => {
-                "Exact byte coverage · native axial / rational oblique integration"
+                "Exact byte coverage · native and rational integration"
             }
             "exact_byte_coverage_convex_hull_and_mesh_triangle_topology_bounded_kernel_conversion" => {
                 "Exact byte-coverage hulls and mesh triangles"
@@ -252,7 +252,7 @@ fn material_emission_details(stats: &serde_json::Value) -> String {
                 ),
                 (
                     "channel_rational_integration_cells",
-                    "Rational oblique integration cells",
+                    "Rational integration cells",
                 ),
                 (
                     "channel_rational_numeric_work",

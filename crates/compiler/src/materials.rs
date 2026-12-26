@@ -8,6 +8,7 @@ use source_formats::gamefs::GameFs;
 use source_formats::vmt::{self, Material};
 use source_formats::vtf::Vtf;
 
+pub(crate) mod detail;
 mod flat_terrain;
 pub(crate) mod metrics;
 mod read_budget;
@@ -27,7 +28,7 @@ pub const MAX_GEOMETRY_MATERIAL_BYTES: usize = 256 * 1024;
 pub const MAX_GEOMETRY_MATERIAL_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_GEOMETRY_MATERIAL_READS: usize = 128;
 pub const MAX_GEOMETRY_MATERIAL_ALLOCATION_BYTES: usize = MAX_GEOMETRY_MATERIAL_TOTAL_BYTES * 128;
-const MAX_REFLECTIVITY_VALUE_BYTES: usize = 128;
+const MAX_RGB_VALUE_BYTES: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requirements {
@@ -594,12 +595,16 @@ impl<'a> Materials<'a> {
 }
 
 pub(crate) fn parse_reflectivity(raw: &str) -> Result<[f32; 3], String> {
+    parse_unit_rgb("$reflectivity", raw)
+}
+
+pub(crate) fn parse_unit_rgb(key: &str, raw: &str) -> Result<[f32; 3], String> {
     let invalid = || {
         format!(
-            "$reflectivity requires an ASCII square-bracket triple of finite linear components from 0 to 1, at most {MAX_REFLECTIVITY_VALUE_BYTES} bytes"
+            "{key} requires an ASCII square-bracket triple of finite components from 0 to 1, at most {MAX_RGB_VALUE_BYTES} bytes"
         )
     };
-    if raw.len() > MAX_REFLECTIVITY_VALUE_BYTES || !raw.is_ascii() {
+    if raw.len() > MAX_RGB_VALUE_BYTES || !raw.is_ascii() {
         return Err(invalid());
     }
     let inner = raw

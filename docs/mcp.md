@@ -3271,7 +3271,10 @@ for fog and buoyancy. Use the original top side ID for cubemap bindings.
 Use `edit_faces` to apply a Water material with a `$bottommaterial` to a
 vertical or downward-facing bank. The compiler builds the wet side from it.
 See [Water and slime](water.md) for material and volume limits.
-Set `pack_water_assets:true` for **Pack liquid assets**, including supported static slime materials, including named envmaps with matching LDR/HDR cubemap files. Settings, recipes and build results retain the `pack_water_assets` and `water_assets` field names. Unsupported closures stop the build.
+Set `pack_water_assets:true` for **Pack liquid assets**. Static slime can use
+[`$detail` modes 0 and 1](water.md#opaque-slime). Check
+`get_compile_settings.water_packing_description` for the limits and
+`stats.water_assets` for the packed files and bytes. Missing dependencies stop the build.
 For supported static Water surfaces or opaque slime with an explicit `$envmap env_cubemap`, combine `pack_water_assets:true`, `generate_reflections:true` and `lighting:"direct_ldr_hdr"`. The existing sample bindings select generated LDR/HDR pairs; incomplete captures or changed original inputs stop publication. Water bottom and underwater-overlay graphs still require explicit named static LDR/HDR envmaps. Omitted Water envmaps, runtime dependencies below the surface root and material cycles refuse. Water runtime envmap frames must be absent or zero; scalar Patch chains cannot edit the same key in multiple materials. All original declared resources remain packed, including overridden references.
 Liquid dependency reports use `incomplete_mip_chain` when a sampled texture lacks required mip levels. Correct the VTF before packing; see [native texture files](textures.md#native-texture-files).
 

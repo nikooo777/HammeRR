@@ -11,6 +11,7 @@ use source_formats::gamefs::{GameFs, asset_relative};
 use source_formats::vmt::{self, Material};
 use source_formats::vtf::{ImageFormat, Vtf};
 
+use super::detail::{self, MAX_DETAIL_SCALAR_BYTES};
 use super::metrics::{DimensionProvider, HeaderProvider, MetricPlan};
 use super::{MAX_GEOMETRY_MATERIAL_BYTES, MAX_METRIC_TEXTURE_BYTES, Materials, Requirements};
 use crate::Control;
@@ -19,9 +20,9 @@ use crate::brush_shadow_casters::{opaque_parameters, static_material_raw};
 
 const MAX_PATH_BYTES: usize = 259;
 const MAX_TEXTURE_EDGE: u32 = 32768;
-const MAX_DETAIL_SCALAR_BYTES: usize = 32;
 const MAX_DETAIL_BLEND_MODE: u32 = 3;
-const UNSUPPORTED_TEXTURE_FLAGS: u32 = 0x80 | 0x800 | 0x4000 | 0x8000 | 0x1_0000 | 0x800_0000;
+const UNSUPPORTED_TEXTURE_FLAGS: u32 =
+    0x80 | 0x800 | 0x4000 | 0x8000 | 0x1_0000 | source_formats::vtf::FLAG_SSBUMP;
 const MATERIAL_PARAMETERS: [&str; 7] = [
     "$basetexture",
     "$surfaceprop",
@@ -30,12 +31,6 @@ const MATERIAL_PARAMETERS: [&str; 7] = [
     "%detailtype",
     "%keywords",
     "%tooltexture",
-];
-const DETAIL_PARAMETERS: [&str; 4] = [
-    "$detail",
-    "$detailscale",
-    "$detailblendfactor",
-    "$detailblendmode",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -195,7 +190,7 @@ fn capture_material(
         let shader_parameter = if transition {
             key == "$basetexture2"
         } else {
-            DETAIL_PARAMETERS.contains(&key.as_str())
+            detail::is_parameter(key)
                 || (key == "$envmap" && value.eq_ignore_ascii_case("env_cubemap"))
         };
         if !MATERIAL_PARAMETERS.contains(&key.as_str()) && !shader_parameter {
@@ -260,36 +255,8 @@ fn secondary_surface(material: &Material) -> Result<bool, String> {
 }
 
 fn detail_parameters(material: &Material) -> Result<Option<f32>, String> {
-    let controls = ["$detailscale", "$detailblendfactor", "$detailblendmode"];
-    if material.get("$detail").is_none() {
-        if controls.iter().any(|key| material.get(key).is_some()) {
-            return Err("Detail controls require an explicit static $detail texture".into());
-        }
+    if !detail::validate_blend(|key| material.get(key), MAX_DETAIL_BLEND_MODE)? {
         return Ok(None);
-    }
-    if let Some(value) = material.get("$detailblendfactor") {
-        let value = value.trim_ascii();
-        if value.len() > MAX_DETAIL_SCALAR_BYTES {
-            return Err("$detailblendfactor requires a finite scalar from zero to one".into());
-        }
-        let factor = value.parse::<f32>().map_err(|_| {
-            "$detailblendfactor requires a finite scalar from zero to one".to_string()
-        })?;
-        if !factor.is_finite() || !(0.0..=1.0).contains(&factor) {
-            return Err("$detailblendfactor requires a finite scalar from zero to one".into());
-        }
-    }
-    if let Some(value) = material.get("$detailblendmode") {
-        let value = value.trim_ascii();
-        if value.len() > MAX_DETAIL_SCALAR_BYTES {
-            return Err("$detailblendmode requires an integer from zero to three".into());
-        }
-        let mode = value
-            .parse::<u32>()
-            .map_err(|_| "$detailblendmode requires an integer from zero to three".to_string())?;
-        if mode > MAX_DETAIL_BLEND_MODE {
-            return Err("$detailblendmode requires an integer from zero to three".into());
-        }
     }
     material
         .get("$detailscale")

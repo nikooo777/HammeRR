@@ -64,14 +64,16 @@ this preview. Compile and play for the wider native effects.
 
 ![A compiled opaque slime volume in CS:S](images/slime-native.png)
 
-The material must declare `%compileslime 1` and name itself in `$bottommaterial`. For example, `slime/pool` requires `$bottommaterial slime/pool`.
+Use an opaque `LightmappedGeneric`, `UnlitGeneric` or scalar `Patch` material.
+Slime uses the same material on both sides of each exposed face.
 
-Slime keeps its own native contents and uses the same material on both sides of every exposed liquid face.
-Static scalar `LightmappedGeneric`, `UnlitGeneric` and scalar `Patch` chains are supported with neutral opacity settings.
-Every slime material must explicitly name itself in `$bottommaterial` for native below-view lookup. Use the material name without `materials/`, `.vmt`, extra whitespace or alternate path spelling; letter case may differ. A Patch must name the applied top material, not its include parent.
-Keep alpha at one and additive, translucent and vertex-alpha effects off. Conditional, proxy and animated blocks are unsupported.
-The material keeps its lighting and opaque envmap effects; Water-shader reflection and refraction are unavailable.
-Enable **Pack liquid assets** for the supported static subset described below. Other slime material assets must remain mounted.
+- Set `%compileslime 1`. Set `$bottommaterial` to the applied material name.
+  For example, use `$bottommaterial slime/pool` for `slime/pool`, even in a Patch.
+  Omit `materials/`, `.vmt` and extra spaces. Letter case can differ.
+- Keep alpha at one. Disable additive, translucent and vertex-alpha effects.
+  Conditional blocks, proxies and animation are unsupported.
+- Use the material's own lighting and envmap. Water-shader reflection and
+  refraction are unavailable.
 
 ## Inspect water material dependencies
 
@@ -90,13 +92,30 @@ Inspection does not pack assets.
 2. Enable **Pack liquid assets** in **Build settings…**.
 3. Compile and inspect **Liquid assets** in **Build results…**.
 
-Packing supports a checked static subset, not every animated stock Water shader.
-Static envmaps require matching supported LDR and HDR cubemap files. Unsupported dependencies fail explicitly.
+Each named envmap needs matching LDR and HDR cubemaps. Use VTF 7.4 with
+seven stored square faces, the same dimensions and mip count, and frame zero.
+Use a supported HDR format for the HDR file. Omit `$envmapframe` or set it to zero.
 
-Slime packing supports static opaque `LightmappedGeneric`, `UnlitGeneric` and unambiguous scalar `Patch` chains with `%compileslime 1`, an explicit `$basetexture` and the exact native self-bottom declaration. It includes every original material and declared `$basetexture`, `$bumpmap` and `%tooltexture` VTF, including textures overridden by a Patch. These textures must be supported static one-frame 2D VTFs, version 7.0–7.4, with depth one and `first_frame 0`.
-Neutral opacity settings, `$surfaceprop`, `%keywords`, static fog/color controls, UV transforms and authored `$reflectivity` are admitted. Fog switches and `%notooltexture` use literal `0` or `1`; fog distances must be finite. Colors and reflectivity use normalized square-bracket RGB triples. UV transforms use the supported center/scale/rotate/translate syntax with finite components within ±1024 and no repeated operations. A named static `$envmap` also packs its original LDR and HDR cube files, including declarations overridden by a Patch. Both cubes require the existing VTF 7.4 layout with seven stored square faces, `first_frame 0` and matching width, height and mip count; the HDR sibling must use the supported HDR format. Effective `$envmapframe` must be absent or zero. Missing cube siblings, other parameters, detail textures, additional material references and effects stop packing. A Patch chain cannot edit the same key in multiple materials. Missing dependencies and unsupported texture layouts stop publication without replacing the previous BSP.
+### Opaque slime
 
-Assets outside the packed closure must remain mounted in the game.
+Set `$basetexture`. The compiler packs each source material and its
+`$basetexture`, `$bumpmap`, `$detail`, `%tooltexture` and envmap files.
+It keeps the originals even when a Patch replaces them.
+Edit each key only once in a Patch chain.
+
+- Use single-frame 2D VTFs, version 7.0–7.4, depth 1 and `first_frame 0`.
+- For `$detail`, use blend mode 0 (modulate) or 1 (add). Set
+  `$detailblendfactor` to 0–1 and `$detailscale` to 1/1024–1024 if needed.
+  Omit `$detailframe` or set it to zero. Only `LightmappedGeneric` accepts
+  `$detailtint`. SSBump detail textures are unsupported.
+- Use `[r g b]` values from 0 to 1 for colors, tint and `$reflectivity`.
+  Use finite fog distances and `0` or `1` for fog switches and `%notooltexture`.
+  You can keep `$surfaceprop` and `%keywords`.
+- Use each UV operation once at most. Keep center, scale, rotation and
+  translation values within ±1024.
+
+Missing files and unsupported effects stop the build. The previous BSP stays
+intact. Keep assets outside the package mounted in the game.
 
 ## Generate liquid reflections
 

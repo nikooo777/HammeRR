@@ -248,9 +248,14 @@ pub(super) fn supported_water_key(key: &str) -> bool {
 }
 
 pub(super) fn supported_slime_key(key: &str) -> bool {
+    if crate::materials::detail::is_parameter(key) {
+        return true;
+    }
     matches!(
         key,
         "%compileslime"
+            | "$detailframe"
+            | "$detailtint"
             | "$bottommaterial"
             | "$basetexture"
             | "$bumpmap"

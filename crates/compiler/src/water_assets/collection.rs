@@ -198,7 +198,9 @@ fn collect_plan<'a>(
                 } else {
                     sources
                         .read_asset(game, path, maximum.min(remaining))?
-                        .ok_or_else(|| invalid(format!("Missing Water source: {path}")))?
+                        .ok_or_else(|| {
+                            invalid(format!("Missing liquid asset {path} required by {root}"))
+                        })?
                 };
                 if asset.bytes().len() > maximum {
                     return Err(invalid(format!(

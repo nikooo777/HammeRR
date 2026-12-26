@@ -438,12 +438,34 @@ where
                 .get(key)
                 .map(|parameter| parameter.value.as_str())
         };
-        if get("$envmapframe")
-            .is_some_and(|value| !value.trim().parse::<i32>().is_ok_and(|frame| frame == 0))
-        {
+        let detail = crate::materials::detail::validate_blend(get, 1)
+            .map_err(|error| invalid(format!("Static slime {path}: {error}")))?;
+        if !detail && (get("$detailframe").is_some() || get("$detailtint").is_some()) {
             return Err(invalid(format!(
-                "Static slime requires integer $envmapframe 0 or absent: {path}"
+                "Static slime detail controls require $detail: {path}"
             )));
+        }
+        if get("$detailtint").is_some() && resolved.shader != "lightmappedgeneric" {
+            return Err(invalid(format!(
+                "Static slime $detailtint requires LightmappedGeneric: {path}"
+            )));
+        }
+        if get("$detailscale").is_some_and(|value| {
+            !value
+                .trim()
+                .parse::<f32>()
+                .is_ok_and(|scale| (1.0 / 1024.0..=1024.0).contains(&scale))
+        }) {
+            return Err(invalid(format!(
+                "Static slime $detailscale must be from 1/1024 to 1024: {path}"
+            )));
+        }
+        for key in ["$envmapframe", "$detailframe"] {
+            if get(key).is_some_and(|value| value.trim().parse::<i32>() != Ok(0)) {
+                return Err(invalid(format!(
+                    "Static slime requires integer {key} 0 or absent: {path}"
+                )));
+            }
         }
         if get("%compileslime").map(str::trim) != Some("1") {
             return Err(invalid(format!(
@@ -471,10 +493,16 @@ where
                 )));
             }
         }
-        for key in ["$reflectivity", "$fogcolor", "$color", "$color2"] {
+        for key in [
+            "$reflectivity",
+            "$fogcolor",
+            "$color",
+            "$color2",
+            "$detailtint",
+        ] {
             if let Some(value) = get(key) {
-                crate::materials::parse_reflectivity(value)
-                    .map_err(|error| invalid(format!("Static slime {key}: {path}: {error}")))?;
+                crate::materials::parse_unit_rgb(key, value)
+                    .map_err(|error| invalid(format!("Static slime {path}: {error}")))?;
             }
         }
         for key in ["$basetexturetransform", "$bumptransform"] {
@@ -513,10 +541,18 @@ where
                     self.cubemap_pair(&parameter.value)?;
                 }
             }
-            if matches!(key.as_str(), "$basetexture" | "$bumpmap" | "%tooltexture") {
+            if matches!(
+                key.as_str(),
+                "$basetexture" | "$bumpmap" | "$detail" | "%tooltexture"
+            ) {
                 self.edge()?;
                 let target = logical_path(&parameter.value, false)?;
                 let layout = self.texture(&target, TextureRole::image(key))?;
+                if key == "$detail" && layout.flags & source_formats::vtf::FLAG_SSBUMP != 0 {
+                    return Err(invalid(format!(
+                        "SSBump detail overrides the static slime blend mode: {target}"
+                    )));
+                }
                 if layout.first_frame != 0 {
                     return Err(invalid(format!(
                         "Static slime textures require first_frame 0: {target}"

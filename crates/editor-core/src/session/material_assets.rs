@@ -58,6 +58,8 @@ impl Session {
         self.advance_content_epoch();
         let models = self.models.borrow_mut().reload_materials(&self.game);
         self.invalidate_instance_model_preview();
+        self.materials
+            .retain_sky_family(self.document.vmf().world.properties.get("skyname"));
         let mut result = self
             .materials
             .reload_with_names(&self.game, models.materials);

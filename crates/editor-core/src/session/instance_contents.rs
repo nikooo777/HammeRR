@@ -1343,11 +1343,13 @@ impl Session {
     fn instance_report(
         &mut self,
         view: render::ViewOptions,
+        camera: &render::Camera,
         selected: &HashSet<ObjectId>,
         offset: usize,
         limit: usize,
     ) -> Value {
         let enabled = view.instance_contents;
+        let sky = view.sky_for_camera(camera);
         let snapshot = self.current_instance_snapshot().cloned();
         let ready = snapshot.as_deref();
         let suppression = self.instance_contents_suppression();
@@ -1392,7 +1394,8 @@ impl Session {
                         || ready.mesh.brushes.iter().any(|brush| {
                             owners.contains(&brush.owner)
                                 && (!baked || outlined(brush.owner))
-                                && self.show_instance_brush(brush, view)
+                                && (self.instance_brush_interactive(brush, view)
+                                    || !baked && self.instance_brush_shows_sky(brush, sky))
                         }));
                 (owners.len(), displayed)
             })
@@ -1631,7 +1634,13 @@ impl Session {
             return Err(format!("Instance contents limit must be 1..{MAX_ROWS}"));
         }
         self.preflight_instance_contents();
-        Ok(self.instance_report(self.view(), &self.displayed_selection().0, offset, limit))
+        Ok(self.instance_report(
+            self.view(),
+            &self.camera(),
+            &self.displayed_selection().0,
+            offset,
+            limit,
+        ))
     }
 
     pub(super) fn instance_contents_visible(&self, enabled: bool) -> bool {
@@ -1646,6 +1655,7 @@ impl Session {
     pub(super) fn instance_contents_preview(
         &mut self,
         view: render::ViewOptions,
+        camera: &render::Camera,
         selected: &HashSet<ObjectId>,
     ) -> Presentation {
         let enabled = view.instance_contents;
@@ -1657,7 +1667,7 @@ impl Session {
         {
             self.prepare_instance_models(ready);
         }
-        let report = self.instance_report(view, selected, 0, MAX_ROWS);
+        let report = self.instance_report(view, camera, selected, 0, MAX_ROWS);
         let cached = self.cached_instance_models();
         let ready = self
             .instance_contents_visible(enabled)
@@ -1717,7 +1727,20 @@ impl Session {
         }
     }
 
-    pub(super) fn show_instance_brush(&mut self, brush: &Brush, view: render::ViewOptions) -> bool {
+    fn instance_brush_shows_sky(&mut self, brush: &Brush, sky: render::sky::Preview) -> bool {
+        sky.active()
+            && brush.faces.iter().any(|face| {
+                let id = self.materials.load(&self.game, &face.side.material);
+                let info = self.materials.get(id);
+                sky.for_surface(info.sky, info.sky3d_eligible).active()
+            })
+    }
+
+    pub(super) fn instance_brush_interactive(
+        &mut self,
+        brush: &Brush,
+        view: render::ViewOptions,
+    ) -> bool {
         view.tool_textures
             || !self
                 .materials
@@ -1797,7 +1820,7 @@ impl Session {
                 .filter(|(brush, _)| brush.owner == owner.id)
             {
                 if !map_core::query::ray_intersects_bounds(&ray, record.bounds[0], record.bounds[1])
-                    || !self.show_instance_brush(brush, view)
+                    || !self.instance_brush_interactive(brush, view)
                 {
                     continue;
                 }

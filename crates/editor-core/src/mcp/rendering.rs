@@ -273,16 +273,12 @@ impl EditorServer {
             session.verify_terrain_removal_render()?;
             session.preflight_face_terrain_context();
             session.verify_face_terrain_context_render()?;
-            session.preflight_instance_contents();
-            session.preflight_compiled_visibility();
-            session.preflight_compiled_details();
-            session.preflight_baked_surfaces();
-            session.preflight_compiled_prop_leaf_bounds();
+            session.preflight_render_sources();
             session.verify_scene_display_render(display_guard)?;
             *sky3d_preview = session.sky3d_preview_state_for(view, *camera);
-            let key = session.render_scene_key(view);
+            let key = session.render_scene_key_for_camera(view, camera);
             if scene.as_ref().is_none_or(|(previous, _)| *previous != key) {
-                let mesh = session.build_scene_for_view(view);
+                let mesh = session.build_scene_for_camera(view, camera);
                 let uploaded = if mesh.baked_faces.is_some() {
                     renderer.upload(ctx, &mesh, session.materials())?
                 } else {
@@ -298,7 +294,7 @@ impl EditorServer {
                 *lighting = mesh.lighting.report.clone();
                 *sprite_guides = session.sprite_guides(view);
                 *instance_contents = session.instance_contents_rendered_report();
-                *scene = Some((session.render_scene_key(view), uploaded));
+                *scene = Some((session.render_scene_key_for_camera(view, camera), uploaded));
             }
             let instance_contents_guard =
                 session.instance_contents_render_guard(view.instance_contents);
@@ -333,7 +329,13 @@ impl EditorServer {
         if let Some(issue) = view.particle_preview_issue(camera) {
             frame_issues.prepend(issue);
         }
-        self.session().verify_scene_display_render(display_guard)?;
+        {
+            let mut session = self.session();
+            if view.sky_for_camera(camera).miniature {
+                session.preflight_sky3d_preview();
+            }
+            session.verify_scene_display_render(display_guard)?;
+        }
         self.session().verify_carve_preview_render()?;
         self.session().verify_terrain_removal_render()?;
         self.session().verify_face_terrain_context_render()?;

@@ -593,11 +593,7 @@ impl EditorServer {
         let size = render_size(args.width, args.height);
         let (camera, view, fog_preview, display, display_guard) = {
             let mut session = self.session();
-            session.preflight_instance_contents();
-            session.preflight_compiled_visibility();
-            session.preflight_compiled_details();
-            session.preflight_baked_surfaces();
-            session.preflight_compiled_prop_leaf_bounds();
+            session.preflight_render_sources();
             session.preflight_fog_preview();
             let default_camera = CameraSpec::default();
             let camera_spec = args.camera.as_ref().unwrap_or(&default_camera);

@@ -586,18 +586,9 @@ fn update_stroke(
             ),
             ..stroke.spec.pointer
         };
-        let ndc = pointer.ndc();
-        let (origin, direction) = stroke.spec.camera.ray(
-            ndc.x as f32,
-            ndc.y as f32,
-            pointer.size.0 as f32 / pointer.size.1 as f32,
-        );
         if let Some(hit) = stroke
             .picker
-            .pick(&Ray {
-                origin: origin.as_dvec3(),
-                direction: direction.as_dvec3(),
-            })
+            .pick(&pointer.pick_ray(stroke.spec.camera)?)
             .filter(|hit| stroke.spec.camera.within_far_plane(hit.point, stroke.far_z))
         {
             if stroke.spec.faces {

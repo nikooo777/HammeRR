@@ -345,6 +345,11 @@ impl Pointer {
         (origin.as_dvec3(), direction.as_dvec3())
     }
 
+    pub fn pick_ray(self, camera: Camera) -> Result<Ray, String> {
+        let (origin, direction) = self.validate()?.ray(camera);
+        camera.clip_pick_ray(Ray { origin, direction })
+    }
+
     pub fn ndc(self) -> DVec2 {
         DVec2::new(
             2.0 * self.position.x / f64::from(self.size.0) - 1.0,
@@ -971,20 +976,11 @@ impl Session {
                             .is_some_and(|drag| drag.mode == Mode::Move)
                 }) {
                     let drag = self.transform_drag.as_ref().unwrap();
-                    let ndc = pointer.ndc();
-                    let (origin, direction) = drag.camera.ray(
-                        ndc.x as f32,
-                        ndc.y as f32,
-                        pointer.size.0 as f32 / pointer.size.1 as f32,
-                    );
                     self.preview_magnetic_transform(
                         Actor::User,
                         &ids,
                         transform,
-                        Ray {
-                            origin: origin.as_dvec3(),
-                            direction: direction.as_dvec3(),
-                        },
+                        pointer.pick_ray(drag.camera)?,
                     )
                 } else {
                     self.preview_transform(Actor::User, &ids, transform, Some(transform.pivot))?;

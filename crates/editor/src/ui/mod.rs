@@ -755,16 +755,6 @@ fn viewport_pointer(position: (f32, f32), size: (f32, f32)) -> Pointer {
     }
 }
 
-fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
-    let ndc = pointer.ndc();
-    let aspect = pointer.size.0 as f32 / pointer.size.1 as f32;
-    let (origin, direction) = camera.ray(ndc.x as f32, ndc.y as f32, aspect);
-    Ray {
-        origin: origin.as_dvec3(),
-        direction: direction.as_dvec3(),
-    }
-}
-
 fn start_face_gesture(app: &AppWindow, ui: &mut Ui) -> bool {
     let kept = due_preview::keep_face_changes(app, ui);
     let mut session = lock(&ui.session);
@@ -876,6 +866,9 @@ fn refresh_sky_preview_status(app: &AppWindow, session: &mut Session) {
             .into(),
     );
     let view = session.view();
+    if !view.sky_preview {
+        return;
+    }
     app.set_sky_preview_status(
         session
             .skybox_preview_for(view)
@@ -906,14 +899,9 @@ fn prepare_scene_refresh(
     session.preflight_carve_preview();
     session.preflight_terrain_removal_preview();
     session.preflight_face_terrain_context();
-    session.preflight_instance_contents();
-    session.preflight_sky3d_preview();
+    session.preflight_render_sources();
     session.poll_color_correction();
     session.poll_reference_images();
-    session.preflight_compiled_visibility();
-    session.preflight_compiled_details();
-    session.preflight_baked_surfaces();
-    session.preflight_compiled_prop_leaf_bounds();
     let view = session.view();
     let next = session.render_scene_key(view);
     if next == previous {
@@ -3085,17 +3073,14 @@ fn create_document_window(
                         1.0 - 2.0 * y / size.1,
                         size.0 / size.1,
                     );
-                    let result = {
+                    let result = ui.viewport.camera.clip_pick_ray(Ray {
+                        origin: origin.as_dvec3(),
+                        direction: direction.as_dvec3(),
+                    }).and_then(|ray| {
                         let mut session = lock(&ui.session);
                         controller.refresh(&mut session);
-                        controller.pick_at_ray(
-                            &mut session,
-                            Ray {
-                                origin: origin.as_dvec3(),
-                                direction: direction.as_dvec3(),
-                            },
-                        )
-                    };
+                        controller.pick_at_ray(&mut session, ray)
+                    });
                     if let Err(error) = result {
                         app.set_message(error.into());
                     }
@@ -3106,11 +3091,16 @@ fn create_document_window(
             let is_settled = is_terrain && down && due_preview::settle(&app, &ui);
             if is_terrain && let Some(controller) = &ui.terrain {
                 let pointer = viewport_pointer((x, y), viewport_size);
-                let ray = pointer_ray(&ui.viewport.camera, pointer);
                 let mut session = lock(&ui.session);
                 session.publish_camera(ui.viewport.camera);
                 let consumed = if down {
-                    controller.press(&mut session, &ray, pointer, (control, is_settled))
+                    match pointer.pick_ray(ui.viewport.camera) {
+                        Ok(ray) => controller.press(&mut session, &ray, pointer, (control, is_settled)),
+                        Err(error) => {
+                            app.set_message(error.into());
+                            return;
+                        }
+                    }
                 } else {
                     controller.release(&mut session)
                 };
@@ -3421,8 +3411,12 @@ fn create_document_window(
                 }
                 let size = (app.get_viewport_width(), app.get_viewport_height());
                 let pointer = viewport_pointer((x, y), size);
-                let ray = pointer_ray(&ui.viewport.camera, pointer);
-                controller.moved(&mut lock(&ui.session), &ray, pointer);
+                match pointer.pick_ray(ui.viewport.camera) {
+                    Ok(ray) => {
+                        controller.moved(&mut lock(&ui.session), &ray, pointer);
+                    }
+                    Err(error) => app.set_message(error.into()),
+                }
             });
         }
     });
@@ -3486,7 +3480,13 @@ fn create_document_window(
                     && let Some(controller) = &ui.terrain
                 {
                     let pointer = viewport_pointer((x, y), size);
-                    let ray = pointer_ray(&ui.viewport.camera, pointer);
+                    let ray = match pointer.pick_ray(ui.viewport.camera) {
+                        Ok(ray) => ray,
+                        Err(error) => {
+                            app.set_message(error.into());
+                            return;
+                        }
+                    };
                     let mut session = lock(&ui.session);
                     session.publish_camera(ui.viewport.camera);
                     if controller.moved(&mut session, &ray, pointer) {

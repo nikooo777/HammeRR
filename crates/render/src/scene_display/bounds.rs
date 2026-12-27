@@ -123,18 +123,17 @@ impl SourceRadianceBounds {
         let mut authored_environment = [0.0_f64; 3];
         let mut needs_sky = false;
         let mut needs_miniature = false;
+        let sky = options.sky_for_camera(camera);
         for batch in &bounds.batches {
+            let surface_sky = sky.for_surface(batch.sky, batch.sky3d_eligible);
             if batch.helper
                 || batch.reference && !options.instance_contents
                 || batch.rope && !options.rope_preview
-                || !options.tool_textures
-                    && batch.tool
-                    && !(batch.sky && options.sky_preview)
-                    && !(batch.sky3d_eligible && options.sky3d_preview)
+                || !options.tool_textures && batch.tool && !surface_sky.active()
             {
                 continue;
             }
-            if batch.sky && options.sky_preview {
+            if surface_sky.background {
                 needs_sky = true;
             } else {
                 admit(
@@ -156,7 +155,7 @@ impl SourceRadianceBounds {
                     *maximum = maximum.max(bound);
                 }
             }
-            needs_miniature |= batch.sky3d_eligible && options.sky3d_preview;
+            needs_miniature |= surface_sky.miniature;
         }
         if needs_authored && options.lighting_preview && bounds.authored_active {
             let authored = bounds.authored.as_ref().map_err(Clone::clone)?;

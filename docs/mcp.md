@@ -3749,7 +3749,9 @@ clamp; orthographic height must be 1–131072 units.
 
 `render_view` and `pick_at_pixel` accept an optional zero-based `pane`. They use
 that pane's camera without activating it. Match pane, image size and any camera
-override when picking. Working-region filtering stays common and follows the
+override when picking. Perspective picks start at the near plane. Distances
+still start at the camera. When the sky is inactive, rendered frame metadata
+returns `null` for sky readiness. Working-region filtering stays common and follows the
 active camera. New/Open keeps the layout, active index and linking, reseeds
 cameras and retires old snapshots.
 

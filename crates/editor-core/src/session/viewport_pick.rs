@@ -68,8 +68,7 @@ impl Context {
         {
             return Err("Position pixel must lie inside the captured viewport".into());
         }
-        let (origin, direction) = pointer.ray(self.camera);
-        Ok(Ray { origin, direction })
+        pointer.pick_ray(self.camera)
     }
 }
 

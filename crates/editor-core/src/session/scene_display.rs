@@ -200,6 +200,15 @@ impl Session {
         report
     }
 
+    pub fn preflight_render_sources(&mut self) {
+        self.preflight_instance_contents();
+        self.preflight_sky3d_preview();
+        self.preflight_compiled_visibility();
+        self.preflight_compiled_details();
+        self.preflight_baked_surfaces();
+        self.preflight_compiled_prop_leaf_bounds();
+    }
+
     pub fn scene_display_render_guard(
         &self,
         view: ViewOptions,
@@ -209,7 +218,7 @@ impl Session {
         SceneDisplayRenderGuard {
             shared_view: self.view,
             view_serial: self.view_serial(),
-            key: self.render_scene_key(view),
+            key: self.render_scene_key_for_camera(view, &camera),
             view,
             camera,
             resolved,
@@ -221,7 +230,7 @@ impl Session {
         guard: &SceneDisplayRenderGuard,
     ) -> Result<(), String> {
         self.ensure_not_closing()?;
-        let mut key = self.render_scene_key(guard.view);
+        let mut key = self.render_scene_key_for_camera(guard.view, &guard.camera);
         key.rope_preview_serial = guard.key.rope_preview_serial;
         key.model_animation.1 = guard.key.model_animation.1;
         let mut shared_view = self.view;

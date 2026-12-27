@@ -1,7 +1,7 @@
 use glam::{DVec2, DVec3};
 use map_core::{
     primitive::Axis,
-    query::{self, Ray, SurfaceHit},
+    query::{Ray, SurfaceHit},
     surface::FaceId,
 };
 use render::Camera;
@@ -89,7 +89,7 @@ impl Session {
                 outward: 1.0,
             });
         }
-        let ray = self.pointer_ray(camera, pointer)?;
+        let ray = pointer.pick_ray(camera)?;
         let Ok(surface) = surface(self, ray) else {
             return Ok(DrawingPlane {
                 axis: Axis::Z,
@@ -112,10 +112,10 @@ impl Session {
         axis: Axis,
         position: f64,
     ) -> Result<DVec2, String> {
-        let ray = self.pointer_ray(camera, pointer)?;
+        let ray = pointer.pick_ray(camera)?;
         let [u, v, w] = axis.indices();
         let distance = (position - ray.origin[w]) / ray.direction[w];
-        if !distance.is_finite() || distance <= 0.0 {
+        if !distance.is_finite() || distance < 0.0 {
             return Err("The drawing plane is not visible there. Click closer to the first corner, or use a view that faces it.".into());
         }
         let point = self
@@ -129,7 +129,7 @@ impl Session {
         camera: Camera,
         pointer: Pointer,
     ) -> Result<OverlaySpot, String> {
-        let ray = self.pointer_ray(camera, pointer)?;
+        let ray = pointer.pick_ray(camera)?;
         let surface = self
             .surface_behind_triggers(&[], ray, true)
             .map_err(|_| "Click a brush or terrain surface.")?;
@@ -146,20 +146,6 @@ impl Session {
         Ok(OverlaySpot {
             face: FaceId { solid, side },
             point,
-        })
-    }
-
-    fn pointer_ray(&self, camera: Camera, pointer: Pointer) -> Result<query::Ray, String> {
-        pointer.validate()?;
-        let ndc = pointer.ndc();
-        let (origin, direction) = camera.ray(
-            ndc.x as f32,
-            ndc.y as f32,
-            pointer.size.0 as f32 / pointer.size.1 as f32,
-        );
-        Ok(query::Ray {
-            origin: origin.as_dvec3(),
-            direction: direction.as_dvec3(),
         })
     }
 

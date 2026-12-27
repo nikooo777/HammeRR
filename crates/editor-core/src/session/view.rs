@@ -122,7 +122,19 @@ impl Session {
     }
 
     pub fn render_scene_key(&self, view: ViewOptions) -> render::SceneKey {
-        self.scene_key(view, self.scene_serial())
+        self.render_scene_key_for_camera(view, &self.camera())
+    }
+
+    pub fn render_scene_key_for_camera(
+        &self,
+        view: ViewOptions,
+        camera: &render::Camera,
+    ) -> render::SceneKey {
+        let mut key = self.scene_key(view, self.scene_serial());
+        if view.instance_contents && !view.tool_textures {
+            key.instance_sky = view.sky_for_camera(camera);
+        }
+        key
     }
 
     pub fn object_pick_key(&self) -> (render::SceneKey, u64) {

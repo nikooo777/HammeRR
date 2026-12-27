@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use render::{
-    Camera, Projection, ResolvedSceneDisplay, SurfaceView, ViewOptions,
+    Camera, ResolvedSceneDisplay, ViewOptions,
     sky::{Channel, Face, Skybox},
 };
 use serde_json::{Value, json};
@@ -130,7 +130,7 @@ impl Session {
 
     pub fn sky_preview_state(&mut self, view: ViewOptions, camera: Camera) -> Value {
         let display = self.resolve_scene_display_for_render(view, &camera);
-        let mut report = self.sky_preview_report(view, camera, display);
+        let mut report = self.sky_preview_report(view, camera, display, true);
         report["active_pane"] = json!(self.active_view_pane());
         report["panes"] = json!(self.visible_view_panes().iter().map(|pane| {
             let display = self.resolve_scene_display_for_render(view, &pane.camera);
@@ -145,7 +145,7 @@ impl Session {
         camera: Camera,
         display: ResolvedSceneDisplay,
     ) -> Value {
-        self.sky_preview_report(view, camera, Ok(display))
+        self.sky_preview_report(view, camera, Ok(display), false)
     }
 
     fn sky_preview_report(
@@ -153,13 +153,14 @@ impl Session {
         view: ViewOptions,
         camera: Camera,
         display: Result<ResolvedSceneDisplay, String>,
+        inspect_disabled: bool,
     ) -> Value {
-        let sky = self.skybox_preview_for(view);
+        let requested = view.sky_for_camera(&camera).background;
+        let inspect = inspect_disabled || requested;
+        let sky = inspect.then(|| self.skybox_preview_for(view)).flatten();
         let reason = if !view.sky_preview {
             Some("disabled")
-        } else if camera.projection != Projection::Perspective
-            || view.surface != SurfaceView::Textured
-        {
+        } else if !requested {
             Some("unsupported_view")
         } else if !sky.as_ref().is_some_and(|sky| sky.ready()) {
             Some("unavailable")
@@ -167,6 +168,16 @@ impl Session {
             None
         };
         let mut report = match sky {
+            None if !inspect => {
+                let name = self
+                    .document
+                    .vmf()
+                    .world
+                    .properties
+                    .get("skyname")
+                    .filter(|name| !name.is_empty());
+                json!({"name":name,"ready":null,"summary":"Sky preview is inactive in this view","faces":[]})
+            }
             None => {
                 json!({"name":null,"ready":false,"summary":"Set world skyname to select a 2D sky","faces":[]})
             }

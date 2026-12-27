@@ -304,16 +304,7 @@ fn place_on_surface(
     camera: Camera,
     pointer: Pointer,
 ) -> Result<(), String> {
-    let ndc = pointer.ndc();
-    let (origin, direction) = camera.ray(
-        ndc.x as f32,
-        ndc.y as f32,
-        pointer.size.0 as f32 / pointer.size.1 as f32,
-    );
-    let ray = Ray {
-        origin: origin.as_dvec3(),
-        direction: direction.as_dvec3(),
-    };
+    let ray = pointer.pick_ray(camera)?;
     let snapped = request.snap;
     let result = place_along_ray(session, request.clone(), ray);
     if result.is_err() && snapped {

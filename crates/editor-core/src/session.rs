@@ -2085,6 +2085,8 @@ impl Session {
     }
 
     fn changed(&mut self) {
+        self.materials
+            .retain_sky_family(self.document.vmf().world.properties.get("skyname"));
         self.preflight_sky3d_preview();
         self.overlay.context_changed();
         self.cubemap_bindings.context_changed();
@@ -3582,9 +3584,14 @@ impl Session {
         let display = self.resolve_scene_display_for_render(view, camera)?;
         let fog = self.fog_render_state_for_render(view, camera, overrides, display)?;
         let far_z = render::fog::far_z(fog.fog, camera);
+        let clipped = camera.clip_pick_ray(*ray)?;
         Ok(self
-            .pick_filtered_with_previews(ray, view, selection_only)
-            .filter(|hit| camera.within_far_plane(hit.point, far_z)))
+            .pick_filtered_with_previews(&clipped, view, selection_only)
+            .filter(|hit| camera.within_far_plane(hit.point, far_z))
+            .map(|mut hit| {
+                hit.distance += clipped.origin.distance(ray.origin);
+                hit
+            }))
     }
 
     fn pick_filtered_with_previews(
@@ -3738,7 +3745,11 @@ impl Session {
     }
 
     pub fn build_scene_for_view(&mut self, view: ViewOptions) -> SceneMesh {
-        self.build_scene_with_baked_surfaces(view, true)
+        self.build_scene_for_camera(view, &self.camera())
+    }
+
+    pub fn build_scene_for_camera(&mut self, view: ViewOptions, camera: &Camera) -> SceneMesh {
+        self.build_scene_with_baked_surfaces(view, camera, true)
     }
 
     fn instance_contents_scene_failure(
@@ -3764,6 +3775,7 @@ impl Session {
     fn build_scene_with_baked_surfaces(
         &mut self,
         view: ViewOptions,
+        camera: &Camera,
         allow_baked_surfaces: bool,
     ) -> SceneMesh {
         self.preflight_carve_preview();
@@ -3776,10 +3788,12 @@ impl Session {
         self.preflight_baked_surfaces();
         self.preflight_compiled_prop_leaf_bounds();
         let sky3d = self.sky3d_preview_scene();
-        let skybox = self.skybox_preview_for(view);
+        let skybox = (view.sky_preview && view.surface == render::SurfaceView::Textured)
+            .then(|| self.skybox_preview_for(view))
+            .flatten();
         let (selected, selected_faces) = self.displayed_selection();
         let overlays = self.partition_face_overlays();
-        let mut references = self.instance_contents_preview(view, &selected);
+        let mut references = self.instance_contents_preview(view, camera, &selected);
         for (instance, source) in references.models.iter_mut().zip(&references.model_sources) {
             instance.draw_surface = view.authored_models
                 && !self.baked_static_prop_replaces(|origin| source.matches(origin));
@@ -3792,10 +3806,7 @@ impl Session {
                 brushes: mesh
                     .brushes
                     .iter()
-                    .filter(|brush| {
-                        references.owners.contains(&brush.owner)
-                            && self.show_instance_brush(brush, view)
-                    })
+                    .filter(|brush| references.owners.contains(&brush.owner))
                     .collect(),
                 remaining: references.remaining,
                 overlays: mesh
@@ -3948,15 +3959,19 @@ impl Session {
         });
         mesh.lighting = lighting;
         mesh.prepare_lighting(&self.materials, view.lighting_quality);
-        if let Some(layer) = layer
-            && let Err(error) = if baked_surfaces || textured {
+        if let Some(mut layer) = layer {
+            layer
+                .brushes
+                .retain(|brush| self.instance_brush_interactive(brush, view));
+            let appended = if baked_surfaces || textured {
                 mesh.append_reference_outlines(&layer, &selected)
             } else {
                 mesh.append_references(&layer, &mut self.materials, &self.game, &selected, view)
+            };
+            if let Err(error) = appended {
+                drop(mesh);
+                return self.instance_contents_scene_failure(view, references.report, error);
             }
-        {
-            drop(mesh);
-            return self.instance_contents_scene_failure(view, references.report, error);
         }
         self.retain_instance_contents_render_report(references.report);
         if let Some(points) = self.pointfile_points() {
@@ -3998,7 +4013,7 @@ impl Session {
                 .is_err()
         {
             drop(mesh);
-            return self.build_scene_with_baked_surfaces(view, false);
+            return self.build_scene_with_baked_surfaces(view, camera, false);
         }
         self.append_compiled_prop_leaf_bounds(&mut mesh);
         self.append_overlay_guide(&mut mesh);

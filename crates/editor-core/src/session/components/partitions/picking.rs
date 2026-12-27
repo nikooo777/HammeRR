@@ -1,9 +1,6 @@
 use super::*;
 use crate::session::Pointer;
-use map_core::{
-    Plane,
-    query::{self, Ray},
-};
+use map_core::{Plane, query};
 use render::{Camera, Projection};
 
 const PICK_EPSILON: f64 = 0.0001;
@@ -83,16 +80,7 @@ impl Session {
                 self.materials.get(material).tool.then_some((solid, side))
             })
             .collect::<BTreeSet<_>>();
-        let ndc = pointer.ndc();
-        let (origin, direction) = camera.ray(
-            ndc.x as f32,
-            ndc.y as f32,
-            pointer.size.0 as f32 / pointer.size.1 as f32,
-        );
-        let ray = Ray {
-            origin: origin.as_dvec3(),
-            direction: direction.as_dvec3(),
-        };
+        let ray = pointer.pick_ray(camera)?;
         let Some(hit) = query::pick_face_filtered(
             self.render_document(),
             &ray,
@@ -119,12 +107,9 @@ impl Session {
             return Ok(Vec::new());
         };
         let depth = (hit.point - camera.position.as_dvec3()).dot(camera.forward().as_dvec3());
-        let far = if camera.projection == Projection::Perspective {
-            f64::INFINITY
-        } else {
-            f64::from(Camera::ORTHO_DISTANCE) * 2.0
-        };
-        if depth < f64::from(Camera::NEAR) || depth > far {
+        let (near, far) =
+            crate::session::component_picking::depth_range(camera, self.view_far_z(&camera)?);
+        if !(near..=far).contains(&depth) {
             return Ok(Vec::new());
         }
         if let Some(extrusion) = &self.checked_component_preview(token)?.extrusion

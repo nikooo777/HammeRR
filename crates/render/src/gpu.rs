@@ -403,7 +403,8 @@ pub struct SceneKey {
     pub particle_preview_serial: u64,
     pub particle_model_time: Option<u32>,
     selection_tint: bool,
-    sky_channel: crate::sky::Channel,
+    sky_channel: Option<crate::sky::Channel>,
+    pub instance_sky: crate::sky::Preview,
     entity_images: bool,
     entity_model_guides: bool,
     authored_models: bool,
@@ -507,10 +508,13 @@ impl ViewOptions {
         ]
     }
 
-    pub fn sky3d_active(&self, camera: &Camera) -> bool {
-        self.sky3d_preview
-            && self.surface == SurfaceView::Textured
-            && camera.projection == crate::Projection::Perspective
+    pub fn sky_for_camera(&self, camera: &Camera) -> crate::sky::Preview {
+        let supported = self.surface == SurfaceView::Textured
+            && camera.projection == crate::Projection::Perspective;
+        crate::sky::Preview {
+            background: self.sky_preview && supported,
+            miniature: self.sky3d_preview && supported,
+        }
     }
 
     pub fn scene_key(self, serial: u64) -> SceneKey {
@@ -533,7 +537,8 @@ impl ViewOptions {
                 Default::default()
             },
             selection_tint: self.selection_tint,
-            sky_channel: self.sky_channel,
+            sky_channel: self.sky_preview.then_some(self.sky_channel),
+            instance_sky: Default::default(),
             entity_images: self.entity_images,
             entity_model_guides: self.entity_model_guides,
             authored_models: self.authored_models,
@@ -773,7 +778,7 @@ impl GpuScene {
         } else if view.tool_textures {
             Some("Turn off Tool textures to preview water refraction")
         } else if view.lighting_preview
-            || view.sky3d_preview
+            || view.sky_for_camera(camera).miniature
             || view.rope_preview
             || crate::fog::for_color(view.fog, camera, view.surface).is_some()
             || crate::fog::far_z(view.fog, camera).is_some()
@@ -981,8 +986,7 @@ pub struct Renderer {
     depth_grid_pipeline: wgpu::RenderPipeline,
     sky_layout: wgpu::BindGroupLayout,
     sky_sampler: wgpu::Sampler,
-    skyboxes:
-        std::collections::HashMap<(String, crate::sky::Channel, u64), Option<wgpu::BindGroup>>,
+    sky_binding: Option<(u64, wgpu::BindGroup)>,
     /// Bind groups by [`MaterialId`], uploaded on first use.
     materials: Vec<Option<MaterialBinding>>,
     particle_bindings: std::collections::HashMap<(u64, usize), wgpu::BindGroup>,
@@ -1059,7 +1063,7 @@ impl Renderer {
     pub fn clear_materials(&mut self) {
         self.material_generation = None;
         self.materials.clear();
-        self.skyboxes.clear();
+        self.sky_binding = None;
         self.icon_bindings.clear();
         self.reference_image_bindings.clear();
     }
@@ -1615,7 +1619,7 @@ impl Renderer {
             depth_grid_pipeline,
             sky_layout,
             sky_sampler,
-            skyboxes: std::collections::HashMap::new(),
+            sky_binding: None,
             materials: Vec::new(),
             particle_bindings: Default::default(),
             particle_vertices: None,
@@ -1905,22 +1909,21 @@ impl Renderer {
                 opaque.push(draw);
             }
         }
-        let skybox = mesh
-            .skybox
-            .as_ref()
-            .filter(|skybox| skybox.ready())
-            .and_then(|skybox| {
-                let key = (skybox.name.clone(), skybox.channel, skybox.payload_id);
-                if !self.skyboxes.contains_key(&key) {
-                    if skybox.channel == crate::sky::Channel::Hdr {
-                        self.skyboxes
-                            .retain(|(_, channel, _), _| *channel != crate::sky::Channel::Hdr);
-                    }
-                    let binding = self.sky_bind_group(ctx, skybox);
-                    self.skyboxes.insert(key.clone(), binding);
-                }
-                self.skyboxes.get(&key).cloned().flatten()
-            });
+        let sky = mesh.skybox.as_ref().filter(|sky| sky.ready());
+        if self.sky_binding.as_ref().map(|(id, _)| *id) != sky.map(|sky| sky.payload_id) {
+            self.sky_binding = None;
+        }
+        let skybox = match (sky, &self.sky_binding) {
+            (_, Some((_, binding))) => Some(binding.clone()),
+            (Some(sky), None) => Some(self.sky_bind_group(ctx, sky).ok_or_else(|| {
+                format!(
+                    "Could not upload the {} sky {}",
+                    sky.channel.name(),
+                    sky.name
+                )
+            })?),
+            (None, None) => None,
+        };
         let mut icon_vertices = Vec::new();
         let mut icon_draws = Vec::new();
         for instance in mesh.icons.iter().take(crate::icons::MAX_INSTANCES) {
@@ -2151,6 +2154,9 @@ impl Renderer {
         if let Some(error) = validation.or(internal).or(allocation) {
             return Err(format!("Scene GPU preparation failed: {error}"));
         }
+        self.sky_binding = sky
+            .zip(scene.skybox.clone())
+            .map(|(sky, binding)| (sky.payload_id, binding));
         Ok(scene)
     }
 
@@ -2704,7 +2710,7 @@ impl Renderer {
                     .ok_or("HDR frame requires the retained raw compiled-detail radiance table")?
                     .validate_drawn(&scene.compiled_detail_hdr_ordinals)?;
             }
-            if options.sky_preview
+            if options.sky_for_camera(camera).background
                 && (scene.skybox.is_none() || scene.sky_channel != options.sky_channel)
             {
                 return Err(
@@ -2888,7 +2894,8 @@ impl Renderer {
             None
         };
         let mut sky3d_error = scene.sky3d_render_error(camera, options);
-        let sky3d_target = if options.sky3d_active(camera) && sky3d_error.is_none() {
+        let sky = options.sky_for_camera(camera);
+        let sky3d_target = if sky.miniature && sky3d_error.is_none() {
             match self.render_sky3d(
                 ctx,
                 scene,
@@ -2908,7 +2915,7 @@ impl Renderer {
         };
         let sky_depth = (has_cards
             && (sky3d_target.is_some()
-                || (options.sky_preview
+                || (sky.background
                     && scene.skybox.is_some()
                     && scene.sky_channel == options.sky_channel)))
             .then(|| self.targets.sky_depth(ctx, size))
@@ -3399,6 +3406,7 @@ impl Renderer {
     ) {
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
+        let sky = options.sky_for_camera(camera);
         let projected_overlays = if options.surface == SurfaceView::Textured {
             scene.projected_overlays.as_slice()
         } else {
@@ -3429,11 +3437,8 @@ impl Renderer {
                 if options.surface == SurfaceView::Wireframe && !draw.helper {
                     continue;
                 }
-                if !options.tool_textures
-                    && draw.tool
-                    && !(draw.sky && options.sky_preview)
-                    && !(draw.sky3d_eligible && options.sky3d_preview)
-                {
+                let surface_sky = sky.for_surface(draw.sky, draw.sky3d_eligible);
+                if !options.tool_textures && draw.tool && !surface_sky.active() {
                     continue;
                 }
                 if let Some((water, top)) = water_draw
@@ -3489,8 +3494,7 @@ impl Renderer {
                     continue;
                 };
                 let material = material.frame(options);
-                let sky3d_draw = draw.sky3d_eligible && options.sky3d_active(camera);
-                if sky3d_draw && sky3d_error {
+                if surface_sky.miniature && sky3d_error {
                     pass.set_pipeline(pipelines.sky3d_error_pipeline.select(has_sky_depth));
                     let batch = draw.batch;
                     pass.draw_indexed(
@@ -3500,11 +3504,8 @@ impl Renderer {
                     );
                     continue;
                 }
-                if draw.sky
-                    && options.sky_preview
+                if surface_sky.background
                     && scene.sky_channel == options.sky_channel
-                    && options.surface == SurfaceView::Textured
-                    && camera.projection == crate::Projection::Perspective
                     && let Some(skybox) = &scene.skybox
                 {
                     pass.set_pipeline(pipelines.sky_pipeline.select(has_sky_depth));
@@ -3535,7 +3536,9 @@ impl Renderer {
                         instance..instance + 1,
                     );
                 }
-                if sky3d_draw && let Some(binding) = sky3d_target {
+                if surface_sky.miniature
+                    && let Some(binding) = sky3d_target
+                {
                     pass.set_pipeline(pipelines.sky3d_pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, binding, &[]);
                 } else {
@@ -3771,7 +3774,7 @@ impl Renderer {
             self.last_sky3d_error = Some(error.clone());
             return Err(error);
         }
-        if options.sky3d_active(camera) {
+        if options.sky_for_camera(camera).miniature {
             let preparation = crate::sky3d::target_size_for_display(
                 (width, height),
                 self.sky3d.allocated_bytes(),

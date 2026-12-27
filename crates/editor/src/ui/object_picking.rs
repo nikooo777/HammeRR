@@ -1,4 +1,3 @@
-use map_core::query::Ray;
 use render::Camera;
 
 use crate::{
@@ -107,19 +106,7 @@ impl Gesture {
         {
             return Ok(None);
         }
-        let ndc = pointer.ndc();
-        let (origin, direction) = camera.ray(
-            ndc.x as f32,
-            ndc.y as f32,
-            pointer.size.0 as f32 / pointer.size.1 as f32,
-        );
-        let report = session.cycle_object_hit(
-            Actor::User,
-            &Ray {
-                origin: origin.as_dvec3(),
-                direction: direction.as_dvec3(),
-            },
-        )?;
+        let report = session.cycle_object_hit(Actor::User, &pointer.pick_ray(camera)?)?;
         let message = report["message"]
             .as_str()
             .ok_or("Missing object hit feedback")?;

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use editor_core::materials::CatalogFilter;
-use map_core::{ObjectId, edit::FaceTarget, query::Ray};
+use map_core::{ObjectId, edit::FaceTarget};
 use render::Camera;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -690,13 +690,7 @@ pub fn drop_into_view(
     let (kind, id) = (shelf.get_kind(), shelf.get_chosen());
     match kind {
         AssetKind::Materials => {
-            let ndc = pointer.ndc();
-            let aspect = pointer.size.0 as f32 / pointer.size.1 as f32;
-            let (origin, direction) = camera.ray(ndc.x as f32, ndc.y as f32, aspect);
-            let hit = session.pick(&Ray {
-                origin: origin.as_dvec3(),
-                direction: direction.as_dvec3(),
-            });
+            let hit = session.pick(&pointer.pick_ray(camera)?);
             let Some((solid, side)) = hit.and_then(|hit| hit.solid.zip(hit.side)) else {
                 return Err("Drop the material on a brush face.".into());
             };

@@ -733,9 +733,10 @@ impl Session {
         let miniature = (camera.projection == render::Projection::Perspective)
             .then(|| sky_camera.transform(&camera))
             .transpose()?;
-        let requested = view.sky3d_active(&camera) && raw.enabled;
+        let sky = view.sky_for_camera(&camera);
+        let requested = sky.miniature && raw.enabled;
         let colors_active = requested && fog.max_density() > 0.0;
-        let compatibility = if prepared && colors_active && view.sky_preview {
+        let compatibility = if prepared && colors_active && sky.background {
             self.skybox_preview_for(view)
                 .map(|sky| sky.fog_compatibility())
                 .transpose()
@@ -782,9 +783,7 @@ impl Session {
         let ready = self.sky3d_preview.ready.as_ref();
         let suppression = if !view.sky3d_preview {
             Some("disabled")
-        } else if camera.projection != render::Projection::Perspective
-            || view.surface != render::SurfaceView::Textured
-        {
+        } else if !view.sky_for_camera(&camera).miniature {
             Some("unsupported_view")
         } else if ready.is_none() {
             Some("not_prepared")
@@ -812,6 +811,9 @@ impl Session {
         let summary = issue.clone().unwrap_or_else(|| {
             match status {
                 "ready" if !view.sky3d_preview => "Ready. Turn it on to see it",
+                "ready" if !view.sky_for_camera(&camera).miniature => {
+                    "Ready. Choose Perspective and Textured to see it"
+                }
                 "ready" => "Shown in the textured 3D view",
                 "loading" => "Preparing the 3D sky…",
                 "cancelled" => "Preparation cancelled",

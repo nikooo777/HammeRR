@@ -119,22 +119,10 @@ impl Session {
         if draft.points.len() == 3 {
             return Err("Three points are already set; remove a point or start again".into());
         }
-        let ndc = pointer.ndc();
-        let (origin, direction) = camera.ray(
-            ndc.x as f32,
-            ndc.y as f32,
-            pointer.size.0 as f32 / pointer.size.1 as f32,
-        );
+        let ray = pointer.pick_ray(camera)?;
         let hidden = self.hidden_brushes_for(false);
-        let hit = query::pick_face(
-            &self.document,
-            &query::Ray {
-                origin: origin.as_dvec3(),
-                direction: direction.as_dvec3(),
-            },
-            |solid| !hidden.contains(&solid.id),
-        )
-        .ok_or("Choose a visible brush surface for the cut point")?;
+        let hit = query::pick_face(&self.document, &ray, |solid| !hidden.contains(&solid.id))
+            .ok_or("Choose a visible brush surface for the cut point")?;
         draft.points.push(hit.point);
         self.set_clip_points(actor, draft, stamp)?;
         Ok(*self.clip_points.as_ref().unwrap().points.last().unwrap())

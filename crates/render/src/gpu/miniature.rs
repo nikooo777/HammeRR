@@ -302,7 +302,8 @@ impl GpuScene {
         camera: &crate::Camera,
         options: &ViewOptions,
     ) -> Option<String> {
-        if !options.sky3d_active(camera) {
+        let sky = options.sky_for_camera(camera);
+        if !sky.miniature {
             return None;
         }
         if let Some(error) = &self.sky3d_error {
@@ -322,7 +323,7 @@ impl GpuScene {
                     .err()
                 })
                 .or_else(|| {
-                    if options.sky_preview && scene.fog.enabled() && scene.fog.max_density() > 0.0 {
+                    if sky.background && scene.fog.enabled() && scene.fog.max_density() > 0.0 {
                         self.sky_fog_background_error.clone()
                     } else {
                         None

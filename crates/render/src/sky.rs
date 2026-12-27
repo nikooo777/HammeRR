@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_HDR_PAYLOAD: AtomicU64 = AtomicU64::new(1);
+static NEXT_PAYLOAD: AtomicU64 = AtomicU64::new(1);
 
 use source_formats::gamefs::GameFs;
 use source_formats::vmt::{Material, texture_path};
@@ -17,6 +17,25 @@ pub const HDR_POLICY: &str = "HammeRR sky-only preview: linear RGBA16F RGB, or R
 pub const SUFFIXES: [&str; 6] = ["rt", "bk", "lf", "ft", "up", "dn"];
 const MAX_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TEXTURE_SIZE: u32 = 4096;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Preview {
+    pub background: bool,
+    pub miniature: bool,
+}
+
+impl Preview {
+    pub fn for_surface(self, sky: bool, sky3d_eligible: bool) -> Self {
+        Self {
+            background: self.background && sky,
+            miniature: self.miniature && sky3d_eligible,
+        }
+    }
+
+    pub fn active(self) -> bool {
+        self.background || self.miniature
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,7 +99,7 @@ impl Skybox {
             }
         }
         Self {
-            payload_id: NEXT_HDR_PAYLOAD.fetch_add(1, Ordering::Relaxed),
+            payload_id: NEXT_PAYLOAD.fetch_add(1, Ordering::Relaxed),
             channel: Channel::Hdr,
             name,
             faces,
@@ -89,7 +108,7 @@ impl Skybox {
     pub fn load(fs: &GameFs, name: &str) -> Self {
         let name = name.trim().to_ascii_lowercase();
         Self {
-            payload_id: 0,
+            payload_id: NEXT_PAYLOAD.fetch_add(1, Ordering::Relaxed),
             channel: Channel::Ldr,
             faces: SUFFIXES.map(|suffix| Face::load(fs, &format!("skybox/{name}{suffix}"))),
             name,

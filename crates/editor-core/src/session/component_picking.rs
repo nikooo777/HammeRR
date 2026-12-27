@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use glam::{DVec2, DVec3};
 use map_core::ObjectId;
-use map_core::query::{self, Ray};
+use map_core::query;
 use map_core::subobject::{self, Component};
 use render::{Camera, Projection};
 use serde::{Deserialize, Serialize};
@@ -84,7 +84,7 @@ fn project(camera: Camera, point: DVec3, size: (u32, u32)) -> DVec2 {
     )
 }
 
-fn depth_range(camera: Camera, far_z: Option<f32>) -> (f64, f64) {
+pub(super) fn depth_range(camera: Camera, far_z: Option<f32>) -> (f64, f64) {
     (
         f64::from(Camera::NEAR),
         if camera.projection == Projection::Perspective {
@@ -219,16 +219,7 @@ impl Session {
         let mut candidates = Vec::new();
         let (near, far) = depth_range(camera, far_z);
         if kind == Kind::Face {
-            let ndc = pointer.ndc();
-            let (origin, direction) = camera.ray(
-                ndc.x as f32,
-                ndc.y as f32,
-                pointer.size.0 as f32 / pointer.size.1 as f32,
-            );
-            let ray = Ray {
-                origin: origin.as_dvec3(),
-                direction: direction.as_dvec3(),
-            };
+            let ray = pointer.pick_ray(camera)?;
             if let Some(hit) = query::pick_face(self.render_document(), &ray, |solid| {
                 !hidden.contains(&solid.id)
             }) && let (Some(solid), Some(side)) = (hit.solid, hit.side)

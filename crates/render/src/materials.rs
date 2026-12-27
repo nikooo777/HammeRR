@@ -772,12 +772,12 @@ pub struct MaterialLibrary {
     animation_bytes: usize,
     animated_materials: usize,
     pub icons: crate::icons::Library,
+    ldr_skybox: Option<Arc<crate::sky::Skybox>>,
     hdr_skybox: Option<Arc<crate::sky::Skybox>>,
     generation: u64,
     materials: Vec<MaterialInfo>,
     by_name: HashMap<String, MaterialId>,
     unavailable_model: Option<MaterialId>,
-    skyboxes: HashMap<String, Arc<crate::sky::Skybox>>,
 }
 
 impl Default for MaterialLibrary {
@@ -791,11 +791,11 @@ impl Default for MaterialLibrary {
             animated_materials: 0,
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             icons: crate::icons::Library::default(),
+            ldr_skybox: None,
             hdr_skybox: None,
             materials: vec![MaterialInfo::untextured(Self::EDITOR_NAME)],
             by_name: HashMap::from([(Self::EDITOR_NAME.to_owned(), Self::EDITOR)]),
             unavailable_model: None,
-            skyboxes: HashMap::new(),
         }
     }
 }
@@ -859,10 +859,7 @@ impl MaterialLibrary {
                 );
             }
         }
-        let mut skies = self.skyboxes.keys().cloned().collect::<Vec<_>>();
-        skies.sort();
-        self.skyboxes.clear();
-        for name in skies {
+        if let Some(name) = self.ldr_skybox.take().map(|sky| sky.name.clone()) {
             let sky = self.skybox(fs, &name);
             for face in &sky.faces {
                 if let Some(error) = &face.issue {
@@ -906,6 +903,17 @@ impl MaterialLibrary {
         self.hdr_skybox = None;
     }
 
+    pub fn retain_sky_family(&mut self, name: Option<&str>) {
+        let name = name.map(str::trim);
+        for cached in [&mut self.ldr_skybox, &mut self.hdr_skybox] {
+            if cached.as_ref().is_some_and(|sky| {
+                name.is_none_or(|name| !name.eq_ignore_ascii_case(sky.name.trim()))
+            }) {
+                *cached = None;
+            }
+        }
+    }
+
     pub fn cached_hdr_skybox(&self, name: &str) -> Option<Arc<crate::sky::Skybox>> {
         self.hdr_skybox
             .as_ref()
@@ -919,10 +927,9 @@ impl MaterialLibrary {
     }
 
     pub fn skybox(&mut self, fs: &GameFs, name: &str) -> Arc<crate::sky::Skybox> {
-        let name = name.trim().to_ascii_lowercase();
-        self.skyboxes
-            .entry(name.clone())
-            .or_insert_with(|| Arc::new(crate::sky::Skybox::load(fs, &name)))
+        self.retain_sky_family(Some(name));
+        self.ldr_skybox
+            .get_or_insert_with(|| Arc::new(crate::sky::Skybox::load(fs, name)))
             .clone()
     }
 

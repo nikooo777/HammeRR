@@ -1,4 +1,5 @@
 use glam::{Mat4, Vec3};
+use map_core::query::Ray;
 use source_formats::vmf::{Vmf, parse_vec3};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +246,24 @@ impl Camera {
                 let depth = (point - self.position.as_dvec3()).dot(self.forward().as_dvec3());
                 depth <= f64::from(far)
             })
+    }
+
+    pub fn clip_pick_ray(&self, mut ray: Ray) -> Result<Ray, String> {
+        if self.projection == Projection::Perspective {
+            let forward = self.forward().as_dvec3();
+            let step = ray.direction.dot(forward);
+            if !step.is_finite() || step <= 0.0 {
+                return Err("Pick ray must point into the camera view".into());
+            }
+            let depth = (ray.origin - self.position.as_dvec3()).dot(forward);
+            if depth < f64::from(Self::NEAR) {
+                ray.origin += ray.direction * ((f64::from(Self::NEAR) - depth) / step);
+            }
+        }
+        if !ray.origin.is_finite() || !ray.direction.is_finite() {
+            return Err("Pick ray must have a finite origin and direction".into());
+        }
+        Ok(ray)
     }
 
     /// Frames a bounding box from `direction` (pointing from the camera

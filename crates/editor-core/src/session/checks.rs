@@ -863,6 +863,12 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn reset_document(&mut self) {
+        self.report = None;
+        self.draft = None;
+        self.serial += 1;
+    }
+
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.draft
             .as_ref()

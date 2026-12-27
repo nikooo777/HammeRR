@@ -1063,6 +1063,8 @@ The review request excludes itself; the review token still guards document state
 3. Pass its exact `review_token` to `close_document`.
 
 Set `discard_changes:true` only to discard the reviewed changes.
+Edits in the desktop detail dictionary count as a draft. Further typing
+invalidates the review token.
 Stale or busy requests leave the document open.
 Accepted Close stops owned game/audio and drains owned work.
 Closing the final document exits its process after response-output checks.
@@ -3173,6 +3175,8 @@ keep their own tint.
 Use `open_detail_dictionary` to read the applied World dictionary. A loose
 file returns a token. Send that token and the whole `text` to
 `save_detail_dictionary`, or the token alone to `cancel_detail_dictionary`.
+Opening again replaces the previous MCP token. Close the desktop dictionary
+editor first. MCP cannot save or cancel its edits.
 Save checks current source identity and KeyValues structure. Compile checks
 used types and assets. The file is outside map Undo. VPK and packaged sources
 are read-only. The dictionary limit is 2 MiB. If JSON encoding exceeds the

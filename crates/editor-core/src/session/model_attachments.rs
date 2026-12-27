@@ -305,7 +305,7 @@ impl Session {
         {
             return Err("Model attachment guide was cleared or replaced".into());
         }
-        self.model_attachments.guide = None;
+        self.model_attachments.clear_document_draft();
         let previous = self.scene_serial;
         self.scene_serial += 1;
         self.model_browser
@@ -389,6 +389,10 @@ fn position(report: &Value) -> DVec3 {
 }
 
 impl State {
+    pub(super) fn clear_document_draft(&mut self) {
+        self.guide = None;
+    }
+
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.guide
             .as_ref()

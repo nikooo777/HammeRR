@@ -37,8 +37,9 @@ A destination already listed under another path requires resolving that duplicat
 - **Close** closes the dialog and cancels its pending work.
 
 These actions do not delete map files. Successful Open/Save moves the path to the front.
-**Open…** keeps your current settings and preserves the map's saved full context.
-Use **Recent maps…** to restore that context. Saving the map or changing its
+**Open…** keeps your current game files. If they match the saved context,
+it restores the map's build settings.
+Use **Recent maps…** to restore the full context. Saving the map or changing its
 content, definitions, game paths or build settings updates the saved context.
 
 ## Limits

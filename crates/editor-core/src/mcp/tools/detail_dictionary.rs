@@ -16,10 +16,10 @@ pub struct CancelDetailDictionaryArgs {
 #[tool_router(router = detail_dictionary_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Read the applied World's mounted detail dictionary for editing, up to 2 MiB of UTF-8. Returns the exact text, logical and physical path, and an edit token for an eligible loose file. VPK and packaged map dictionaries are read-only. This replaces the previous dictionary edit draft without writing a file."
+        description = "Read the applied World's mounted detail dictionary for editing, up to 2 MiB of UTF-8. Returns the exact text, logical and physical path, and an edit token for an eligible loose file. VPK and packaged map dictionaries are read-only. This replaces a previous MCP token without writing a file. Save or cancel an open dictionary editor first."
     )]
     pub(in crate::mcp) fn open_detail_dictionary(&self) -> ToolResult {
-        run(|| Ok(json!(self.session().open_detail_dictionary()?)))
+        run(|| Ok(json!(self.session().open_detail_dictionary(Actor::Agent)?)))
     }
 
     #[tool(
@@ -54,7 +54,8 @@ impl EditorServer {
                 .token
                 .parse()
                 .map_err(|_| "Use the returned detail dictionary token")?;
-            self.session().cancel_detail_dictionary(token)?;
+            self.session()
+                .cancel_detail_dictionary(Actor::Agent, token)?;
             Ok(json!({"cancelled": true}))
         })
     }

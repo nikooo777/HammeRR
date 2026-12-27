@@ -163,6 +163,7 @@ impl Session {
             ("measurement", self.measurements.close_draft()),
             ("map_fix", self.checks.close_draft()),
             ("context", self.context.close_draft()),
+            ("detail_dictionary", self.detail_dictionary.close_draft()),
             ("volume", self.volume.close_draft()),
             ("model_attachment", self.model_attachments.close_draft()),
             ("terrain_stroke", self.terrain_strokes.close_draft()),
@@ -234,6 +235,37 @@ impl Session {
             }
         }
         drafts
+    }
+
+    pub(super) fn retire_document_drafts(&mut self) {
+        self.typed_value = None;
+        self.retire_terrain_stroke();
+        self.retire_terrain_move_handles();
+        self.reset_document_transform_pivot();
+        self.retire_placement();
+        self.overlay.clear_document_draft();
+        self.cubemap_bindings.reset_document();
+        self.checks.reset_document();
+        self.model_attachments.clear_document_draft();
+        self.instance_reference.clear_document_draft();
+        self.shutdown_instance_extraction();
+        self.reset_instance_contents();
+        self.groups.draft = None;
+        self.layers.clear_document_draft();
+        self.compile_region.clear_document_draft();
+        self.context.draft = None;
+        self.context.focused = None;
+        self.context.serial += 1;
+        self.measurements.reset_document();
+        self.property_draft = None;
+        self.bulk_entities.clear();
+        self.model_browser.clear_document_draft();
+        self.particles.clear_document_draft();
+        self.sounds.clear_document_draft();
+        self.management_serial += 1;
+        self.cancel_connection_edit();
+        self.cancel_entity_rename();
+        self.detail_dictionary.clear();
     }
 
     pub fn document_close_review(&self) -> DocumentCloseReview {

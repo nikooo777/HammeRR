@@ -20,8 +20,7 @@ pub(super) struct State {
     source_path: Option<PathBuf>,
     title: String,
     last_attempt: Instant,
-    captured: Option<Snapshot>,
-    last_entry: Option<Entry>,
+    captured: Option<(Snapshot, Entry)>,
     storage_error: Option<String>,
     snapshot_error: Option<String>,
     retention_error: Option<String>,
@@ -41,7 +40,6 @@ impl Default for State {
             title: "Untitled map".into(),
             last_attempt: Instant::now(),
             captured: None,
-            last_entry: None,
             storage_error: None,
             snapshot_error: None,
             retention_error: None,
@@ -60,7 +58,7 @@ impl State {
             .expect("Recovery serial exhausted");
     }
 
-    fn error(&self, settings_error: Option<&str>) -> Option<String> {
+    fn error(&self, settings_error: Option<&str>, storage_error: Option<&str>) -> Option<String> {
         let mut errors: Vec<&str> = Vec::new();
         for (error, prefix) in [
             (self.drain_error.as_deref(), None),
@@ -72,7 +70,7 @@ impl State {
                 self.retention_error.as_deref(),
                 Some("Exit recovery snapshot saved, but recovery cleanup failed: "),
             ),
-            (self.storage_error.as_deref(), None),
+            (storage_error, None),
             (settings_error, None),
         ] {
             let Some(error) = error else { continue };
@@ -105,7 +103,7 @@ impl Binding {
 
 #[derive(Default)]
 struct Observer {
-    observed: Option<(u64, bool, SettingsStamp)>,
+    observed: Option<(u64, u64, bool, SettingsStamp)>,
     serial: u64,
 }
 
@@ -119,6 +117,7 @@ impl Observer {
     fn observe(&mut self, local: u64, busy: bool, settings: SettingsSnapshot) -> u64 {
         let observed = (
             local,
+            Store::listing_revision(),
             busy,
             SettingsStamp {
                 revision: settings.revision,
@@ -145,6 +144,12 @@ pub(super) struct RecoveryBackup {
 pub(crate) struct RecoveryCompletion {
     pub entry: Entry,
     pub retention_error: Option<String>,
+}
+
+struct Coverage<'a> {
+    last_entry: Option<&'a Entry>,
+    pending: bool,
+    storage_error: Option<String>,
 }
 
 pub struct RecoveryRequest {
@@ -424,14 +429,38 @@ impl Session {
         (settings, status)
     }
 
+    fn recovery_coverage(&self) -> Coverage<'_> {
+        let mut coverage = Coverage {
+            last_entry: None,
+            pending: self.document.is_dirty(),
+            storage_error: self.recovery.storage_error.clone(),
+        };
+        if let (Some(store), Some((snapshot, entry))) =
+            (&self.recovery.store, &self.recovery.captured)
+        {
+            match store.find_entry(&entry.id) {
+                Ok(Some(retained)) if retained == *entry => {
+                    coverage.last_entry = Some(entry);
+                    coverage.pending &= !self.current_snapshot(snapshot);
+                }
+                Ok(Some(_)) => {
+                    coverage.storage_error =
+                        Some(format!("Recovery snapshot {} changed on disk", entry.id))
+                }
+                Ok(None) => {}
+                Err(error) => coverage.storage_error = Some(error),
+            }
+        }
+        coverage
+    }
+
     fn recovery_status_with_settings(&self, settings: &SettingsSnapshot) -> Value {
         let busy = self.recovery_busy();
-        let pending = self.document.is_dirty()
-            && !self
-                .recovery
-                .captured
-                .as_ref()
-                .is_some_and(|s| self.current_snapshot(s));
+        let Coverage {
+            pending,
+            last_entry,
+            storage_error,
+        } = self.recovery_coverage();
         json!({
             "generation": self.document_generation, "revision": self.document.revision(),
             "available": self.recovery.store.is_some(), "settings": settings.settings,
@@ -439,8 +468,8 @@ impl Session {
             "directory": self.recovery.store.as_ref().map(|store| &store.directory),
             "busy": busy, "pending_changes": pending,
             "next_autosave_seconds": (pending && self.recovery.store.is_some() && settings.settings.enabled && !busy && !self.closing).then(|| Duration::from_secs(settings.settings.interval_seconds).saturating_sub(self.recovery.last_attempt.elapsed()).as_secs()),
-            "last_snapshot": self.recovery.last_entry, "error": self.recovery.error(settings.error.as_deref()),
-            "settings_error": settings.error, "storage_error": self.recovery.storage_error,
+            "last_snapshot": last_entry, "error": self.recovery.error(settings.error.as_deref(), storage_error.as_deref()),
+            "settings_error": settings.error, "storage_error": storage_error,
             "snapshot_error": self.recovery.snapshot_error,
             "retention_error": self.recovery.retention_error, "drain_error": self.recovery.drain_error,
             "document_key": self.recovery.document_key,
@@ -514,11 +543,7 @@ impl Session {
             && self.document.is_dirty()
             && self.recovery.last_attempt.elapsed()
                 >= Duration::from_secs(settings.interval_seconds)
-            && !self
-                .recovery
-                .captured
-                .as_ref()
-                .is_some_and(|s| self.current_snapshot(s))
+            && self.recovery_coverage().pending
     }
 
     pub(crate) fn begin_due_recovery_snapshot(&mut self) -> Option<RecoveryRequest> {
@@ -535,13 +560,7 @@ impl Session {
         &mut self,
     ) -> Result<Option<RecoveryRequest>, String> {
         let settings = self.recovery_settings();
-        let pending = self.document.is_dirty()
-            && !self
-                .recovery
-                .captured
-                .as_ref()
-                .is_some_and(|snapshot| self.current_snapshot(snapshot));
-        if !settings.enabled || !pending {
+        if !settings.enabled || !self.recovery_coverage().pending {
             return Ok(None);
         }
         if self.recovery.store.is_none() {
@@ -628,13 +647,9 @@ impl Session {
                 if request.snapshot.generation == self.document_generation
                     && request.document_key == self.recovery.document_key
                 {
-                    self.recovery.captured = Some(request.snapshot.clone());
-                    self.recovery.last_entry = Some(entry.clone());
+                    self.recovery.captured = Some((request.snapshot.clone(), entry.clone()));
                 }
-                let retention_error = request
-                    .store
-                    .prune(&request.document_key, request.keep)
-                    .err();
+                let retention_error = request.store.prune(&entry, request.keep).err();
                 if let Some(error) = &retention_error {
                     self.recovery.retention_error = Some(error.clone());
                     self.log(
@@ -671,11 +686,10 @@ impl Session {
             .delete(id)?;
         if self
             .recovery
-            .last_entry
+            .captured
             .as_ref()
-            .is_some_and(|entry| entry.id == id)
+            .is_some_and(|(_, entry)| entry.id == id)
         {
-            self.recovery.last_entry = None;
             self.recovery.captured = None;
         }
         self.recovery.changed();
@@ -739,11 +753,13 @@ impl Session {
         self.recovery.title = "Untitled map".into();
         self.recovery.last_attempt = Instant::now();
         self.recovery.captured = None;
-        self.recovery.last_entry = None;
         self.recovery.changed();
     }
 
     pub(super) fn update_recovery_path(&mut self, metadata: PathMetadata) {
+        if self.recovery.document_key != metadata.document_key {
+            self.recovery.captured = None;
+        }
         self.recovery.source_path = Some(metadata.source_path);
         self.recovery.document_key = metadata.document_key;
         self.recovery.title = metadata.title;
@@ -789,7 +805,7 @@ impl Session {
             return Ok(());
         };
         let result = if saved {
-            backup.store.prune(&backup.entry.document_key, backup.keep)
+            backup.store.prune(&backup.entry, backup.keep)
         } else {
             backup.store.delete(&backup.entry.id)
         };

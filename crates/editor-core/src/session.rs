@@ -2176,46 +2176,25 @@ impl Session {
         game: Arc<GameFs>,
     ) {
         self.portable_sources = portable_maps::Sources::default();
-        self.typed_value = None;
         if !Arc::ptr_eq(&self.game, &game) {
             self.game = game;
             self.reset_mounted_content_assets();
             self.content_sources_changed(None);
         }
         self.reset_rope_preview();
-        self.retire_terrain_stroke();
-        self.retire_terrain_move_handles();
-        self.reset_transform_pivot_attachment();
+        self.retire_document_drafts();
         self.reference_images = reference_images::State::default();
         self.clear_external_comparison();
-        self.instance_reference.clear_document_draft();
-        self.shutdown_instance_extraction();
-        self.reset_instance_contents();
         self.entity_graph = entity_graph::State::default();
         self.reset_compiled_details();
         self.reset_baked_surfaces();
         self.reset_sky3d_preview();
         self.native_capture.invalidate();
-        self.groups.draft = None;
-        self.layers.clear_document_draft();
-        self.compile_region.clear_document_draft();
         self.surface_sample = None;
         self.material_search.report = None;
-        self.context.draft = None;
-        self.measurements.reset_document();
         self.workplane.reset_document();
-        self.context.focused = None;
-        self.context.serial += 1;
-        self.property_draft = None;
-        self.bulk_entities.clear();
-        self.model_browser.clear_document_draft();
-        self.particles.clear_document_draft();
-        self.sounds.clear_document_draft();
-        self.management_serial += 1;
         self.visibility_restore = None;
         self.working_region = working_region::State::default();
-        self.cancel_connection_edit();
-        self.cancel_entity_rename();
         self.camera = camera;
         self.document = document;
         self.history_actors.clear();
@@ -2223,7 +2202,6 @@ impl Session {
         self.reset_fog_preview();
         self.saved_cameras = [None; 4];
         self.document_generation += 1;
-        self.detail_dictionary.clear();
         self.compiled = None;
         self.compiled_visibility = compiled_visibility::State::default();
         self.compiled_prop_leaf_bounds = baked_prop_vertices::leaf_bounds::State::default();

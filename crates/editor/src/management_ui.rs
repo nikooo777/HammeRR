@@ -553,6 +553,15 @@ pub(crate) struct PropertyPickers {
 }
 
 impl PropertyPickers {
+    pub(crate) fn follow_detail_dictionary(&self, session: &Session) {
+        let window = &self.detail_dictionary;
+        if window.window().is_visible()
+            && window.get_document_generation().parse::<u64>() != Ok(session.document_generation())
+        {
+            close_dictionary_window(window);
+        }
+    }
+
     pub(crate) fn hide_windows(&self, errors: &mut Vec<String>) {
         crate::ui::hide_window("Properties Color", self.color.window(), errors);
         crate::ui::hide_window("Properties Material", self.material.window(), errors);
@@ -713,6 +722,29 @@ pub(crate) fn bind_properties_with_access(
     })
 }
 
+fn close_dictionary_window(window: &DetailDictionaryWindow) {
+    window.set_token("".into());
+    window.set_source("".into());
+    window.set_original("".into());
+    if let Err(error) = window.hide() {
+        window.set_status(error.to_string().into());
+    }
+}
+
+fn with_dictionary<R>(
+    window: &DetailDictionaryWindow,
+    access: &DocumentContinuation,
+    action: impl FnOnce(&mut Session, u64) -> Result<R, String>,
+) -> Result<R, String> {
+    let token = window
+        .get_token()
+        .parse()
+        .map_err(|_| "Open the detail dictionary again")?;
+    access
+        .upgrade()?
+        .with_session(|session| action(session, token))
+}
+
 fn bind_detail_dictionary(
     parent: &PropertiesWindow,
     access: &DocumentAccess,
@@ -726,20 +758,44 @@ fn bind_detail_dictionary(
                 return;
             }
             with_properties(&parent, &access, |parent, session| {
-                let result = session.open_detail_dictionary().and_then(|edit| {
-                    window.set_path(edit.path.into());
-                    window.set_file(edit.file.into());
-                    window.set_token(edit.token.unwrap_or_default().into());
-                    let text: slint::SharedString = edit.text.into();
-                    window.set_source(text.clone());
-                    window.set_original(text);
-                    window.set_status(edit.read_only_reason.unwrap_or_default().into());
-                    window.show_in_front().map_err(|error| error.to_string())
-                });
+                let result = session
+                    .open_detail_dictionary(Actor::User)
+                    .and_then(|edit| {
+                        window.set_document_generation(
+                            session.document_generation().to_string().into(),
+                        );
+                        window.set_path(edit.path.into());
+                        window.set_file(edit.file.into());
+                        window.set_token(edit.token.unwrap_or_default().into());
+                        let text: slint::SharedString = edit.text.into();
+                        window.set_source(text.clone());
+                        window.set_original(text);
+                        window.set_status(edit.read_only_reason.unwrap_or_default().into());
+                        if let Err(error) = window.show_in_front() {
+                            if let Ok(token) = window.get_token().parse() {
+                                session.cancel_detail_dictionary(Actor::User, token)?;
+                            }
+                            return Err(error.to_string());
+                        }
+                        Ok(())
+                    });
                 if let Err(error) = result {
                     parent.set_message(error.into());
                 }
             });
+        }
+    });
+    window.on_edited({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move |dirty| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            if let Err(error) = with_dictionary(&window, &access, |session, token| {
+                session.edit_detail_dictionary(token, dirty)
+            }) {
+                window.set_status(error.into());
+            }
         }
     });
     window.on_save({
@@ -748,21 +804,9 @@ fn bind_detail_dictionary(
             let Some(window) = window.upgrade() else {
                 return;
             };
-            let result = window
-                .get_token()
-                .parse()
-                .map_err(|_| "Open the detail dictionary again".to_owned())
-                .and_then(|token| {
-                    access.upgrade().and_then(|access| {
-                        access.with_session(|session| {
-                            session.save_detail_dictionary(
-                                Actor::User,
-                                token,
-                                window.get_source().as_str(),
-                            )
-                        })
-                    })
-                });
+            let result = with_dictionary(&window, &access, |session, token| {
+                session.save_detail_dictionary(Actor::User, token, window.get_source().as_str())
+            });
             match result {
                 Ok(saved) => {
                     window.set_token("".into());
@@ -782,24 +826,39 @@ fn bind_detail_dictionary(
             let Some(window) = window.upgrade() else {
                 return;
             };
-            if let Ok(token) = window.get_token().parse() {
-                let _ = access.upgrade().and_then(|access| {
-                    access.with_session(|session| session.cancel_detail_dictionary(token))
-                });
+            if !window.get_token().is_empty()
+                && let Err(error) = with_dictionary(&window, &access, |session, token| {
+                    session.cancel_detail_dictionary(Actor::User, token)
+                })
+            {
+                window.set_status(error.into());
+                return;
             }
-            window.set_token("".into());
-            window.set_source("".into());
-            window.set_original("".into());
-            let _ = window.hide();
+            close_dictionary_window(&window);
+        }
+    });
+    window.on_request_close({
+        let window = window.as_weak();
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            if !window.get_token().is_empty() && window.get_source() != window.get_original() {
+                window.set_status(
+                    "Choose Save dictionary to keep your edits or Cancel to discard them.".into(),
+                );
+            } else {
+                window.invoke_dismiss();
+            }
         }
     });
     window.window().on_close_requested({
         let handle = window.as_weak();
         move || {
             if let Some(window) = handle.upgrade() {
-                window.invoke_dismiss();
+                window.invoke_request_close();
             }
-            slint::CloseRequestResponse::HideWindow
+            slint::CloseRequestResponse::KeepWindowShown
         }
     });
     Ok(window)

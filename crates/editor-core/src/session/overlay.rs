@@ -27,6 +27,12 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn clear_document_draft(&mut self) {
+        if self.draft.take().is_some() {
+            self.serial += 1;
+        }
+    }
+
     pub(super) fn context_changed(&mut self) {
         self.context_serial += 1;
     }
@@ -825,8 +831,7 @@ impl Session {
                 overlay::create_faces(tx, &sources, options)
             })?,
         };
-        self.overlay.draft = None;
-        self.overlay.serial += 1;
+        self.overlay.clear_document_draft();
         self.scene_serial += 1;
         self.view_serial += 1;
         self.select(&[id], SelectMode::Replace)?;
@@ -851,8 +856,7 @@ impl Session {
         if draft.owner != actor {
             return Err("Review the current overlay draft before cancelling it".into());
         }
-        self.overlay.draft = None;
-        self.overlay.serial += 1;
+        self.overlay.clear_document_draft();
         self.scene_serial += 1;
         self.view_serial += 1;
         if actor != Actor::User {

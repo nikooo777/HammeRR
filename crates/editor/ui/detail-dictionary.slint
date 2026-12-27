@@ -12,23 +12,27 @@ export component DetailDictionaryWindow inherits Window {
     in property <string> path;
     in property <string> file;
     in property <string> status;
+    in property <string> document-generation;
     in property <string> token;
     in property <string> original;
     in-out property <string> source;
+    callback edited(bool);
     callback save();
     callback dismiss();
+    callback request-close();
 
     forward-focus: keys;
     keys := FocusScope {
-        key-pressed(event) => { if event.text == Key.Escape { root.dismiss(); accept } else { reject } }
+        key-pressed(event) => { if event.text == Key.Escape { root.request-close(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
             spacing: Theme.space;
             Text { text: "Detail dictionary"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: root.path; wrap: word-wrap; }
-            Text { text: root.file; color: Theme.text-muted; wrap: word-wrap; }
+            if root.path != "": Text { text: root.path; wrap: word-wrap; }
+            if root.file != "": Text { text: root.file; color: Theme.text-muted; wrap: word-wrap; }
             TextEdit {
                 text <=> root.source;
+                edited(text) => { root.edited(text != root.original); }
                 read-only: root.token == "";
                 font-family: "monospace";
                 wrap: word-wrap;
@@ -43,8 +47,9 @@ export component DetailDictionaryWindow inherits Window {
             if root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: root.token != "" ? "Cancel" : "Close"; clicked => { root.dismiss(); } }
+                if root.token != "": Button { text: "Cancel"; clicked => { root.dismiss(); } }
                 Rectangle { horizontal-stretch: 1; }
+                if root.token == "": Button { text: "Close"; clicked => { root.dismiss(); } }
                 if root.token != "": Button {
                     text: "Save dictionary";
                     primary: true;

@@ -170,6 +170,8 @@ Notes use checked, segmented VMF world properties. Old HammeRR root-block notes 
 5. Click **Open copy**.
 
 Opening a copy never overwrites your map file.
+If you delete the latest copy from another tab, the dirty map becomes
+eligible for autosave again. You do not need to edit it first.
 
 ## Limits
 

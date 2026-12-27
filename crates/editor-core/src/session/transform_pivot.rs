@@ -226,7 +226,9 @@ impl Session {
         true
     }
 
-    pub(super) fn reset_transform_pivot_attachment(&mut self) {
+    pub(super) fn reset_document_transform_pivot(&mut self) {
+        self.transform_pivot.picking = None;
+        self.transform_pivot.last_pick = None;
         if self.transform_pivot_attached() {
             let point = self.transform_pivot_value().ok().flatten();
             self.clear_transform_pivot_attachment();

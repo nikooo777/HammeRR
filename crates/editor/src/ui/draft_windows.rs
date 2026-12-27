@@ -26,6 +26,9 @@ fn show(ui: &SharedUi, mut session: MutexGuard<'_, Session>) {
     let Ok(mut owner) = ui.try_borrow_mut() else {
         return;
     };
+    if let Some(pickers) = &owner.property_pickers {
+        pickers.follow_detail_dictionary(&session);
+    }
     follow_links(&mut owner, &mut session);
     let changes = session.outside_changes();
     if owner.seen_changes.windows_show_other_values(changes) {

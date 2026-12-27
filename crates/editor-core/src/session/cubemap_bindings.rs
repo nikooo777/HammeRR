@@ -58,6 +58,17 @@ pub(super) struct State {
 }
 
 impl State {
+    fn clear_draft(&mut self) {
+        if self.draft.take().is_some() {
+            self.serial += 1;
+        }
+    }
+
+    pub(super) fn reset_document(&mut self) {
+        self.clear_draft();
+        *self.inspection_sources.get_mut() = None;
+    }
+
     pub(super) fn context_changed(&mut self) {
         self.context_serial += 1;
     }
@@ -630,8 +641,7 @@ impl Session {
             }
             Ok(())
         })?;
-        self.cubemap_bindings.draft = None;
-        self.cubemap_bindings.serial += 1;
+        self.cubemap_bindings.clear_draft();
         self.view_serial += 1;
         Ok(
             json!({"helper":helper,"operation":operation.label(),"report":report,"state":self.cubemap_binding_state()}),
@@ -648,8 +658,7 @@ impl Session {
         if draft.owner != actor {
             return Err("Review the current cubemap binding draft before cancelling it".into());
         }
-        self.cubemap_bindings.draft = None;
-        self.cubemap_bindings.serial += 1;
+        self.cubemap_bindings.clear_draft();
         self.view_serial += 1;
         self.log(actor, "Cancel cubemap face bindings");
         Ok(self.cubemap_binding_state())

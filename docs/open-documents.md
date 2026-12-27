@@ -12,8 +12,8 @@ Keep two maps in one window. Each tab has its own selection, views, drafts and U
 Use the eye beside a map to switch to it without raising the window. The workspace window must already be visible.
 MCP-created and restored maps stay hidden until selected.
 The ordinary **New map** and **Open…** controls replace only the current tab's map.
-Successful replacement clears pending terrain strokes. A failed Open keeps the
-current map and stroke.
+Successful replacement discards the reviewed drafts, including surface picks
+and terrain strokes. A failed Open keeps the current map and its drafts.
 
 ![Two document tabs with the lit chapel map selected](images/document-tabs.png)
 
@@ -37,6 +37,11 @@ Only the unchanged, empty startup map can be replaced. Other open maps stay inta
 
 A value that you just typed in any open map is applied first. Clean maps have their sources checked without a write. A dirty unnamed map needs **Save as…**.
 Pending drafts need Apply or Cancel. A failed save does not undo successful peer saves.
+
+Edits in **Detail dictionary** stay pending even if you cancel **World settings…**.
+Use **Save dictionary** to write the shared file, or **Cancel** in the dictionary
+window to discard your edits. **Save all** skips that map while the text differs
+from the original.
 
 ## Quit all maps
 

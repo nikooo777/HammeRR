@@ -26,6 +26,20 @@ impl State {
         self.draft.as_ref().map(|draft| draft.token)
     }
 
+    pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
+        self.draft
+            .as_ref()
+            .filter(|draft| draft.dirty)
+            .map(|draft| serde_json::json!([draft.edits, draft.token]))
+    }
+
+    fn draft_mut(&mut self, actor: Actor, token: u64) -> Result<&mut Draft, String> {
+        self.draft
+            .as_mut()
+            .filter(|draft| draft.token == token && draft.owner == actor)
+            .ok_or_else(|| "The detail dictionary edit expired. Open it again.".into())
+    }
+
     pub(super) fn clear(&mut self) {
         self.draft = None;
     }
@@ -33,6 +47,9 @@ impl State {
 
 struct Draft {
     token: u64,
+    owner: Actor,
+    edits: u64,
+    dirty: bool,
     document: u64,
     content: u64,
     path: String,
@@ -59,7 +76,16 @@ pub struct DetailDictionarySave {
 }
 
 impl Session {
-    pub fn open_detail_dictionary(&mut self) -> Result<DetailDictionary, String> {
+    pub fn open_detail_dictionary(&mut self, actor: Actor) -> Result<DetailDictionary, String> {
+        self.ensure_not_closing()?;
+        if self
+            .detail_dictionary
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.owner == Actor::User)
+        {
+            return Err("Save or cancel the open Detail dictionary window first".into());
+        }
         let path = generated_detail_dictionary_path(self.document.vmf())?;
         let asset = self
             .game
@@ -115,6 +141,9 @@ impl Session {
                     self.detail_dictionary.serial = token;
                     draft = Some(Draft {
                         token,
+                        owner: actor,
+                        edits: 0,
+                        dirty: false,
                         document: self.document_generation,
                         content: self.content_epoch,
                         path: path.clone(),
@@ -147,18 +176,21 @@ impl Session {
         })
     }
 
-    pub fn cancel_detail_dictionary(&mut self, token: u64) -> Result<(), String> {
-        self.detail_dictionary_draft(token)?;
-        self.detail_dictionary.draft = None;
+    pub fn edit_detail_dictionary(&mut self, token: u64, dirty: bool) -> Result<(), String> {
+        self.ensure_not_closing()?;
+        let draft = self.detail_dictionary.draft_mut(Actor::User, token)?;
+        draft.edits = draft
+            .edits
+            .checked_add(1)
+            .ok_or("Detail dictionary edit limit reached")?;
+        draft.dirty = dirty;
         Ok(())
     }
 
-    fn detail_dictionary_draft(&self, token: u64) -> Result<&Draft, String> {
-        self.detail_dictionary
-            .draft
-            .as_ref()
-            .filter(|draft| draft.token == token)
-            .ok_or_else(|| "The detail dictionary edit expired. Open it again.".into())
+    pub fn cancel_detail_dictionary(&mut self, actor: Actor, token: u64) -> Result<(), String> {
+        self.detail_dictionary.draft_mut(actor, token)?;
+        self.detail_dictionary.clear();
+        Ok(())
     }
 
     pub fn save_detail_dictionary(
@@ -167,12 +199,13 @@ impl Session {
         token: u64,
         text: &str,
     ) -> Result<DetailDictionarySave, String> {
+        self.ensure_not_closing()?;
         if self.compiling() || self.instance_workers_busy() {
             return Err(
                 "Finish the active build or content operation before saving the dictionary".into(),
             );
         }
-        let draft = self.detail_dictionary_draft(token)?;
+        let draft = self.detail_dictionary.draft_mut(actor, token)?;
         if draft.document != self.document_generation
             || draft.content != self.content_epoch
             || draft.path != generated_detail_dictionary_path(self.document.vmf())?
@@ -220,13 +253,11 @@ impl Session {
             .map_err(|error| error.to_string())?;
         if let Some(stage) = stage {
             warning = stage.commit().map_err(|error| error.to_string())?.warning;
-            self.log(
-                actor,
-                format!("saved {} · compile again to update details", draft.path),
-            );
+            let message = format!("saved {} · compile again to update details", draft.path);
+            self.log(actor, message);
             self.view_serial += 1;
         }
-        self.detail_dictionary.draft = None;
+        self.detail_dictionary.clear();
         Ok(DetailDictionarySave { changed, warning })
     }
 }

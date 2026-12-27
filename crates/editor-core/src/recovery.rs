@@ -16,6 +16,7 @@ const FORMAT_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024;
 pub const MAX_SETTINGS_BYTES: u64 = 32 * 1024;
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+static LISTING_REVISION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -145,13 +146,25 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 impl Store {
+    pub(crate) fn listing_revision() -> u64 {
+        LISTING_REVISION.load(Ordering::Relaxed)
+    }
+
     fn entry(&self, id: &str) -> Result<Entry, String> {
+        self.find_entry(id)?
+            .ok_or_else(|| format!("Recovery snapshot {id} is no longer available"))
+    }
+
+    pub(crate) fn find_entry(&self, id: &str) -> Result<Option<Entry>, String> {
         if !valid_id(id) {
             return Err("Invalid recovery snapshot ID".into());
         }
         let path = self.directory.join(format!("{id}.json"));
-        let metadata =
-            fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
         if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
             return Err("Invalid recovery manifest".into());
         }
@@ -170,7 +183,7 @@ impl Store {
         if !map_metadata.is_file() || map_metadata.len() != entry.bytes {
             return Err("Recovery snapshot is incomplete or changed on disk".into());
         }
-        Ok(entry)
+        Ok(Some(entry))
     }
 
     pub fn list(&self) -> Result<Listing, String> {
@@ -244,6 +257,7 @@ impl Store {
             let _ = fs::remove_file(&map_path);
             return Err(error);
         }
+        LISTING_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(entry)
     }
 
@@ -262,20 +276,28 @@ impl Store {
     pub fn delete(&self, id: &str) -> Result<(), String> {
         self.entry(id)?;
         fs::remove_file(self.directory.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+        LISTING_REVISION.fetch_add(1, Ordering::Relaxed);
         fs::remove_file(self.directory.join(format!("{id}.vmf"))).map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    pub fn prune(&self, document_key: &str, keep: usize) -> Result<(), String> {
+    pub fn prune(&self, pinned: &Entry, keep: usize) -> Result<(), String> {
         if keep == 0 {
             return Err("Keep at least one recovery snapshot".into());
         }
-        for entry in self
-            .list()?
+        let listing = self.list()?;
+        if !listing.entries.contains(pinned) {
+            self.entry(&pinned.id)?;
+            return Err(format!(
+                "Recovery snapshot {} changed during cleanup",
+                pinned.id
+            ));
+        }
+        for entry in listing
             .entries
             .iter()
-            .filter(|entry| entry.document_key == document_key)
-            .skip(keep)
+            .filter(|entry| entry.document_key == pinned.document_key && entry.id != pinned.id)
+            .skip(keep - 1)
         {
             self.delete(&entry.id)?;
         }

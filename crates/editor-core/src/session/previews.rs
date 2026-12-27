@@ -2,11 +2,12 @@ use super::document_close::{Drafts, SURFACE_PLACEMENT, TERRAIN_HANDLES, TYPED_VA
 use super::*;
 
 /// What is being written while one of these is open stays usable beside any preview.
-const FORMS: [&str; 8] = [
+const FORMS: [&str; 9] = [
     TYPED_VALUE,
     "compile_region",
     "connections",
     "context",
+    "detail_dictionary",
     "groups",
     "layers",
     "properties",

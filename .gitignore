@@ -2,6 +2,9 @@
 /dist
 # Upstream Hammer++ build kept locally for reference only; not redistributable.
 /hammerplusplus_tf2_build8872/
+/XBLAHsModdingTool.AppImage
 *.zip
+/maps/
+/tutorials/
 *.pfx
 *.p12

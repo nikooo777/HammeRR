@@ -567,7 +567,9 @@ impl<'a> Map<'a> {
         report: &mut Report,
         control: &Control,
     ) -> Result<Self, String> {
-        Self::load_with_options(vmf, fs, report, control, LoadOptions::default())
+        let mut vmf = std::borrow::Cow::Borrowed(vmf);
+        crate::instances::outputs::normalize(&mut vmf, None, &mut 0, control)?;
+        Self::load_with_options(&vmf, fs, report, control, LoadOptions::default())
     }
 
     pub(crate) fn load_with_options(

@@ -26,6 +26,7 @@ pub(super) struct Survey {
 #[derive(Default)]
 struct Placed {
     provenance: Provenance,
+    scoped_outputs: BTreeMap<u32, Vec<usize>>,
     static_prop_poses: StaticPropPoses,
     static_prop_bindings: StaticPropBindings,
     origin_custody: Vec<map_core::instance_order::OriginCustody>,
@@ -89,6 +90,7 @@ pub(super) struct Expansion<'a> {
     terrain: terrain::Budget,
     stats: InstanceStats,
     provenance: Provenance,
+    scoped_outputs: BTreeMap<u32, Vec<usize>>,
     occurrence_budget: occurrences::OccurrenceBudget,
     current_occurrence: Option<Arc<OccurrencePath>>,
     static_prop_poses: StaticPropPoses,
@@ -143,6 +145,7 @@ impl<'a> Expansion<'a> {
             terrain: terrain::Budget::default(),
             stats: InstanceStats::default(),
             provenance: BTreeMap::new(),
+            scoped_outputs: BTreeMap::new(),
             occurrence_budget: occurrences::OccurrenceBudget::default(),
             current_occurrence: None,
             static_prop_poses: BTreeMap::new(),
@@ -313,7 +316,14 @@ impl<'a> Expansion<'a> {
         if self.nodes > MAX_TOTAL_NODES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_NODES} nodes"));
         }
-        let mut child = Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?;
+        let mut child = Cow::Owned(Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?);
+        outputs::normalize(
+            &mut child,
+            Some(self.source.definitions()),
+            &mut self.file_work,
+            self.control,
+        )?;
+        let mut child = child.into_owned();
         validate_precise(&child, self.control)?;
         if crate::lighting::emission::material_emission_native_direct(&child.world.properties)? {
             return Err("Child Native direct emission is unsupported; enable the policy in the root World settings".into());
@@ -1718,7 +1728,7 @@ impl<'a> Expansion<'a> {
             &mut self.work,
             self.control,
         );
-        named.map_err(|error| {
+        let scoped = named.map_err(|error| {
             let reason = EditError::Invalid(error.to_string());
             let error = error
                 .within(format!("child {} {}", kind.label(), original.id))
@@ -1735,7 +1745,11 @@ impl<'a> Expansion<'a> {
             misnamed.code = error.code();
             self.placed.misnamed = Some(misnamed);
             reason
-        })
+        })?;
+        if !scoped.is_empty() {
+            self.placed.scoped_outputs.insert(entity.id, scoped);
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1933,6 +1947,7 @@ impl<'a> Expansion<'a> {
     fn keep_placed(&mut self) {
         let placed = std::mem::take(&mut self.placed);
         self.provenance.extend(placed.provenance);
+        self.scoped_outputs.extend(placed.scoped_outputs);
         self.static_prop_poses.extend(placed.static_prop_poses);
         self.static_prop_bindings
             .extend(placed.static_prop_bindings);
@@ -1966,6 +1981,24 @@ impl<'a> Expansion<'a> {
             return Err("Not looked into, because too many other instances cannot be used".into());
         }
         Ok(())
+    }
+
+    pub fn check_links(
+        &mut self,
+        vmf: &Vmf,
+        unusable: Option<&mut names::Unusable>,
+    ) -> Result<(), Diagnostic> {
+        runtime::check_links(
+            vmf,
+            &self.provenance,
+            Some(runtime::ScopedOutputs {
+                indices: &self.scoped_outputs,
+                partial_collapse: self.purpose.is_collapse() && requires_source(vmf),
+            }),
+            &mut self.work,
+            self.control,
+            unusable,
+        )
     }
 
     pub fn finish(mut self) -> ExpandedSources {

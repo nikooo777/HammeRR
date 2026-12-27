@@ -303,7 +303,7 @@ impl Plan {
         occurrence: &OccurrencePath,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), NameError> {
+    ) -> Result<Vec<usize>, NameError> {
         let path = occurrence
             .steps()
             .map(|step| step.helper)
@@ -337,7 +337,7 @@ impl Plan {
             }
             self.compose(&path, value, work, control)
         };
-        graph.remap(entity, scope, work, control)?;
+        let scoped = graph.remap(entity, scope, work, control)?;
         if let Some(raw) = raw {
             let name = entity
                 .properties
@@ -346,7 +346,7 @@ impl Plan {
             self.registry
                 .insert(kind, name, &path, &raw, work, control)?;
         }
-        Ok(())
+        Ok(scoped)
     }
 
     fn compose(
@@ -527,6 +527,7 @@ impl NameError {
 
 #[derive(Default)]
 struct Registry {
+    // Runtime aliases are checked on the complete scene alongside parent and output lookups.
     lighting_origins: BTreeSet<String>,
     entities: BTreeSet<String>,
     generated: BTreeSet<String>,

@@ -224,6 +224,7 @@ pub struct Options {
 #[derive(Clone, Copy, Default)]
 pub struct CompileResources<'a> {
     pub physics_engine_root: Option<&'a Path>,
+    pub definitions: Option<&'a source_formats::fgd::Catalog>,
 }
 
 pub const MAX_BRUSH_SHADOW_SIDES: usize = 65_536;
@@ -2408,6 +2409,7 @@ pub fn compile_with_resources_controlled(
                 instances::prepare_for_compile(
                     vmf,
                     source,
+                    resources.definitions,
                     fs,
                     options.brush_texture_shadows,
                     control,

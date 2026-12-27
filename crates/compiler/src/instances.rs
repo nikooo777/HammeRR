@@ -27,6 +27,7 @@ mod names;
 mod occluders;
 mod occurrences;
 mod ordering;
+pub(crate) mod outputs;
 mod overlays;
 mod props;
 mod regions;
@@ -1025,7 +1026,7 @@ enum PreparationPurpose<'a> {
     Preview(PreviewMaterials<'a>, Option<(&'a str, &'a str)>),
     Checks(PreviewMaterials<'a>),
     Collapse(Option<(&'a GameFs, bool)>),
-    Compile(&'a GameFs, bool),
+    Compile(&'a GameFs, bool, Option<&'a Catalog>),
 }
 
 impl<'a> PreparationPurpose<'a> {
@@ -1035,7 +1036,7 @@ impl<'a> PreparationPurpose<'a> {
 
     fn materials(self) -> Option<(&'a GameFs, bool)> {
         match self {
-            Self::Compile(fs, shadows) => Some((fs, shadows)),
+            Self::Compile(fs, shadows, _) => Some((fs, shadows)),
             Self::Collapse(materials) => materials,
             Self::Preview(materials, _) | Self::Checks(materials) => {
                 Some((materials.game, materials.brush_texture_shadows))
@@ -1104,7 +1105,7 @@ impl PreparedInstances<'_> {
         vmf: &Vmf,
         control: &Control,
     ) -> Result<(), Diagnostic> {
-        runtime::check_parents(vmf, &self.provenance, &mut 0, control, None)
+        runtime::check_links(vmf, &self.provenance, None, &mut 0, control, None)
     }
 
     pub fn collapse_ordering(&self) -> Result<&map_core::instance_order::Ordering, String> {
@@ -1514,7 +1515,11 @@ pub fn resolve_for_compile_with_texture_shadows<'a>(
         source,
         control,
         report,
-        PreparationPurpose::Compile(fs, brush_texture_shadows),
+        PreparationPurpose::Compile(
+            fs,
+            brush_texture_shadows,
+            source.map(SourceContext::definitions),
+        ),
     )
 }
 
@@ -1549,6 +1554,7 @@ fn resolve_purpose_roots<'a>(
 pub(crate) fn prepare_for_compile<'a>(
     vmf: &'a Vmf,
     source: Option<&SourceContext>,
+    definitions: Option<&Catalog>,
     fs: &source_formats::gamefs::GameFs,
     brush_texture_shadows: bool,
     control: &Control,
@@ -1559,7 +1565,11 @@ pub(crate) fn prepare_for_compile<'a>(
         source,
         control,
         report,
-        PreparationPurpose::Compile(fs, brush_texture_shadows),
+        PreparationPurpose::Compile(
+            fs,
+            brush_texture_shadows,
+            source.map(SourceContext::definitions).or(definitions),
+        ),
     )
 }
 
@@ -1620,6 +1630,11 @@ fn prepare_purpose_roots<'a>(
         unusable: names::Unusable::new(),
     };
     validate_precise(vmf, control).map_err(|message| Diagnostic::error(message, None, None))?;
+    let mut order_work = 0;
+    if let PreparationPurpose::Compile(_, _, definitions) = purpose {
+        outputs::normalize(&mut prepared.vmf, definitions, &mut order_work, control)
+            .map_err(|message| Diagnostic::error(message, None, None))?;
+    }
     let vmf = prepared.vmf.as_ref();
     let declaration = parameter_declaration(vmf)?.filter(|_| !purpose.is_collapse());
     if matches!(purpose, PreparationPurpose::Compile(..)) {
@@ -1647,7 +1662,6 @@ fn prepare_purpose_roots<'a>(
             }
         }
     }
-    let mut order_work = 0;
     let order_plan =
         ordering::ScopePlan::capture(vmf, purpose.is_collapse(), &mut order_work, control)
             .map_err(|message| Diagnostic::error(message, None, None))?;
@@ -1731,14 +1745,8 @@ fn prepare_purpose_roots<'a>(
         consume_helpers(document, &placed, declaration).map_err(|error| failure(first, error))?;
     check(expanded.validate_ids().map_err(|error| error.to_string()))?;
     prepared.unusable = unusable;
+    expansion.check_links(&expanded, skips_unusable.then_some(&mut prepared.unusable))?;
     let mut expanded_sources = expansion.finish();
-    runtime::check_parents(
-        &expanded,
-        &expanded_sources.provenance,
-        &mut expanded_sources.work,
-        control,
-        skips_unusable.then_some(&mut prepared.unusable),
-    )?;
     ordering::apply(
         &mut expanded,
         &order_plan,

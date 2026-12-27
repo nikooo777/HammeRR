@@ -189,7 +189,9 @@ Give the mover a name. In [Connections…](entities.md#connections), send
 `Open`, `Close`, `SetPosition` (0 to 1) or `SetSpeed` (positive).
 Use `OnFullyOpen` and `OnFullyClosed` for endpoint actions.
 The compiler checks direct inputs and `!activator` through `logic_relay`
-triggers. Keep scripted inputs within the same limits.
+triggers. This includes `OnTrigger` saved as a property. Load the game
+FGD so the compiler also recognizes game-specific output properties.
+Keep scripted inputs within the same limits.
 
 Leave a gap around the complete travel bounds, including other water paths,
 brushes and terrain. Each box uses an inline model and its own controller.

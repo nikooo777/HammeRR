@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use compiler::{
     CompileContext, Control, FileIdentity, Level, LightingMode, Options, OutputLease, PhysicsMode,
-    PostprocessOrder, TerrainLightingNormals, WriteReservation, compile_with_source_controlled,
+    PostprocessOrder, TerrainLightingNormals, WriteReservation, compile_with_resources_controlled,
     finalize_reflections, instances,
 };
 use source_formats::file_publication::{BoundDestination, Policy};
@@ -180,13 +180,13 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         identity.verify_bytes(source_text.as_bytes())?;
         identity.verify(control)?;
     }
-    let definitions = fgd
+    let mut definitions = fgd
         .map(|path| {
             source_formats::fgd::Catalog::load_controlled(&path, &mut || control.checkpoint())
         })
         .transpose()?;
     let source_context = if has_instances {
-        let location = match definitions {
+        let location = match definitions.take() {
             Some(catalog) => {
                 instances::SourceLocation::capture_with_definitions(&map, catalog.into())?
             }
@@ -203,12 +203,16 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     let context = (options.generate_reflections || options.radar_overview.enabled())
         .then(|| CompileContext::from_output(&path))
         .transpose()?;
-    let mut output = compile_with_source_controlled(
+    let mut output = compile_with_resources_controlled(
         &vmf,
         &fs,
         options,
         context.as_ref(),
         source_context.as_ref(),
+        compiler::CompileResources {
+            definitions: definitions.as_ref(),
+            ..Default::default()
+        },
         control,
     );
     if options.pack_static_prop_assets

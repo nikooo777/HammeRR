@@ -141,11 +141,161 @@ pub(super) fn admit(entity: &Entity, catalog: &Catalog) -> Result<(), String> {
     entities::check_pose(entity, entities::Kind::Runtime)
 }
 
+#[derive(Default)]
+struct RuntimeGroup<'a> {
+    members: Vec<&'a Entity>,
+    classes: BTreeSet<&'a str>,
+}
+
+pub(super) struct ScopedOutputs<'a> {
+    pub indices: &'a BTreeMap<u32, Vec<usize>>,
+    pub partial_collapse: bool,
+}
+
+#[derive(Default)]
+struct RuntimeNames<'a> {
+    buckets: BTreeMap<Vec<u8>, Vec<&'a str>>,
+    groups: BTreeMap<&'a str, RuntimeGroup<'a>>,
+}
+
+impl<'a> RuntimeNames<'a> {
+    fn new(scene: &'a Vmf, work: &mut usize, control: &Control) -> Result<Self, String> {
+        let mut names = Self::default();
+        for entity in &scene.entities {
+            names::charge(work, 1, control)?;
+            let Some((_, class)) = references::seen_in_game(entity) else {
+                continue;
+            };
+            for name in entity
+                .properties
+                .get_all("targetname")
+                .filter(|name| !name.is_empty())
+            {
+                names::charge(work, name.len() + class.len(), control)?;
+                let group = names.groups.entry(name).or_default();
+                if group.members.is_empty() {
+                    names
+                        .buckets
+                        .entry(connections::native_name_key(name))
+                        .or_default()
+                        .push(name);
+                }
+                group.members.push(entity);
+                group.classes.insert(class);
+            }
+        }
+        Ok(names)
+    }
+
+    fn matching(
+        &self,
+        query: &str,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<Vec<&'a str>, String> {
+        names::charge(work, query.len(), control)?;
+        let (prefix, wildcard) = query
+            .split_once('*')
+            .map_or((query, false), |(prefix, _)| (prefix, true));
+        let key = connections::native_name_key(prefix);
+        let mut found = Vec::new();
+        for (candidate, names) in self.buckets.range(key.clone()..) {
+            if !(candidate == &key || wildcard && candidate.starts_with(&key)) {
+                break;
+            }
+            for &name in names {
+                control.checkpoint()?;
+                let mut remaining = MAX_GEOMETRY_WORK - *work;
+                let matches = connections::bounded_event_name_matches(name, query, &mut remaining)?;
+                *work = MAX_GEOMETRY_WORK - remaining;
+                if matches {
+                    found.push(name);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn unique(
+        &self,
+        query: &str,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<Option<&'a Entity>, String> {
+        let names = self.matching(query, work, control)?;
+        if let [name] = names.as_slice()
+            && let [entity] = self.groups[name].members.as_slice()
+        {
+            return Ok(Some(*entity));
+        }
+        Ok(None)
+    }
+
+    fn conflict(
+        &self,
+        child: &Entity,
+        source: &SourceOrigin,
+        provenance: &Provenance,
+        scoped: &ScopedOutputs<'_>,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<Option<String>, String> {
+        let Some((name, _)) = references::seen_in_game(child) else {
+            return Ok(None);
+        };
+        if !name.is_empty()
+            && let Some(other) = self
+                .matching(name, work, control)?
+                .into_iter()
+                .find(|&other| other != name)
+        {
+            return Ok(Some(format!(
+                "CS:S matches both {name:?} and {other:?}. Choose distinct instance names"
+            )));
+        }
+        let Some(indices) = scoped.indices.get(&child.id) else {
+            return Ok(None);
+        };
+        for &index in indices {
+            let link = child
+                .connections
+                .as_ref()
+                .and_then(|links| links.get(index))
+                .ok_or("Missing scoped instance output")?;
+            let target = link.fields().next().ok_or("Missing scoped output target")?;
+            let matches = self.matching(target, work, control)?;
+            if !target.contains('*') && matches.as_slice() == [target] {
+                continue;
+            }
+            if scoped.partial_collapse {
+                return Ok(Some(format!(
+                    "Collapse all visible references together to check {} to {target:?} against every placement",
+                    link.output
+                )));
+            }
+            for reached in matches {
+                let entity = self.groups[reached].members[0];
+                let destination = provenance.get(&format!("entity:{}", entity.id));
+                if destination
+                    .is_none_or(|other| !Arc::ptr_eq(&source.occurrence, &other.occurrence))
+                {
+                    return Ok(Some(format!(
+                        "Scoped output {} to {target:?} also reaches {reached:?} outside this instance",
+                        link.output
+                    )));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
 pub(super) struct Graph<'a> {
     definitions: &'a Catalog,
-    by_name: BTreeMap<String, BTreeSet<&'a str>>,
-    parents: BTreeSet<String>,
-    fixed_frames: BTreeSet<String>,
+    by_name: RuntimeNames<'a>,
+    parents: BTreeMap<&'a str, Option<&'a Entity>>,
+    parent_ids: BTreeSet<u32>,
+    fixed_frames: BTreeSet<u32>,
     classes: BTreeSet<&'a str>,
 }
 
@@ -157,56 +307,51 @@ impl<'a> Graph<'a> {
         control: &Control,
     ) -> Result<Self, String> {
         let mut classes = BTreeSet::new();
-        let mut parents = BTreeSet::new();
+        let mut parents = BTreeMap::new();
+        let mut parent_ids = BTreeSet::new();
         let mut fixed_frames = BTreeSet::new();
         let mut dependents = BTreeMap::<_, Vec<_>>::new();
-        let mut by_name = BTreeMap::<_, BTreeSet<_>>::new();
+        let by_name = RuntimeNames::new(scene, work, control)?;
         for entity in scene.entities.iter().filter(|e| !e.hidden) {
             names::charge(work, 1, control)?;
             let Some(class) = entity.classname() else {
                 continue;
             };
             classes.insert(class);
-            let mut parent_name = None;
-            if let Some(raw) = entity
+            let parent = if let Some(raw) = entity
                 .properties
                 .get("parentname")
                 .filter(|s| !s.is_empty())
             {
-                names::charge(work, raw.len(), control)?;
-                let name = parent(raw)?.0.to_ascii_lowercase();
-                parents.insert(name.clone());
-                parent_name = Some(name);
-            }
-            if let Some(name) = entity
-                .properties
-                .get("targetname")
-                .filter(|n| !n.is_empty())
-            {
-                names::charge(work, name.len(), control)?;
-                if crate::map::resets_angles(class) || brush_models::two_way_door(entity)? {
-                    if let Some(parent) = parent_name {
-                        dependents
-                            .entry(parent)
-                            .or_default()
-                            .push(name.to_ascii_lowercase());
-                    } else {
-                        fixed_frames.insert(name.to_ascii_lowercase());
+                let name = parent(raw)?.0;
+                if let std::collections::btree_map::Entry::Vacant(entry) = parents.entry(name) {
+                    let destination = by_name.unique(name, work, control)?;
+                    if let Some(parent) = destination {
+                        parent_ids.insert(parent.id);
                     }
+                    entry.insert(destination);
                 }
-                by_name
-                    .entry(name.to_ascii_lowercase())
-                    .or_default()
-                    .insert(class);
+                Some(name)
+            } else {
+                None
+            };
+            if crate::map::resets_angles(class) || brush_models::two_way_door(entity)? {
+                if let Some(name) = parent {
+                    if let Some(parent) = parents[name] {
+                        dependents.entry(parent.id).or_default().push(entity.id);
+                    }
+                } else {
+                    fixed_frames.insert(entity.id);
+                }
             }
         }
-        let mut pending = fixed_frames.iter().cloned().collect::<Vec<_>>();
-        while let Some(name) = pending.pop() {
+        let mut pending = fixed_frames.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
             control.checkpoint()?;
-            if let Some(children) = dependents.remove(&name) {
+            if let Some(children) = dependents.remove(&id) {
                 names::charge(work, children.len(), control)?;
                 for child in children {
-                    if fixed_frames.insert(child.clone()) {
+                    if fixed_frames.insert(child) {
                         pending.push(child);
                     }
                 }
@@ -216,31 +361,24 @@ impl<'a> Graph<'a> {
             definitions,
             classes,
             parents,
+            parent_ids,
             fixed_frames,
             by_name,
         })
     }
 
     pub fn is_parent(&self, entity: &Entity) -> bool {
-        entity
-            .properties
-            .get("targetname")
-            .is_some_and(|name| self.parents.contains(&name.to_ascii_lowercase()))
+        self.parent_ids.contains(&entity.id)
     }
 
     pub fn parent_rotates(&self, raw: &str) -> Result<bool, String> {
-        let name = parent(raw)?.0.to_ascii_lowercase();
-        let Some(class) = self
-            .by_name
-            .get(&name)
-            .filter(|classes| classes.len() == 1)
-            .and_then(|classes| classes.first())
-            .copied()
-        else {
+        let name = parent(raw)?.0;
+        let Some(parent) = self.parents.get(name).copied().flatten() else {
             return Err(format!(
                 "Rotated child movement requires one parent named {name:?} in the same instance"
             ));
         };
+        let class = parent.classname().unwrap_or_default();
         if map_core::instance_parameters::runtime_brush_class(class).is_some()
             && !crate::brush_model_pose::retains_angles(class)
             && !crate::map::resets_angles(class)
@@ -249,13 +387,13 @@ impl<'a> Graph<'a> {
                 "Rotated child movement requires a parent with a known orientation. Parent {name:?} is a {class}"
             ));
         }
-        Ok(!self.fixed_frames.contains(&name))
+        Ok(!self.fixed_frames.contains(&parent.id))
     }
 
-    fn by_class(&self, value: &str) -> bool {
-        let lower = value.to_ascii_lowercase();
-        !self.by_name.contains_key(&lower)
-            && (self.classes.contains(lower.as_str()) || self.definitions.class(value).is_some())
+    fn by_class(&self, value: &str, work: &mut usize, control: &Control) -> Result<bool, String> {
+        let class = self.classes.contains(value.to_ascii_lowercase().as_str())
+            || self.definitions.class(value).is_some();
+        Ok(class && self.by_name.matching(value, work, control)?.is_empty())
     }
 
     fn name_parameter(
@@ -291,7 +429,8 @@ impl<'a> Graph<'a> {
                 return Ok(());
             };
             let rename = references::reference_kind(&input.kind)
-                && !(input.kind == "target_name_or_class" && self.by_class(&spec.parameter));
+                && !(input.kind == "target_name_or_class"
+                    && self.by_class(&spec.parameter, work, control)?);
             if typed
                 .replace(rename)
                 .is_some_and(|previous| previous != rename)
@@ -306,26 +445,21 @@ impl<'a> Graph<'a> {
         };
         if spec.target.eq_ignore_ascii_case("!self") {
             consider(class, work)?;
-        } else if spec.target.contains('*') {
-            for (name, classes) in &self.by_name {
-                names::charge(
-                    work,
-                    name.len() + spec.target.len() + classes.len(),
-                    control,
-                )?;
-                if connections::event_name_matches(name, &spec.target) {
-                    for class in classes {
+        } else {
+            let names = self.by_name.matching(&spec.target, work, control)?;
+            if names.is_empty() {
+                consider(&spec.target, work)?;
+            }
+            let mut seen = BTreeSet::new();
+            for name in names {
+                let classes = &self.by_name.groups[name].classes;
+                names::charge(work, classes.len(), control)?;
+                for &class in classes {
+                    if seen.insert(class) {
                         consider(class, work)?;
                     }
                 }
             }
-        } else if let Some(classes) = self.by_name.get(&spec.target.to_ascii_lowercase()) {
-            names::charge(work, classes.len(), control)?;
-            for class in classes {
-                consider(class, work)?;
-            }
-        } else {
-            consider(&spec.target, work)?;
         }
         Ok(typed == Some(true))
     }
@@ -336,7 +470,7 @@ impl<'a> Graph<'a> {
         mut scope: impl FnMut(&str, &mut usize) -> Result<String, NameError>,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), NameError> {
+    ) -> Result<Vec<usize>, NameError> {
         let class = entity
             .classname()
             .ok_or("Child entity needs a classname")?
@@ -382,7 +516,7 @@ impl<'a> Graph<'a> {
             {
                 continue;
             }
-            if kind == Some("target_name_or_class") && self.by_class(value) {
+            if kind == Some("target_name_or_class") && self.by_class(value, work, control)? {
                 continue;
             }
             let (name, suffix) = if lower == "parentname" {
@@ -395,7 +529,8 @@ impl<'a> Graph<'a> {
             field(&renamed)?;
             *value = renamed;
         }
-        for connection in entity.connections.iter_mut().flatten() {
+        let mut scoped = Vec::new();
+        for (index, connection) in entity.connections.iter_mut().flatten().enumerate() {
             names::charge(
                 work,
                 1 + connection.output.len() + connection.value.len(),
@@ -412,11 +547,14 @@ impl<'a> Graph<'a> {
             if spec.input.eq_ignore_ascii_case("RunScriptFile") {
                 crate::vscripts::file(&spec.parameter)?;
             }
-            let target = if self.by_class(&spec.target) {
+            let target = if self.by_class(&spec.target, work, control)? {
                 spec.target.clone()
             } else {
                 scope(&spec.target, work)?
             };
+            if target != spec.target {
+                scoped.push(index);
+            }
             let parameter = if self.name_parameter(&class, &spec, work, control)? {
                 scope(&spec.parameter, work)?
             } else {
@@ -429,7 +567,7 @@ impl<'a> Graph<'a> {
             field(&value)?;
             connection.value = value;
         }
-        Ok(())
+        Ok(scoped)
     }
 }
 
@@ -445,8 +583,10 @@ fn parent(value: &str) -> Result<(&str, &str), String> {
 
 fn parent_target<'a>(
     entity: &Entity,
-    destinations: &BTreeMap<String, Option<&'a Entity>>,
+    destinations: &RuntimeNames<'a>,
     visiting: &mut BTreeSet<u32>,
+    work: &mut usize,
+    control: &Control,
 ) -> Result<Option<&'a Entity>, String> {
     if !visiting.insert(entity.id) {
         return Err(format!("Parent cycle through entity {}", entity.id));
@@ -459,22 +599,19 @@ fn parent_target<'a>(
         return Ok(None);
     };
     let (name, _) = parent(raw)?;
-    let target = destinations
-        .get(&name.to_ascii_lowercase())
-        .copied()
-        .flatten()
-        .ok_or_else(|| {
-            format!(
-                "Parent {name} on entity {} must identify one visible runtime entity",
-                entity.id
-            )
-        })?;
+    let target = destinations.unique(name, work, control)?.ok_or_else(|| {
+        format!(
+            "Parent {name} on entity {} must identify one visible runtime entity",
+            entity.id
+        )
+    })?;
     Ok(Some(target))
 }
 
-pub(super) fn check_parents(
+pub(super) fn check_links(
     vmf: &Vmf,
     provenance: &Provenance,
+    scoped: Option<ScopedOutputs<'_>>,
     work: &mut usize,
     control: &Control,
     mut unusable: Option<&mut names::Unusable>,
@@ -483,35 +620,34 @@ pub(super) fn check_parents(
         return Ok(());
     }
     let general = |message: String| Diagnostic::error(message, None, None);
-    let mut destinations = BTreeMap::new();
-    let mut children = Vec::new();
-    for entity in vmf.entities.iter().filter(|e| !e.hidden) {
-        control.checkpoint().map_err(general)?;
-        if let Some(name) = entity
-            .properties
-            .get("targetname")
-            .filter(|n| !n.is_empty())
-            && map_core::light::exists_in_game(entity)
-        {
-            names::charge(work, name.len(), control).map_err(general)?;
-            destinations
-                .entry(name.to_ascii_lowercase())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(entity));
-        }
-        if entity
-            .properties
-            .get("parentname")
-            .is_some_and(|p| !p.is_empty())
-            && let Some(source) = provenance.get(&format!("entity:{}", entity.id))
-        {
-            children.push((entity, &source.legacy));
-        }
-    }
+    let destinations = RuntimeNames::new(vmf, work, control).map_err(general)?;
     let mut checked = BTreeSet::new();
-    for (child, (owner, file, original, _)) in children {
-        let mut current = child;
-        let mut visiting = BTreeSet::new();
+    for child in vmf.entities.iter().filter(|e| !e.hidden) {
+        control.checkpoint().map_err(general)?;
+        let origin = provenance.get(&format!("entity:{}", child.id));
+        let source = if let Some(source) = origin {
+            source
+        } else {
+            let Some(raw) = child
+                .properties
+                .get("parentname")
+                .filter(|raw| !raw.is_empty() && !raw.starts_with('!'))
+            else {
+                continue;
+            };
+            let name = raw.split_once(',').map_or(raw, |(name, _)| name);
+            let matches = destinations
+                .matching(name, work, control)
+                .map_err(general)?;
+            let Some(source) = matches.into_iter().find_map(|name| {
+                let parent = destinations.groups[name].members[0];
+                provenance.get(&format!("entity:{}", parent.id))
+            }) else {
+                continue;
+            };
+            source
+        };
+        let (owner, file, original, _) = &source.legacy;
         let problem = |message: String| {
             Diagnostic::error(
                 format!("Instance {owner} in {file}, child {original}: {message}"),
@@ -525,9 +661,28 @@ pub(super) fn check_parents(
         {
             continue;
         }
+        if origin.is_some()
+            && let Some(scoped) = &scoped
+            && let Some(message) = destinations
+                .conflict(child, source, provenance, scoped, work, control)
+                .map_err(general)?
+        {
+            let mut error = problem(message);
+            error.code = Some(crate::DiagnosticCode::InstanceName);
+            let Some(bad) = unusable.as_deref_mut() else {
+                return Err(error);
+            };
+            bad.insert(*owner, error);
+            continue;
+        }
+        if child.properties.get("parentname").is_none_or(str::is_empty) {
+            continue;
+        }
+        let mut current = child;
+        let mut visiting = BTreeSet::new();
         while !checked.contains(&current.id) {
             names::charge(work, 1, control).map_err(general)?;
-            match parent_target(current, &destinations, &mut visiting) {
+            match parent_target(current, &destinations, &mut visiting, work, control) {
                 Ok(Some(parent)) => current = parent,
                 Ok(None) => break,
                 Err(message) => {

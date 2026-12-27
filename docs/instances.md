@@ -53,6 +53,16 @@ region. An attachment suffix, as in `gate,handle`, stays unchanged.
 The compiler scopes names, typed target fields, rope links, output targets
 and entity-valued input parameters. It keeps special targets such as `!self`.
 Use **Prefix** for local wildcard outputs. A postfix cannot isolate them.
+Compile and Collapse stop if a scoped wildcard also reaches a different
+placement or a parent-map entity.
+Collapse all visible references together if a scoped output uses a
+wildcard or has no exact name match. A single exact name can refer to
+a nested child.
+
+Use **Connections…** for outputs. Imported output properties recognized
+by the compiler or declared in the loaded FGD use the same naming rules.
+Repeated outputs keep their order, with scalar outputs before the
+`connections` block.
 
 Doors and buttons retain their slide distance. A rotated copy can have a
 different `lip` or an explicit `movedistance`. Keep vertical lifts upright.
@@ -440,7 +450,10 @@ Nested explicit names inherit the outer scope. For example, an outer **Postfix**
 `west` and inner **Prefix** `hall` give `hall-west-lamp`.
 A leading `@` keeps a name unchanged. Use it for a shared runtime destination.
 Lighting origins and baked spotlight targets must stay in the same child.
-Avoid name collisions between references.
+CS:S can match some digits to letters. For example, `wing0-gate` and
+`wingP-gate` collide. Choose distinct names for each placement and the
+parent map. You can still give several doors in one child the same name
+to open them together.
 
 Use ASCII letters, digits and underscores. Separate local name parts with
 hyphens. Use one part for **Fix Up Name**. Final names must fit 127 bytes.

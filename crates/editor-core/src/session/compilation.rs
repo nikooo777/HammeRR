@@ -64,6 +64,7 @@ pub struct CompileRequest {
     control: compiler::Control,
     vmf: Vmf,
     game: Arc<GameFs>,
+    definitions: Arc<source_formats::fgd::Catalog>,
     path: PathBuf,
     generation: u64,
     revision: u64,
@@ -387,6 +388,7 @@ impl CompileRequest {
             self.instance_source.as_ref(),
             compiler::CompileResources {
                 physics_engine_root: self.physics_engine_root.as_deref(),
+                definitions: Some(&self.definitions),
             },
             &self.control,
         );
@@ -902,7 +904,7 @@ impl Session {
         definitions: Option<u64>,
     ) -> Option<String> {
         if self.instance_definitions_changed(definitions) {
-            return Some("Entity definitions changed since instance compilation".into());
+            return Some("Entity definitions changed since compilation".into());
         }
         let dependencies = dependencies?;
         if source_path != &self.path {
@@ -1680,7 +1682,7 @@ impl Session {
             status: "running",
             result: None,
             instance_dependencies: None,
-            instance_definitions: instances.then_some(self.definitions_serial),
+            instance_definitions: Some(self.definitions_serial),
             static_prop_sources: None,
             guarded,
         });
@@ -1692,6 +1694,7 @@ impl Session {
             control,
             vmf,
             game,
+            definitions: self.definitions.clone(),
             path,
             generation: self.document_generation,
             revision: self.document.revision(),

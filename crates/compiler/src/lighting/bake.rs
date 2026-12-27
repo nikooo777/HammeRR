@@ -1902,13 +1902,15 @@ fn bake_channel(
     let has_texels = prop_vertices
         .as_ref()
         .is_some_and(|prepared| prepared.has_texels());
-    if let Some(prepared) = prop_vertices.as_ref().filter(|p| p.has_texels())
-        && world_lights.iter().any(|light| light.style != 0)
-    {
-        if options.styled_model_bounces {
+    if let Some(prepared) = prop_vertices.as_ref() {
+        budget.phase(LightingPhase::PropVertices);
+        prepared.plan_samples(options.bounces, budget)?;
+    }
+    if let Some(prepared) = prop_vertices.as_ref().filter(|p| p.has_texels()) {
+        if options.styled_model_bounces && world_lights.iter().any(|light| light.style != 0) {
             return Err("Prop lightmaps cannot receive switchable model bounces. Use vertex lighting on the affected props or turn off Bounce switchable lights onto models.".into());
         }
-        prepared.check_style_ranges(&lights, budget)?;
+        prepared.check_lightmap_ranges(map, &lights, budget)?;
     }
     let prop_context = super::prop_vertices::Context {
         map,

@@ -139,9 +139,11 @@ spaced vertices. Each requested placement gets its own lightmap and full mip cha
 
 Use an opaque, single-sided `VertexLitGeneric` model with
 one level of detail. Use nonoverlapping UVs in [0, 1] without texture transforms.
-Only static lights can reach the model. For a switchable light or pattern, set
-`_distance` so its range ends before the model bounds. Otherwise use vertex
-lighting. Switchable model bounces and lightmap values above `2^2.2` (about
+Only static lights can reach the model. The compiler checks the mesh and the
+world bounds of the rotated model. Limit `_distance` on switchable lights.
+For `light_dynamic`, limit `distance` or set **No Models**. A parented light
+that affects models has no fixed range in the map. Use vertex lighting instead.
+Switchable model bounces and lightmap values above `2^2.2` (about
 4.59 in linear RGB) stop the build.
 
 ### Different LDR and HDR images

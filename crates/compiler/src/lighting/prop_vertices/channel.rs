@@ -31,8 +31,6 @@ pub(in crate::lighting) fn begin_channel(
         .reflection
         .as_ref()
         .ok_or("Reflected prop channel has no prepared source geometry")?;
-    budget.plan_samples(plan.vertices)?;
-    budget.samples_planned_complete();
     let allocation = budget.reserve::<DVec3>(plan.vertices)?;
     let mut direct = Vec::with_capacity(plan.vertices);
     let (mut colors, color_allocation) = SourceSnapshot::buffer(plan.vertices, budget)?;
@@ -108,8 +106,6 @@ pub(in crate::lighting) fn advance_channel(
     if state.direct.len() != plan.vertices || !state.snapshot.same_geometry(&plan.geometry) {
         return Err("Reflected prop channel does not match its prepared vertex bindings".into());
     }
-    budget.plan_samples(plan.vertices)?;
-    budget.samples_planned_complete();
     let count = indirect.quality.directions();
     let _directions = budget.reserve::<DVec3>(count)?;
     budget.consume(count)?;

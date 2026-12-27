@@ -14,6 +14,7 @@ mod dynamic;
 mod styles;
 pub use dynamic::{
     SettledDetailLights, dynamic_light_angles, dynamic_light_color, dynamic_light_cone,
+    dynamic_model_range,
 };
 pub use styles::AuthoredLightStyles;
 use styles::{MAX_STYLE_UNITS, NORMAL_STYLE_UNITS, STYLE_UNIT_SCALE};

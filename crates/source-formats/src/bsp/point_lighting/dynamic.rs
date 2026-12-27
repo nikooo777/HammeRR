@@ -100,7 +100,7 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
             "Settled dynamic lights require point lights with zero outer cone",
         ));
     }
-    let flags: u8 = integer(entity, "spawnflags")?;
+    let flags = dynamic_light_flags(entity)?;
     if flags > 3 {
         return Err(invalid(
             "Settled dynamic lights support only No World and No Models flags",
@@ -112,15 +112,13 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
             "Settled dynamic light brightness must be from -16 to 16",
         ));
     }
-    let radius = native_float(field(entity, "distance")?.unwrap_or_default());
-    let radius = radius
-        .ok()
-        .filter(|radius| (1.0..=512.0).contains(radius))
-        .ok_or_else(|| invalid("Settled dynamic light distance must be from 1 to 512"))?;
-    let origin = read_vector(
-        field(entity, "origin")?.unwrap_or_default(),
-        "Settled dynamic light origin needs three finite world coordinates",
-    )?;
+    let radius = dynamic_light_distance(entity)?;
+    if !(1.0..=512.0).contains(&radius) {
+        return Err(invalid(
+            "Settled dynamic light distance must be from 1 to 512",
+        ));
+    }
+    let origin = dynamic_light_origin(entity)?;
     let rgb = dynamic_light_color(entity)?;
     let scale = 2.0_f32.powi(exponent) / 255.0;
     let mut light = WorldLight {
@@ -134,7 +132,45 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
     if let Some(cone) = cone {
         apply_detail_spotlight(entity, &mut light, cone)?;
     }
-    Ok((flags & NO_MODEL_ILLUMINATION == 0).then_some(light))
+    Ok(illuminates_models(flags).then_some(light))
+}
+
+fn dynamic_light_flags(entity: &FlatBlock) -> io::Result<u8> {
+    integer(entity, "spawnflags")
+}
+
+fn illuminates_models(flags: u8) -> bool {
+    flags & NO_MODEL_ILLUMINATION == 0
+}
+
+fn dynamic_light_distance(entity: &FlatBlock) -> io::Result<f32> {
+    field(entity, "distance")?
+        .and_then(|value| native_float(value).ok())
+        .filter(|radius| radius.is_finite() && *radius >= 0.0)
+        .ok_or_else(|| invalid("Dynamic light distance must be finite and nonnegative"))
+}
+
+fn dynamic_light_origin(entity: &FlatBlock) -> io::Result<Point> {
+    read_vector(
+        field(entity, "origin")?.unwrap_or_default(),
+        "Dynamic light origin needs three finite world coordinates",
+    )
+}
+
+pub fn dynamic_model_range(entity: &FlatBlock) -> io::Result<Option<([f32; 3], f32)>> {
+    if !illuminates_models(dynamic_light_flags(entity)?) {
+        return Ok(None);
+    }
+    if field(entity, "parentname")?.is_some_and(|name| !name.is_empty()) {
+        return Err(invalid(
+            "Cannot bound a parented dynamic light against prop lightmaps",
+        ));
+    }
+    let radius = dynamic_light_distance(entity)?;
+    if radius == 0.0 {
+        return Ok(None);
+    }
+    Ok(Some((dynamic_light_origin(entity)?, radius)))
 }
 
 pub fn dynamic_light_cone(entity: &FlatBlock) -> io::Result<Option<[f32; 2]>> {

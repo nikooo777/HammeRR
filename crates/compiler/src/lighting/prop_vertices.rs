@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use glam::{DAffine3, DVec3};
+use glam::{DAffine3, DVec3, EulerRot, Mat3, Vec3};
 use source_formats::{
     bsp::{Bsp, LightingKind, StaticProp},
     gamefs::GameFs,
@@ -68,11 +68,72 @@ impl Prepared {
         self.stats.texel_props != 0
     }
 
-    pub(super) fn check_style_ranges(
+    pub(super) fn plan_samples(&self, bounces: u8, budget: &mut Budget<'_>) -> Result<(), String> {
+        let overflow = "Prop lighting planned sample count overflow";
+        let mut samples = match &self.reflection {
+            Some(plan) => plan
+                .vertices
+                .checked_mul(1 + usize::from(bounces))
+                .ok_or(overflow)?,
+            None => 0,
+        };
+        for receiver in &self.receivers {
+            if self.reflection.is_none() {
+                samples = samples
+                    .checked_add(self.models[receiver.model].layout.vertices.len())
+                    .ok_or(overflow)?;
+            }
+            if let Some([w, h]) = receiver.metadata.texel_size {
+                samples = samples.checked_add((w * h) as usize).ok_or(overflow)?;
+            }
+        }
+        budget.plan_samples(samples)?;
+        budget.samples_planned_complete();
+        Ok(())
+    }
+
+    pub(super) fn check_lightmap_ranges(
         &self,
+        map: &Map,
         lights: &[Emitter],
         budget: &mut Budget<'_>,
     ) -> Result<(), String> {
+        budget.consume(map.entities.len())?;
+        let dynamics = map
+            .entities
+            .iter()
+            .filter(|e| e.classname.eq_ignore_ascii_case("light_dynamic"));
+        let count = dynamics.clone().count();
+        let _allocation = budget.reserve::<(u32, Vec3, f32)>(count)?;
+        let mut dynamic_ranges = Vec::with_capacity(count);
+        let Some(prop) = self
+            .receivers
+            .iter()
+            .find(|r| r.metadata.texel_size.is_some())
+        else {
+            return Ok(());
+        };
+        for entity in dynamics {
+            budget.consume(entity.properties.len() * 4 + 1)?;
+            let Some((origin, radius)) =
+                source_formats::bsp::dynamic_model_range(&entity.properties).map_err(|e| {
+                    format!(
+                        "Cannot check prop entity:{} lightmap against light_dynamic entity:{}: {e}",
+                        prop.source, entity.id
+                    )
+                })?
+            else {
+                continue;
+            };
+            dynamic_ranges.push((entity.id, Vec3::from_array(origin), radius));
+        }
+        if dynamic_ranges.is_empty()
+            && !lights
+                .iter()
+                .any(|l| matches!(l, Emitter::Point(p) if p.style != 0))
+        {
+            return Ok(());
+        }
         for receiver in &self.receivers {
             if receiver.metadata.texel_size.is_none() {
                 continue;
@@ -88,6 +149,30 @@ impl Prepared {
                 .transform()
                 .map_err(|e| e.to_string())?
                 .inverse();
+            let [lo, hi] = model.header.render_bounds().map(Vec3::from_array);
+            let [pitch, yaw, roll] = receiver.prop.angles.map(f32::to_radians);
+            let rotation = Mat3::from_euler(EulerRot::ZYX, yaw, pitch, roll);
+            let middle = rotation * ((lo + hi) * 0.5) + Vec3::from_array(receiver.prop.origin);
+            let half = rotation.abs() * ((hi - lo) * 0.5);
+            let hits_mesh = |origin: DVec3, radius: f64| {
+                let local = inverse.transform_point3(origin);
+                radius <= 0.0 || local.distance_squared(local.clamp(min, max)) <= radius * radius
+            };
+            let reaches = |origin: Vec3, radius: f32| {
+                let nearest = origin.clamp(middle - half, middle + half);
+                hits_mesh(origin.as_dvec3(), f64::from(radius))
+                    || origin.distance_squared(nearest) <= radius * radius
+            };
+            for &(source, origin, radius) in &dynamic_ranges {
+                let received = origin.map(map_core::fog::received_coordinate);
+                budget.consume(96)?;
+                if reaches(origin, radius) || (origin != received && reaches(received, radius)) {
+                    return Err(format!(
+                        "Prop entity:{} needs static lighting for its lightmap. light_dynamic entity:{source} can reach the model bounds. Limit its distance, enable No Models or turn off Bake lightmap on the prop.",
+                        receiver.source
+                    ));
+                }
+            }
             for light in lights {
                 budget.consume(1)?;
                 let Emitter::Point(light) = light else {
@@ -96,18 +181,10 @@ impl Prepared {
                 if light.style == 0 {
                     continue;
                 }
-                budget.consume(32)?;
+                budget.consume(64)?;
                 let native = light.world_light();
-                let outside = |origin, radius| {
-                    let center = inverse.transform_point3(origin);
-                    radius > 0.0
-                        && center.distance_squared(center.clamp(min, max)) > radius * radius
-                };
-                if !outside(light.origin, light.falloff.radius)
-                    || !outside(
-                        DVec3::from_array(native.origin.map(f64::from)),
-                        f64::from(native.radius),
-                    )
+                if hits_mesh(light.origin, light.falloff.radius)
+                    || reaches(Vec3::from_array(native.origin), native.radius)
                 {
                     return Err(format!(
                         "Prop entity:{} needs static lighting for its lightmap. Style {} from light entity:{} can reach the model bounds. Limit its maximum distance or turn off Bake lightmap on the prop.",
@@ -724,25 +801,6 @@ pub(super) fn bake_channel(
     budget: &mut Budget<'_>,
 ) -> Result<(), String> {
     let start = budget.work();
-    let planned = prepared
-        .receivers
-        .iter()
-        .try_fold(0usize, |count, receiver| {
-            let vertices = if prepared.reflection.is_none() {
-                prepared.models[receiver.model].layout.vertices.len()
-            } else {
-                0
-            };
-            let pixels = receiver
-                .metadata
-                .texel_size
-                .map_or(0, |[w, h]| (w * h) as usize);
-            count
-                .checked_add(vertices + pixels)
-                .ok_or("Prop vertex planned sample count overflow")
-        })?;
-    budget.plan_samples(planned)?;
-    budget.samples_planned_complete();
     let _directions = budget.reserve::<DVec3>(
         indirect
             .as_ref()

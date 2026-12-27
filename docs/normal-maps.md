@@ -32,7 +32,7 @@ inputs keep their 16-bit channels. The viewport does not sample compiled lightma
 
 1. Add `models/props_combine/combine_mine01.mdl` or a supported Phong model.
 2. Choose **Textured** and enable **Normal maps**.
-3. Open **Overlays**. Enable **Map lights, no shadows** under **Lighting**.
+3. Open **Overlays**. Enable **Map lights** under **Lighting**.
 4. Select **Detail**, then move the camera around the model.
 
 Opaque `VertexLitGeneric` models can use fixed-exponent Phong with the mask in

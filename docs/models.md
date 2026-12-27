@@ -178,7 +178,7 @@ for a moving effect. A prop child follows its parent in the game.
 
 ## Preview authored lighting
 
-1. Choose **Textured** and enable **Map lights, no shadows**.
+1. Choose **Textured** and enable **Map lights**.
 2. Under **Overlays → Lighting**, set **Quality** to **Detail** or **Fast**.
 3. Adjust **Exposure EV**.
 4. Check which models receive preview lighting.

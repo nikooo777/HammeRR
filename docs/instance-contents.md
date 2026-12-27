@@ -20,7 +20,7 @@ Display, picking and framing load supported static-prop assets through the norma
 ## Show surfaces and lights
 
 1. Set the view to **Textured**. Enable **Instance contents**.
-2. Use **Map lights, no shadows** to include child point, spot and sun lights.
+2. Use **Map lights** to include child point, spot and sun lights.
 3. Select **Detail** to use normal maps with [authored lighting](lighting-preview.md).
 
 The parent and child share materials, light limits and surface shading.

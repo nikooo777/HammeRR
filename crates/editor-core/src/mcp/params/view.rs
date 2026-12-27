@@ -496,13 +496,13 @@ pub struct SetViewArgs {
     /// Shared finite -8..8 Scene exposure EV; applies only to active HDR panes.
     pub scene_exposure_ev: Option<f64>,
     pub instance_contents: Option<bool>,
-    /// Unshadowed authored constant point/spot/direct sun preview; defaults off. One visible sun; optional sky ambient, no bounce/shadows/sky visibility.
+    /// Preview point, spot and sun lighting at material time, including initial light styles. Off by default.
     pub lighting_preview: Option<bool>,
     /// Authored source channel: ldr (default) or hdr; independent of sky_channel and build/game channels.
     pub lighting_channel: Option<String>,
-    /// Include the admitted sun's selected-channel unshadowed sky ambient; defaults off. No sky visibility or occlusion.
+    /// Include sky ambient from the selected sun. Detail requires a sky hit. Off by default.
     pub lighting_sky_ambient: Option<bool>,
-    /// fast interpolates vertex lighting; detail evaluates fragments (default) and supports normal maps.
+    /// fast interpolates unshadowed vertex lighting. detail (default) adds hard shadows, sky visibility, one diffuse bounce and normal map support.
     pub lighting_quality: Option<String>,
     /// Editor exposure -8..8 EV (default 0), followed by per-channel Reinhard; no native tone-map claim.
     pub lighting_exposure_ev: Option<f64>,
@@ -576,13 +576,13 @@ pub struct RenderArgs {
     /// Optional configured pane index 0–3; uses that camera without activating the pane.
     pub pane: Option<usize>,
     pub instance_contents: Option<bool>,
-    /// Unshadowed authored constant point/spot/direct sun preview; defaults off. One visible sun; optional sky ambient, no bounce/shadows/sky visibility.
+    /// Preview point, spot and sun lighting at material time, including initial light styles. Off by default.
     pub lighting_preview: Option<bool>,
     /// Authored source channel: ldr (default) or hdr; independent of sky_channel and build/game channels.
     pub lighting_channel: Option<String>,
-    /// Include the admitted sun's selected-channel unshadowed sky ambient; defaults off. No sky visibility or occlusion.
+    /// Include sky ambient from the selected sun. Detail requires a sky hit. Off by default.
     pub lighting_sky_ambient: Option<bool>,
-    /// fast interpolates vertex lighting; detail evaluates fragments (default) and supports normal maps.
+    /// fast interpolates unshadowed vertex lighting. detail (default) adds hard shadows, sky visibility, one diffuse bounce and normal map support.
     pub lighting_quality: Option<String>,
     /// Editor exposure -8..8 EV (default 0), followed by per-channel Reinhard; no native tone-map claim.
     pub lighting_exposure_ev: Option<f64>,

@@ -45,8 +45,9 @@ These controls do not change game tone mapping.
 9. Check readiness, then enable **Show the 3D sky in the viewport**.
 
 Use **Cancel preparation** to stop the owned preparation.
-Use **Refresh** after source changes. Changed consumed material, texture
-or model sources retire readiness; prepare again. For changed VPK indexes or
+You can put the miniature geometry in a saved instance. Keep the camera
+in the parent map. Save both maps first. **Instance contents** can stay off.
+If a child map, model, texture or material changes, prepare again. For changed VPK indexes or
 mounts, use **Reload content** first. Preparation errors remain explicit.
 Use **2D sky** to fill space behind the miniature.
 
@@ -57,13 +58,14 @@ Use **2D sky** to fill space behind the miniature.
 ## Add terrain to the miniature
 
 1. Create a displacement inside the sealed miniature region.
-2. Keep its complete surface clear of walls and component boundaries.
-3. Use an opaque material with one base texture.
+2. Use an opaque material with one base texture or a plain two-texture
+   `WorldVertexTransition` blend.
+3. For a blend, paint the terrain. Use repeat sampling and no texture transforms.
 4. Open **3D sky preview…** and click **Prepare 3D sky** again.
 5. Enable **Show the 3D sky in the viewport**.
 
-Whole patches use authored fine triangles, BASE texture coordinates and smooth
-vertex normals. Mixed grids share the main viewport's interpolated border shading.
+The preview clips the fine triangles to the camera region. The cut keeps the
+base coordinates, painted blend and smooth normals. Mixed grids share the main viewport's interpolated border shading.
 Terrain does not seal the region.
 
 ![A displaced hill behind foreground props and brushes](images/miniature-terrain.png)
@@ -73,12 +75,12 @@ Terrain does not seal the region.
 1. Use **Place entity** to place `prop_static` inside the miniature.
 2. Use **Browse…** beside **World Model** to choose a supported model.
 3. Choose **Skin** and set its position and angles.
-4. Leave clearance from walls and the floor. Preparation checks a conservative
-   bound for every draw LOD; the visible mesh alone is not the bound.
+4. Keep the model at unit scale. Use the default bodygroups.
 5. Click **Prepare 3D sky** again, then enable **Show the 3D sky in the viewport**.
 
-Whole models retain LOD 0 geometry, selected skins, model UVs and source normals.
-Their materials must be opaque, single-base `VertexLitGeneric`.
+The preview clips LOD 0 triangles at the region boundary. It keeps the selected
+skin, texture coordinates and normals. Plain `VertexLitGeneric` materials can
+be opaque, cut out or translucent.
 
 ![Two miniature crate columns with different skins and a rotated top crate](images/miniature-props.png)
 
@@ -166,28 +168,18 @@ The game must enable full HDR to display its HDR channel.
 - Source checks cover consumed topology, material, texture and model inputs.
   Catalogue refresh remains explicit. Preparation allows 128 material/texture
   source paths and 16 MiB of original asset data.
-- World and detail terrain can remain outside the miniature when checked
-  source and native-LOD bounds prove separation. Whole patches inside the
-  selected component can render. Partial, uncertain or boundary contact stops
-  preparation. Terrain-generated detail geometry also needs known bounds.
-- Fixed, unit-scale `prop_static` models with one bone and supported static
-  materials can render wholly inside or remain outside the miniature. Preparation
-  checks all draw LODs. Uncertain or partial contact stops preparation. The
-  conservative bound can require more clearance than the visible mesh. Changed
-  model or material sources clear readiness; prepare again.
-- 3D sky uses one base texture. Flat world/detail surfaces can use plain cutout
-  or translucent materials. Terrain and models remain opaque. Alpha Patch
-  materials, additive or modulated coverage, normal maps and detail layers
-  are unsupported.
-- Translucent batches sort by depth. Intersecting glass surfaces can blend in
-  the wrong order; native BSP transparency ordering is unavailable.
-- Miniature scale is an integer from 1 to 128. Camera angles do not rotate the miniature preview.
-- Terrain uses authored fine geometry. Native LOD appearance, blend materials
-  and partial-patch clipping are unavailable.
-- Models use fixed unit scale, default bodygroups and one bone. Partial-model clipping, animation,
-  baked model lighting and native model LOD appearance are unavailable.
-- Miniature fog is static. Authored lighting and water are not previewed. Runtime sky-camera changes, native exposure adaptation and
-  native clipping or pixel parity are unavailable.
+- The preview checks the bounds of terrain and all model LODs before clipping.
+  Uncertain membership, coincident boundary faces and invalid cut triangles
+  stop preparation. Keep generated detail geometry within known bounds.
+- Use one-bone models. Terrain stays opaque. Additive blends, modulation
+  and normal maps are outside the miniature preview. Opaque
+  `LightmappedGeneric` surfaces can use a [mode-0 detail layer](textures.md#preview-static-material-layers).
+- Translucent batches sort by depth. Intersecting surfaces can blend in the wrong order.
+- Use an integer scale from 1 to 128. Camera angles do not rotate the miniature.
+- The live preview uses static fog and authored meshes. For game lighting,
+  water, portal visibility, model LODs and moving objects, compile the map
+  and [render in CS:S](lighting-preview.md#render-in-css). The game selects
+  its own camera and visible areas.
 - A selected sky camera must be unparented, with no attachment binding.
 - Camera origin and fog direction use native 1/32 coordinate conversion,
   including integer wrapping; for example, 16,385 becomes 1. Reports retain

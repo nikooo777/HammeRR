@@ -38,7 +38,7 @@ pub fn preflight_vmf(vmf: &Vmf) -> io::Result<()> {
         ) && !value.trim().is_empty()
     }) {
         return Err(invalid(format!(
-            "world:{} cannot participate in private reflection capture: authored scripts are unsupported",
+            "world:{} cannot participate in native capture: authored scripts are unsupported",
             vmf.world.id
         )));
     }
@@ -63,7 +63,7 @@ pub fn preflight_vmf(vmf: &Vmf) -> io::Result<()> {
                 .is_some_and(|v| v.starts_with("__hammerr_capture_"))
         {
             return Err(invalid(format!(
-                "entity:{} cannot participate in private reflection capture: authored scripts or console-command inputs are unsupported",
+                "entity:{} cannot participate in native capture: authored scripts or console-command inputs are unsupported",
                 entity.id
             )));
         }
@@ -83,6 +83,22 @@ pub fn capture_staging_bsp_for_channel(
         return Err(invalid("Capture BSP exceeds 128 MiB"));
     }
     let mut bsp = Bsp::parse(bytes)?;
+    add_controller(&mut bsp, channel)?;
+    for index in [
+        bsp::lump::FACES,
+        bsp::lump::LIGHTING_HDR,
+        bsp::lump::LEAF_AMBIENT_LIGHTING_HDR,
+    ] {
+        bsp.lumps[index].version = 1;
+    }
+    let result = bsp.to_bytes();
+    if result.len() > crate::util::MAX_BSP {
+        return Err(invalid("Staged capture BSP exceeds 128 MiB"));
+    }
+    Ok(result)
+}
+
+pub(crate) fn add_controller(bsp: &mut Bsp, channel: crate::CaptureChannel) -> io::Result<()> {
     let entities = bsp.entities()?;
     if entities.len() > 4 * 1024 * 1024 {
         return Err(invalid("Capture entity text exceeds 4 MiB"));
@@ -98,24 +114,13 @@ pub fn capture_staging_bsp_for_channel(
         .any(|&index| bsp.lump(index).data.is_empty())
     {
         return Err(invalid(
-            "HDR reflection capture requires complete native HDR lighting, world-light and ambient arrays",
+            "Native HDR capture requires complete HDR lighting, world-light and ambient arrays",
         ));
     }
     let mut entities = entities.to_owned();
     entities.push_str(CONTROLLER);
     bsp.set_entities(&entities);
-    for index in [
-        bsp::lump::FACES,
-        bsp::lump::LIGHTING_HDR,
-        bsp::lump::LEAF_AMBIENT_LIGHTING_HDR,
-    ] {
-        bsp.lumps[index].version = 1;
-    }
-    let result = bsp.to_bytes();
-    if result.len() > crate::util::MAX_BSP {
-        return Err(invalid("Staged capture BSP exceeds 128 MiB"));
-    }
-    Ok(result)
+    Ok(())
 }
 
 pub(crate) fn validate_private_entities(entities: &str) -> io::Result<()> {

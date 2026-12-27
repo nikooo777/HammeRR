@@ -88,7 +88,11 @@ fn validate_static(
     }
     let name = internal_name(model_path)?;
     let original_name = terminated(reader.bytes(12, 64)?)?;
-    if original_name.replace('\\', "/") != name {
+    let original_name = original_name.replace('\\', "/");
+    if match profile {
+        StaticProfile::Geometry => !original_name.eq_ignore_ascii_case(name),
+        StaticProfile::Portable => original_name != name,
+    } {
         return Err(invalid(
             "portable MDL internal name must match its canonical models-relative path",
         ));
@@ -114,11 +118,13 @@ fn validate_static(
     if reader.byte(377)? != 0 {
         return Err(invalid("portable static models require root LOD zero"));
     }
-    let bodies = reader.table(0, 232, 236, 16, 1)?;
-    if bodies.len != 1 || reader.count(bodies.at(0)? + 4, 1)? != 1 {
-        return Err(invalid(
-            "portable static models require one bodypart and one body variant",
-        ));
+    if profile == StaticProfile::Portable {
+        let bodies = reader.table(0, 232, 236, 16, 1)?;
+        if bodies.len != 1 || reader.count(bodies.at(0)? + 4, 1)? != 1 {
+            return Err(invalid(
+                "portable static models require one bodypart and one body variant",
+            ));
+        }
     }
     let textures = reader.table(0, 204, 208, TEXTURE_BYTES, super::MAX_MATERIALS)?;
     if textures.len == 0 {
@@ -128,7 +134,7 @@ fn validate_static(
     for index in 0..textures.len {
         budget.checkpoint(index)?;
         let base = textures.at(index)?;
-        let value = string(&reader, reader.relative(base, 0)?)?.replace('\\', "/");
+        let value = material_reference(string(&reader, reader.relative(base, 0)?)?, profile);
         canonical_path(&value, false)?;
         if value.starts_with("materials/")
             || value
@@ -145,8 +151,10 @@ fn validate_static(
     budget.charge(0, directories.len)?;
     for index in 0..directories.len {
         budget.checkpoint(index)?;
-        let value =
-            string(&reader, reader.count(directories.at(index)?, mdl.len())?)?.replace('\\', "/");
+        let value = material_reference(
+            string(&reader, reader.count(directories.at(index)?, mdl.len())?)?,
+            profile,
+        );
         material_directory(&value)?;
     }
     let surface = reader.count(308, mdl.len())?;
@@ -276,6 +284,14 @@ fn internal_name(model_path: &str) -> io::Result<&str> {
         .strip_prefix("models/")
         .filter(|name| name.ends_with(".mdl") && name.len() > 4)
         .ok_or_else(|| invalid("portable static models require a models/*.mdl path"))
+}
+
+fn material_reference(value: &str, profile: StaticProfile) -> String {
+    let mut path = value.replace('\\', "/");
+    if profile == StaticProfile::Geometry {
+        path.make_ascii_lowercase();
+    }
+    path
 }
 
 fn material_directory(value: &str) -> io::Result<()> {

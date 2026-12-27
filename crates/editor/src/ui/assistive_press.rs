@@ -119,4 +119,5 @@ assistive_windows! {
     CompiledDetailsWindow,
     CompiledLightsWindow,
     CompiledVisibilityWindow,
+    NativeViewWindow,
 }

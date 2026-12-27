@@ -210,6 +210,7 @@ impl Target {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
+    View,
     Capture,
     PlayStartup,
     Play,
@@ -219,6 +220,7 @@ impl Phase {
     fn name(self) -> &'static str {
         match self {
             Self::Capture => "capture",
+            Self::View => "render_view",
             Self::PlayStartup => "play_startup",
             Self::Play => "play",
         }
@@ -237,6 +239,7 @@ impl Record {
     fn message(&self) -> String {
         let state = match self.phase {
             "capture" => "Native activity busy: reflection capture",
+            "render_view" => "Native activity busy: rendering the camera view",
             "play_startup" => "Native activity busy: game startup",
             "play" => "Native activity busy: managed game running",
             _ => "Native activity unavailable: cleanup failed",

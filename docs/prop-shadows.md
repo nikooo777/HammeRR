@@ -52,7 +52,7 @@ rational numerical bounds, cells and raw work. See the [integration limits](mate
 - **Disable Shadows** excludes the prop from this shadow path.
 - Shadow support does not imply vertex-lighting or asset-packing support.
 - Exact emission refuses uncertified positive-area nonbinary coplanar mask overlaps. Existing source, geometry, work, memory and error limits remain; failures do not switch to sampled tracing.
-- This page describes compiled shadows. The editor's authored-lighting preview is unshadowed.
+- This page describes compiled shadows. For live hard shadows, use [Map lights](lighting-preview.md) with **Detail**.
 
 <!-- page-nav -->
 

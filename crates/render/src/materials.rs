@@ -23,8 +23,8 @@ pub(crate) mod water;
 const FALLBACK_SIZE: u32 = 128;
 pub const MAX_RELOAD_FAILURES: usize = 100;
 // Point/clamp sampling, normal/procedural/cube/target/vertex textures, SSBump and border flags.
-const ORDINARY_COLOR_UNSUPPORTED_TEXTURE_FLAGS: u32 = 0x2e01_c88d;
-const TEXTURE_CLAMP_ST: u32 = 0x0c;
+pub(crate) const ORDINARY_COLOR_UNSUPPORTED_TEXTURE_FLAGS: u32 = 0x2e01_c88d;
+pub(crate) const TEXTURE_CLAMP_ST: u32 = 0x0c;
 
 pub(crate) fn validate_ordinary_color_texture(
     texture: &Vtf,
@@ -77,6 +77,8 @@ struct DisplayTextures {
 
 #[derive(Debug)]
 pub struct MaterialInfo {
+    pub(crate) casts_shadow: bool,
+    pub(crate) reflectivity: Option<Result<[f32; 3], String>>,
     pub(crate) reference: bool,
     pub(crate) detail: detail::Layer,
     pub(crate) environment: environment::Layer,
@@ -178,6 +180,8 @@ impl MaterialInfo {
                     resolved.is_some_and(emission::requested),
                 );
                 failed.origin = resolved.is_some_and(Material::is_origin);
+                failed.casts_shadow = resolved.is_some_and(casts_shadow);
+                failed.sky = sky_surface(name, resolved);
                 if resolved.is_some_and(|material| material.get("$basetexturetransform").is_some())
                 {
                     failed.base_transform = Err(format!("Base texture transform: {error}"));
@@ -263,9 +267,7 @@ impl MaterialInfo {
         let (width, height) = base
             .as_ref()
             .map_or((FALLBACK_SIZE, FALLBACK_SIZE), |v| (v.width, v.height));
-        let sky = material.is_some_and(|material| {
-            material.compile_semantics().surface & source_formats::bsp::surf::SKY != 0
-        }) || matches!(name, "tools/toolsskybox" | "tools/toolsskybox2d");
+        let sky = sky_surface(name, material);
         let sky3d_eligible = material.is_some_and(|material| {
             let flags = material.compile_semantics().surface;
             flags & source_formats::bsp::surf::SKY != 0
@@ -330,6 +332,15 @@ impl MaterialInfo {
         });
 
         Self {
+            casts_shadow: material.is_some_and(casts_shadow),
+            reflectivity: material
+                .and_then(|material| material.get("$reflectivity"))
+                .map(|value| {
+                    if value.len() > 128 || !value.is_ascii() || !value.trim().starts_with('[') {
+                        return Err("$reflectivity requires [red green blue] in 0–1".into());
+                    }
+                    emission::tint(value, "$reflectivity")
+                }),
             reference: false,
             detail,
             environment,
@@ -427,6 +438,8 @@ impl MaterialInfo {
     /// A flat-colored material for editor helpers such as entity boxes.
     pub fn untextured(name: &str) -> Self {
         Self {
+            casts_shadow: false,
+            reflectivity: None,
             reference: false,
             detail: detail::Layer::Absent,
             environment: environment::Layer::Absent,
@@ -464,6 +477,27 @@ impl MaterialInfo {
             error: None,
         }
     }
+}
+
+fn sky_surface(name: &str, material: Option<&Material>) -> bool {
+    matches!(name, "tools/toolsskybox" | "tools/toolsskybox2d")
+        || material.is_some_and(|material| {
+            material.compile_semantics().surface & source_formats::bsp::surf::SKY != 0
+        })
+}
+
+fn casts_shadow(material: &Material) -> bool {
+    use source_formats::bsp::{contents, surf};
+    let semantics = material.compile_semantics();
+    material.compile_flag("%compileblocklight")
+        || semantics.contents & (contents::SOLID | contents::OPAQUE | contents::GRATE) != 0
+            && semantics.surface & (surf::TRANS | surf::TRIGGER) == 0
+            && !material.compile_flag("%compileinvisible")
+            && !material.alpha_test()
+            && !material.translucent()
+            && material
+                .get("$additive")
+                .is_none_or(|raw| raw.trim().parse::<f64>() == Ok(0.0))
 }
 
 fn lighting_error(material: &Material, masked_emission: bool) -> Option<String> {
@@ -509,6 +543,7 @@ fn model_lighting_error(
             "$basetexture"
                 | "$basetexturetransform"
                 | "$model"
+                | "$reflectivity"
                 | "$surfaceprop"
                 | "$surfaceprop2"
                 | "$nodecal"
@@ -577,6 +612,7 @@ fn terrain_blend_lighting_error(
             key.as_str(),
             "$basetexture"
                 | "$basetexture2"
+                | "$reflectivity"
                 | "$surfaceprop"
                 | "$surfaceprop2"
                 | "$nodecal"

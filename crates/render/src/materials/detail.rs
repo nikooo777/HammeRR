@@ -136,28 +136,30 @@ impl Declaration {
         if available_bytes == 0 {
             return Layer::Unavailable(cache_limit());
         }
-        let texture =
-            match super::read_vtf(fs, &self.path, Some(MAX_ASSET_BYTES.min(available_bytes))) {
-                Ok(Some(texture)) => texture,
-                Ok(None) => {
-                    return Layer::Unavailable(format!(
-                        "Detail texture {} was not found",
-                        self.path
-                    ));
-                }
-                Err(error) => return Layer::Unavailable(format!("Detail texture {error}")),
-            };
-        if let Err(error) = validate_texture(&texture, MAX_AXIS) {
-            return Layer::Unavailable(format!("Detail texture {}: {error}", self.path));
-        }
-        let asset = Asset {
-            texture,
-            parameters: self,
+        let asset = match self.load_with(|path| {
+            super::read_vtf(fs, path, Some(MAX_ASSET_BYTES.min(available_bytes)))?
+                .ok_or_else(|| format!("{path} was not found"))
+        }) {
+            Ok(asset) => asset,
+            Err(error) => return Layer::Unavailable(error),
         };
         if asset.cache_bytes() > available_bytes {
             return Layer::Unavailable(cache_limit());
         }
         Layer::Ready(Box::new(asset))
+    }
+
+    pub(crate) fn load_with(
+        self,
+        read: impl FnOnce(&str) -> Result<Vtf, String>,
+    ) -> Result<Asset, String> {
+        let texture = read(&self.path).map_err(|error| format!("Detail texture {error}"))?;
+        validate_texture(&texture, MAX_AXIS)
+            .map_err(|error| format!("Detail texture {}: {error}", self.path))?;
+        Ok(Asset {
+            texture,
+            parameters: self,
+        })
     }
 }
 

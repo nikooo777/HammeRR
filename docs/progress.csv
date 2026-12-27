@@ -66,10 +66,10 @@ D06,Terrain selection and masks,100
 A01,Source model support and selection,100
 A02,Sound exploration,100
 A03,Particle exploration (++),100
-P01,Live lighting preview (++),55
+P01,Live lighting preview (++),100
 P02,Source material fidelity,100
 P03,2D sky rendering (++),100
-P04,3D skybox preview (++),25
+P04,3D skybox preview (++),100
 P05,Fog preview (++),100
 P06,Rope preview (++),100
 P07,Particle preview (++),100
@@ -94,7 +94,7 @@ C06,Water and related spatial data,100
 C07,Overlay compilation,100
 C08,Cubemaps and lighting origins,100
 C09,Visibility controls and areas,100
-C10,Brush entity origins and behavior,60
+C10,Brush entity origins and behavior,100
 C11,Detail prop generation,100
 C12,Instance expansion,100
 C13,Build recipes and quality settings,100

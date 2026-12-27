@@ -1,14 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{DVec3, Mat4, Vec3};
 use serde::Serialize;
 use source_formats::gamefs::{GameFs, asset_relative};
-use source_formats::vmt::{Material, material_path, texture_path};
+use source_formats::vmt::{Material, material_path, static_material_raw, texture_path};
 use source_formats::vtf::{ImageFormat, Vtf};
 
-use crate::materials::MaterialInfo;
+use crate::materials::{
+    MaterialInfo, ORDINARY_COLOR_UNSUPPORTED_TEXTURE_FLAGS, TEXTURE_CLAMP_ST, detail,
+};
 use crate::scene::{Batch, Vertex};
 
 type AssetReader<'a> = dyn FnMut(&str, usize) -> Result<Option<Vec<u8>>, String> + 'a;
@@ -36,7 +38,32 @@ const LEGACY_TARGET_PIXEL_BYTES: usize = 8;
 const HDR_TARGET_PIXEL_BYTES: usize = 12;
 static NEXT_SCENE: AtomicU64 = AtomicU64::new(1);
 
-pub const POLICY: &str = "Editor 3D sky preview: explicitly selected sealed world/func_detail miniature with flat surfaces, admitted whole authored fine terrain patches and whole fixed prop_static LOD0 meshes; perspective Textured views only. Camera origin + main eye / integer scale 1..128; unchanged direction/FOV, no entity-angle rotation. Editor near plane 4/scale miniature units preserves main-equivalent clipping; native Source uses a different near policy. Static single-base LightmappedGeneric/UnlitGeneric world/terrain materials and opaque qualified VertexLitGeneric fixed-model materials, with checked axis-aligned static base-texture transforms; finite center/scale/translation values within ±1024, last duplicate operation wins, nonzero rotation rejected; flat world/func_detail surfaces may use plain alpha-tested cutouts with validated received-float defaults and native byte-quantized references, or static $translucent 1 with texture alpha; terrain and models remain opaque. Alpha testing and translucency are mutually exclusive. No additive/modulated coverage, proxies, normal maps, detail/blend layers, authored lighting or runtime effects. Alpha brushes do not seal the selected component; opaque brushes must enclose it. Translucent batches draw after opaque/cutout batches, with depth testing, no depth writes and stable back-to-front sorting by actual batch AABB center depth in miniature coordinates. Intersecting or cyclic translucent surfaces can blend in the wrong order; no native BSP transparency ordering is claimed. Straight fogged RGB and texture alpha accumulate into the existing premultiplied miniature target; its main composite preserves the remaining 2D background contribution. HDR exposure follows linear composition. Terrain uses BASE texture coordinates and shared vertex normals. Fixed models retain authored normalized UVs and transformed source normals through the shared static-prop pose. Partial-patch/model clipping, native model/terrain LOD appearance and baked model lighting are unsupported. The selected sky_camera supplies independent static LDR fog, evaluated in miniature coordinates after one reciprocal range scaling and the current initial radial context; no world controller/water/timeline/far-Z inheritance. Direction uses the checked received 1/32 coordinate grid before biased normalization. Standard Sky 2D backgrounds remain unchanged; combined fog with UnlitGeneric 2D backgrounds requires explicit $nofog 1. HDR scenes compose miniature fog before the shared manual exposure; no native clipping, repeated client draw-history normalization or pixel parity. Missing/unsupported requested assets fail eligibility. Shared Session preparation captures consumed material/texture sources and retires readiness when their original files or winning lookup paths change; content-catalogue refresh remains explicit. SKY receives the miniature; SKY2D retains only the existing 2D sky path. Empty miniature pixels retain the chosen 2D sky when its independent preview is enabled and ready, otherwise the regular authored sky tool surface. Mixed SKY/SKY2D is an editor policy, not native mixed-sky parity. No helpers, selection, guides, projected picking or editing. Limits: 65536 vertices,196608 indices,16384 surfaces,64 materials,64 MiB conservative CPU builder allocation,32 MiB retained GPU geometry/material payload shared across scenes,64 MiB separately charged transient uploads and one 32 MiB legacy or48 MiB HDR color/depth target. The 144 MiB explicit payload/upload/target budget excludes driver allocation overhead and is not a total VRAM ceiling. Retired identities flush pending uploads and wait at most one second for GPU completion before replacement admission. Uploads conservatively charge RGBA rows padded to256 bytes for every mip plus geometry/uniform bytes; live matching identities reuse bindings. Targets/textures are at most2048 pixels per axis. Targets downsample larger viewports preserving aspect; texture assets never downsample or substitute.";
+pub const POLICY: &str = concat!(
+    "The 3D sky preview draws the explicitly selected sealed world/func_detail miniature in Textured perspective views. ",
+    "The eye is the sky_camera origin plus the main eye divided by the integer scale (1–128). Direction and FOV stay unchanged. ",
+    "The editor uses a near plane of 4/scale miniature units. Native Source clipping differs. ",
+    "World and terrain surfaces use static LightmappedGeneric or UnlitGeneric. Fixed prop_static LOD0 meshes use qualified VertexLitGeneric. ",
+    "Single-base materials support checked axis-aligned texture transforms with center, scale and translation components within ±1024. The last duplicate operation wins. ",
+    "Flat brushes and fixed models support either $alphatest 1 with native byte-quantized references or $translucent 1 with texture alpha. ",
+    "Opaque brushes must seal the component. The renderer draws $nocull 1 surfaces on both sides, charging both windings to the index limit. ",
+    "Opaque WorldVertexTransition terrain blends two repeat-sampled LDR textures using interpolated vertex paint and an identity material transform. ",
+    "Both layers share BASE coordinates normalized by the first texture dimensions. Terrain retains shared vertex normals. Fixed models retain normalized model UVs and transformed source normals. ",
+    "Static scalar Patch includes and edits resolve under the same shader restrictions. Model alpha materials also require the compiler's static-prop profile. ",
+    "Opaque LightmappedGeneric surfaces accept static mode-0 detail layers. Textures repeat, except that a single base without detail can use two-axis edge clamp. Additive or modulated coverage, proxies, normal maps, blend modulation, native LOD, authored lighting and runtime effects are unsupported. ",
+    "Translucent batches draw last with depth testing and no depth writes, stably sorted back to front by batch AABB center depth in miniature coordinates. Intersecting or cyclic surfaces can blend in the wrong order. ",
+    "Straight fogged RGB and texture alpha accumulate in a premultiplied miniature target. HDR exposure follows linear composition. ",
+    "The selected sky_camera supplies independent static LDR fog in miniature coordinates after one reciprocal range scaling and the current initial radial context. ",
+    "World controllers, water, timeline and far-Z do not apply. Direction uses the received 1/32 coordinate grid before biased normalization. ",
+    "Standard Sky backgrounds stay unchanged. Combined fog with UnlitGeneric 2D backgrounds requires explicit $nofog 1. ",
+    "Missing or unsupported requested assets fail preparation. Changed consumed sources or winning lookup paths retire readiness. Content catalogue refresh stays explicit. ",
+    "SKY receives the miniature. SKY2D retains only the 2D sky. Empty pixels show the enabled, ready 2D sky or the authored sky tool surface. ",
+    "The preview excludes helpers, selection, guides, projected picking and editing. Native mixed-sky, visibility and pixel parity are outside its scope. ",
+    "Limits are 65,536 vertices, 196,608 indices, 16,384 surfaces, 64 materials and 64 MiB conservative CPU builder allocation. ",
+    "The 144 MiB GPU budget covers 32 MiB retained geometry and materials across scenes, 64 MiB transient uploads and one 32 MiB legacy or 48 MiB HDR color/depth target. Driver allocation overhead is excluded. ",
+    "Retired identities flush pending uploads and wait at most one second for GPU completion before replacement admission. Live matching identities reuse bindings. ",
+    "Uploads charge RGBA rows padded to 256 bytes for every mip of each texture plus geometry and uniform bytes. ",
+    "Targets and textures are limited to 2048 pixels per axis. Larger viewports downsample with preserved aspect. Texture assets never downsample or substitute."
+);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -102,6 +129,7 @@ impl Camera {
 pub struct Surface {
     pub points: Vec<DVec3>,
     pub texture_points: Option<Vec<DVec3>>,
+    pub blend_alpha: Option<Vec<f32>>,
     pub normalized_uvs: Option<Vec<[f32; 2]>>,
     pub normals: Option<Vec<DVec3>>,
     pub model: bool,
@@ -123,14 +151,15 @@ impl Surface {
         match (
             self.model,
             self.texture_points.is_some(),
+            self.blend_alpha.is_some(),
             self.normalized_uvs.is_some(),
             self.normals.is_some(),
         ) {
-            (false, false, false, false) => Ok(MaterialUse::Flat),
-            (false, true, false, true) => Ok(MaterialUse::Terrain),
-            (true, false, true, true) => Ok(MaterialUse::Model),
+            (false, false, false, false, false) => Ok(MaterialUse::Flat),
+            (false, true, true, false, true) => Ok(MaterialUse::Terrain),
+            (true, false, false, true, true) => Ok(MaterialUse::Model),
             _ => {
-                Err("3D sky surface has inconsistent model, UV or vertex-normal attributes".into())
+                Err("3D sky surface has inconsistent model, UV, terrain blend or vertex-normal attributes".into())
             }
         }
     }
@@ -176,7 +205,9 @@ pub(crate) struct MaterialBinding {
     pub info: MaterialInfo,
     pub unlit: bool,
     pub alpha_reference: Option<f32>,
-    pub uv_transform: [f32; 4],
+    pub clamp_edges: bool,
+    two_sided: bool,
+    uv_transform: [f32; 4],
 }
 
 #[derive(Default)]
@@ -190,6 +221,12 @@ struct Budget {
 }
 
 impl Budget {
+    fn geometry(&mut self, bytes: usize) -> Result<(), String> {
+        self.cpu(bytes * 2)?;
+        self.gpu(bytes)?;
+        self.upload(bytes)
+    }
+
     fn cpu(&mut self, bytes: usize) -> Result<(), String> {
         self.cpu = checked_sum(self.cpu, bytes, MAX_CPU_BYTES, "CPU allocation")?;
         Ok(())
@@ -293,6 +330,7 @@ fn geometry_budget(surfaces: &[Surface]) -> Result<(usize, usize, Budget), Strin
             attributes,
             2 * size_of::<Option<Vec<DVec3>>>()
                 + size_of::<Option<Vec<[f32; 2]>>>()
+                + size_of::<Option<Vec<f32>>>()
                 + size_of::<usize>(),
             MAX_CPU_BYTES,
             "surface attribute allocation",
@@ -304,6 +342,19 @@ fn geometry_budget(surfaces: &[Surface]) -> Result<(usize, usize, Budget), Strin
             attributes = checked_sum(
                 attributes,
                 points.len() * size_of::<DVec3>(),
+                MAX_CPU_BYTES,
+                "surface attribute allocation",
+            )?;
+        }
+        if let Some(alpha) = &surface.blend_alpha {
+            if alpha.len() != count || alpha.iter().any(|value| !(0.0..=1.0).contains(value)) {
+                return Err(
+                    "3D sky terrain requires one finite blend weight in 0..=1 per vertex".into(),
+                );
+            }
+            attributes = checked_sum(
+                attributes,
+                alpha.len() * size_of::<f32>(),
                 MAX_CPU_BYTES,
                 "surface attribute allocation",
             )?;
@@ -354,12 +405,13 @@ fn geometry_budget(surfaces: &[Surface]) -> Result<(usize, usize, Budget), Strin
     let draws = surfaces.len() * (2 * size_of::<Draw>() + 2 * size_of::<&Draw>())
         + 2 * size_of::<Vec<Draw>>()
         + size_of::<Vec<&Draw>>();
-    budget.cpu(PARSER_RESERVE + geometry * 2 + surfaces.len() * 128 + draws)?;
+    budget.geometry(geometry)?;
+    budget.cpu(PARSER_RESERVE + surfaces.len() * 128 + draws)?;
     budget.cpu(attributes)?;
     budget.attributes = attributes;
     budget.draws = draws;
-    budget.gpu(geometry + GPU_BINDING_RESERVE)?;
-    budget.upload(geometry + GPU_BINDING_RESERVE)?;
+    budget.gpu(GPU_BINDING_RESERVE)?;
+    budget.upload(GPU_BINDING_RESERVE)?;
     Ok((vertices, indices, budget))
 }
 
@@ -373,49 +425,6 @@ fn valid_vertex_normal(normal: DVec3) -> bool {
     packed.is_finite() && packed_length.is_finite() && packed_length > 0.0
 }
 
-fn plain_alpha_material(bytes: &[u8]) -> Result<Material, String> {
-    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let nodes = source_formats::keyvalues::parse_static_material_bounded(text, 3, 4096)
-        .map_err(|error| error.to_string())?;
-    let [root] = nodes.as_slice() else {
-        return Err("alpha surfaces require one plain material root".into());
-    };
-    if !root.key.eq_ignore_ascii_case("LightmappedGeneric")
-        && !root.key.eq_ignore_ascii_case("UnlitGeneric")
-    {
-        return Err(
-            "alpha surfaces require a plain LightmappedGeneric or UnlitGeneric material".into(),
-        );
-    }
-    let children = root
-        .children()
-        .ok_or("alpha surfaces require a shader block")?;
-    let mut keys = BTreeSet::new();
-    for node in children {
-        let key = node.key.to_ascii_lowercase();
-        if !keys.insert(key.clone()) {
-            return Err("alpha surfaces require unique scalar material parameters".into());
-        }
-        node.as_str()
-            .ok_or("alpha surfaces require scalar material parameters")?;
-    }
-    let parsed = Material::parse(text).map_err(|error| error.to_string())?;
-    if parsed.shader != root.key.to_ascii_lowercase()
-        || parsed.params.len() != children.len()
-        || parsed
-            .params
-            .iter()
-            .zip(children)
-            .any(|((key, value), node)| {
-                !node.key.eq_ignore_ascii_case(key) || node.as_str() != Some(value.as_str())
-            })
-    {
-        return Err("alpha surface raw and parsed scalar parameters disagree".into());
-    }
-    Ok(parsed)
-}
-
 fn load_material(
     read: &mut AssetReader<'_>,
     name: &str,
@@ -424,16 +433,26 @@ fn load_material(
     checkpoint: &mut impl FnMut() -> Result<(), String>,
 ) -> Result<Option<MaterialBinding>, String> {
     let model = usage == MaterialUse::Model;
-    let mut first_source = true;
-    let mut alpha_source = None;
+    let terrain = usage == MaterialUse::Terrain;
+    let shaders: &[&str] = match usage {
+        MaterialUse::Flat => &["lightmappedgeneric", "unlitgeneric"],
+        MaterialUse::Terrain => &[
+            "lightmappedgeneric",
+            "unlitgeneric",
+            "worldvertextransition",
+        ],
+        MaterialUse::Model => &["vertexlitgeneric"],
+    };
+    let mut source_check = Ok(());
     let material = Material::load_with_reader(&material_path(name), &mut |path| {
         checkpoint().map_err(std::io::Error::other)?;
         let bytes = budget
             .read(read, path, true)
             .map_err(std::io::Error::other)?;
-        if first_source {
-            first_source = false;
-            alpha_source = bytes.as_ref().map(|bytes| plain_alpha_material(bytes));
+        if source_check.is_ok()
+            && let Some(source) = bytes.as_deref()
+        {
+            source_check = static_material_raw(path, source, shaders).map(|_| ());
         }
         Ok(bytes)
     })
@@ -467,14 +486,7 @@ fn load_material(
             "3D sky material {name} is an unsupported tool surface"
         ));
     }
-    let supported_shader = if model {
-        material.shader == "vertexlitgeneric"
-    } else {
-        matches!(
-            material.shader.as_str(),
-            "lightmappedgeneric" | "unlitgeneric"
-        )
-    };
+    let transition = material.shader == "worldvertextransition";
     let cutout = material.alpha_test();
     let translucent = material.translucent();
     if cutout && translucent {
@@ -482,24 +494,18 @@ fn load_material(
             "3D sky material {name} cannot combine alpha testing and translucency"
         ));
     }
-    if !supported_shader
-        || !material.blocks.is_empty()
-        || ((cutout || translucent) && usage != MaterialUse::Flat)
-    {
-        let shaders = if model {
-            "VertexLitGeneric"
-        } else {
-            "LightmappedGeneric or UnlitGeneric"
-        };
-        let coverage = if usage == MaterialUse::Flat {
-            "static"
-        } else {
-            "static opaque"
-        };
+    if terrain && (cutout || translucent) {
         return Err(format!(
-            "3D sky material {name} requires {coverage} {shaders}"
+            "3D sky terrain material {name} requires opaque coverage"
         ));
     }
+    if !shaders.contains(&material.shader.as_str()) || !material.blocks.is_empty() {
+        return Err(format!(
+            "3D sky material {name} requires a static {} shader without nested blocks",
+            shaders.join(" or ")
+        ));
+    }
+    source_check.map_err(|error| format!("3D sky material {name}: {error}"))?;
     let mut alpha_reference = None;
     if cutout || translucent {
         let flag = if cutout { "$alphatest" } else { "$translucent" };
@@ -512,14 +518,6 @@ fn load_material(
                 "3D sky alpha material {name} requires scalar {flag} 1"
             ));
         }
-        let raw = alpha_source
-            .ok_or_else(|| format!("3D sky alpha material {name} has no original material source"))?
-            .map_err(|error| format!("3D sky alpha material {name}: {error}"))?;
-        if raw.shader != material.shader || raw.params != material.params {
-            return Err(format!(
-                "3D sky alpha material {name} has inconsistent raw and resolved parameters"
-            ));
-        }
     }
     if cutout {
         let reference = material
@@ -528,57 +526,124 @@ fn load_material(
         alpha_reference = Some(f32::from(reference) / 255.0);
     }
     for (key, value) in &material.params {
-        if !matches!(
-            key.as_str(),
+        let supported = match key.as_str() {
             "$basetexture"
-                | "$basetexturetransform"
-                | "$surfaceprop"
-                | "$surfaceprop2"
-                | "$nodecal"
-                | "%keywords"
-                | "%detailtype"
-                | "%compilepassbullets"
-        ) && !(model && key == "$model" && value.trim() == "1")
-            && !(cutout && matches!(key.as_str(), "$alphatest" | "$alphatestreference"))
-            && !(translucent && key == "$translucent")
-        {
+            | "$basetexturetransform"
+            | "$surfaceprop"
+            | "$surfaceprop2"
+            | "$nodecal"
+            | "%keywords"
+            | "%detailtype"
+            | "%compilepassbullets" => true,
+            "$nocull" => matches!(value.trim(), "0" | "1"),
+            "$model" => model && value.trim() == "1",
+            "$reflectivity" => model,
+            "$basetexture2" => transition,
+            key if key.starts_with("$detail") => true,
+            "$alphatest" | "$alphatestreference" => cutout,
+            "$translucent" => translucent,
+            _ => false,
+        };
+        if !supported {
             return Err(format!(
-                "3D sky material {name} has unsupported parameter {key}"
+                "3D sky material {name} has unsupported parameter or value for {key}"
             ));
         }
     }
     let uv_transform = crate::sky::texture_transform(material.get("$basetexturetransform"))
         .map_err(|error| format!("3D sky material {name}: {error}"))?;
-    let texture = material
-        .get("$basetexture")
-        .filter(|path| !path.trim().is_empty())
-        .ok_or_else(|| format!("3D sky material {name} has no base texture"))?;
-    let path = texture_path(texture);
-    checkpoint()?;
-    let bytes = budget
-        .read(read, &path, false)?
-        .ok_or_else(|| format!("3D sky base texture {path} is missing"))?;
-    let texture =
-        Vtf::parse(bytes).map_err(|error| format!("3D sky base texture {path}: {error}"))?;
-    if texture.frames != 1
-        || texture.faces != 1
-        || texture.depth != 1
-        || texture.width > MAX_TEXTURE_DIMENSION
-        || texture.height > MAX_TEXTURE_DIMENSION
-        || !matches!(
+    if transition && uv_transform != crate::materials::uv::IDENTITY_AXIS {
+        return Err(format!(
+            "3D sky terrain blend {name} requires an identity base texture transform"
+        ));
+    }
+    let declared = |key| {
+        let reference = material
+            .get(key)
+            .map(str::trim)
+            .ok_or_else(|| format!("3D sky material {name} has no {key} texture"))?;
+        let path = asset_relative(reference)
+            .map_err(|error| format!("3D sky material {name} {key}: {error}"))?;
+        if path.is_empty() {
+            return Err(format!(
+                "3D sky material {name} has an empty {key} texture path"
+            ));
+        }
+        Ok(texture_path(&path))
+    };
+    let path = declared("$basetexture")?;
+    let texture = load_texture(read, &path, budget, checkpoint)?;
+    if (cutout || translucent)
+        && matches!(
             texture.format,
-            ImageFormat::Rgb888
-                | ImageFormat::Bgr888
-                | ImageFormat::Rgba8888
-                | ImageFormat::Bgra8888
-                | ImageFormat::Bgrx8888
-                | ImageFormat::Dxt1
-                | ImageFormat::Dxt3
-                | ImageFormat::Dxt5
+            ImageFormat::Rgb888 | ImageFormat::Bgr888 | ImageFormat::Bgrx8888
         )
     {
         return Err(format!(
-            "3D sky base texture {path} requires static 2D LDR RGB/RGBA/DXT, at most {MAX_TEXTURE_DIMENSION} pixels per axis"
+            "3D sky alpha material {name} requires an alpha channel in {path}"
+        ));
+    }
+    let clamp_edges = texture.flags & TEXTURE_CLAMP_ST != 0;
+    let blend = if transition {
+        let second = declared("$basetexture2")?;
+        let blend = load_texture(read, &second, budget, checkpoint)?;
+        if clamp_edges || blend.flags & TEXTURE_CLAMP_ST != 0 {
+            return Err(format!(
+                "3D sky terrain blend {name} requires two repeat-sampled textures"
+            ));
+        }
+        Some(blend)
+    } else {
+        None
+    };
+    let mut info =
+        MaterialInfo::from_resolved(name, Some(&material), Some(texture), blend, Some(path));
+    match info.detail {
+        detail::Layer::Declared(parameters) => {
+            let asset = parameters
+                .load_with(|path| load_texture(read, path, budget, checkpoint))
+                .map_err(|error| format!("3D sky material {name}: {error}"))?;
+            info.detail = detail::Layer::Ready(Box::new(asset));
+        }
+        detail::Layer::Unavailable(error) => {
+            return Err(format!("3D sky material {name}: {error}"));
+        }
+        detail::Layer::Absent | detail::Layer::Ready(_) => {}
+    }
+    Ok(Some(MaterialBinding {
+        info,
+        unlit: material.shader == "unlitgeneric",
+        alpha_reference,
+        clamp_edges,
+        two_sided: material.get("$nocull").map(str::trim) == Some("1"),
+        uv_transform,
+    }))
+}
+
+fn load_texture(
+    read: &mut AssetReader<'_>,
+    path: &str,
+    budget: &mut Budget,
+    checkpoint: &mut impl FnMut() -> Result<(), String>,
+) -> Result<Vtf, String> {
+    checkpoint()?;
+    let bytes = budget
+        .read(read, path, false)?
+        .ok_or_else(|| format!("3D sky texture {path} is missing"))?;
+    let texture = Vtf::parse(bytes).map_err(|error| format!("3D sky texture {path}: {error}"))?;
+    crate::normal_maps::validate_static_texture(&texture, MAX_TEXTURE_DIMENSION)
+        .map_err(|error| format!("3D sky texture {path}: {error}"))?;
+    if texture.first_frame != 0
+        || !matches!(texture.flags & TEXTURE_CLAMP_ST, 0 | TEXTURE_CLAMP_ST)
+        || texture.flags & (ORDINARY_COLOR_UNSUPPORTED_TEXTURE_FLAGS & !TEXTURE_CLAMP_ST) != 0
+        || !(crate::normal_maps::ordinary_ldr_format(texture.format)
+            || matches!(
+                texture.format,
+                ImageFormat::Bgrx8888 | ImageFormat::Dxt1OneBitAlpha
+            ))
+    {
+        return Err(format!(
+            "3D sky texture {path} requires ordinary LDR RGB/RGBA/DXT, first frame zero and repeat or two-axis clamp sampling"
         ));
     }
     let mut decoded_bytes = 0;
@@ -605,12 +670,7 @@ fn load_material(
             .decode_rgba8(mip, 0, 0)
             .map_err(|error| format!("3D sky texture {path}: {error}"))?;
     }
-    Ok(Some(MaterialBinding {
-        info: MaterialInfo::from_resolved(name, Some(&material), Some(texture), None, Some(path)),
-        unlit: material.shader == "unlitgeneric",
-        alpha_reference,
-        uv_transform,
-    }))
+    Ok(texture)
 }
 
 fn no_checkpoint() -> Result<(), String> {
@@ -657,27 +717,38 @@ impl Scene {
         checkpoint()?;
         camera.validate()?;
         crate::fog::sky_view(fog, camera.scale as f32, Default::default())?;
-        let (vertex_count, index_count, mut budget) = geometry_budget(surfaces)?;
+        let (vertex_count, mut index_count, mut budget) = geometry_budget(surfaces)?;
         let mut names = BTreeMap::new();
         let mut materials = Vec::new();
         for surface in surfaces {
             checkpoint()?;
-            let name = surface.material.trim().to_ascii_lowercase();
-            let usage = surface.material_use()?;
-            let key = (name.clone(), usage);
-            if names.contains_key(&key) {
-                continue;
-            }
-            if names.len() >= MAX_MATERIALS {
-                return Err(format!("3D sky materials exceed budget {MAX_MATERIALS}"));
-            }
-            let material = load_material(&mut read, &name, usage, &mut budget, &mut checkpoint)?;
-            let index = material.map(|material| {
-                let index = materials.len();
-                materials.push(material);
+            let key = (
+                surface.material.trim().to_ascii_lowercase(),
+                surface.material_use()?,
+            );
+            let index = if let Some(index) = names.get(&key) {
+                *index
+            } else {
+                if names.len() >= MAX_MATERIALS {
+                    return Err(format!("3D sky materials exceed budget {MAX_MATERIALS}"));
+                }
+                let material =
+                    load_material(&mut read, &key.0, key.1, &mut budget, &mut checkpoint)?;
+                let index = material.map(|material| {
+                    let index = materials.len();
+                    materials.push(material);
+                    index
+                });
+                names.insert(key, index);
                 index
-            });
-            names.insert(key, index);
+            };
+            if let Some(index) = index
+                && materials[index].two_sided
+            {
+                let reverse = (surface.points.len() - 2) * 3;
+                index_count = checked_sum(index_count, reverse, MAX_INDICES, "two-sided indices")?;
+                budget.geometry(reverse * size_of::<u32>())?;
+            }
         }
         let mut vertices = Vec::with_capacity(vertex_count);
         let mut indices = Vec::with_capacity(index_count);
@@ -731,7 +802,10 @@ impl Scene {
                     color: [255; 4],
                     lightmap: [0.0, 0.0, -1.0],
                     smoothing: 0,
-                    opacity: 1.0,
+                    opacity: surface
+                        .blend_alpha
+                        .as_ref()
+                        .map_or(1.0, |alpha| alpha[index]),
                     texture_flags: 0,
                     tangent: [0.0; 4],
                     baked_irradiance: [0.0; 3],
@@ -748,6 +822,9 @@ impl Scene {
                     [index, index + 1]
                 };
                 indices.extend_from_slice(&[first, first + a as u32, first + b as u32]);
+                if materials[material].two_sided {
+                    indices.extend_from_slice(&[first, first + b as u32, first + a as u32]);
+                }
             }
             let (mins, maxs) = vertices[first as usize..]
                 .iter()
@@ -765,7 +842,7 @@ impl Scene {
                     first_index,
                     index_count: indices.len() as u32 - first_index,
                     rope: false,
-                    model_translucent: false,
+                    model_translucent: surface.model && info.translucent,
                 },
                 center,
                 translucent: info.translucent,

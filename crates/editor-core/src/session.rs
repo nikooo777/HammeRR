@@ -111,6 +111,7 @@ mod model_motion;
 pub mod model_parenting;
 pub mod models;
 mod native_capture;
+pub(crate) mod native_view;
 pub mod navigation_preferences;
 pub mod object_picking;
 pub mod overlay;
@@ -491,6 +492,7 @@ pub struct Session {
     shown_instances: link_check::ShownInstances,
     content_epoch: u64,
     pending_launch: Option<LaunchOrigin>,
+    pending_view: std::sync::Weak<compiler::Control>,
     launch_serial: u64,
     compiled: Option<CompiledMap>,
     compiled_visibility: compiled_visibility::State,
@@ -921,6 +923,7 @@ impl Session {
             installed_skies: Default::default(),
             shown_instances: Default::default(),
             pending_launch: None,
+            pending_view: Default::default(),
             launch_serial: 0,
             compiled: None,
             compiled_visibility: compiled_visibility::State::default(),
@@ -3176,9 +3179,11 @@ impl Session {
     }
 
     pub fn launching(&self) -> bool {
-        self.pending_launch
-            .as_ref()
-            .is_some_and(LaunchOrigin::active)
+        self.pending_view.strong_count() != 0
+            || self
+                .pending_launch
+                .as_ref()
+                .is_some_and(LaunchOrigin::active)
     }
 
     fn current_snapshot(&self, snapshot: &Snapshot) -> bool {
@@ -3495,6 +3500,9 @@ impl Session {
 
     pub fn shutdown(&mut self) {
         self.closing = true;
+        if let Some(control) = self.pending_view.upgrade() {
+            let _ = control.cancel();
+        }
         self.detail_dictionary.clear();
         if let Some(origin) = &self.pending_launch {
             origin.cancel();
@@ -3961,6 +3969,7 @@ impl Session {
             material_generation: self.materials.generation(),
         });
         mesh.lighting = lighting;
+        mesh.prepare_lighting(&self.materials, view.lighting_quality);
         if let Some(layer) = layer
             && let Err(error) = if baked_surfaces || textured {
                 mesh.append_reference_outlines(&layer, &selected)

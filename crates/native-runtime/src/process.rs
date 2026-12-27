@@ -14,9 +14,13 @@ use serde_json::json;
 
 use crate::guard::{self, Baseline};
 use crate::util::{self, invalid};
-use crate::{CaptureEnvironment, CaptureObserver, CaptureReceipt, CaptureRequest, CaptureSample};
+use crate::view::ViewProfile;
+use crate::{
+    CaptureEnvironment, CaptureObserver, CaptureReceipt, CaptureRequest, CaptureSample, ViewFrame,
+    ViewRequest,
+};
 
-pub(crate) const WORKER_VERSION: u32 = 5;
+pub(crate) const WORKER_VERSION: u32 = 6;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,6 +42,7 @@ pub(crate) struct WorkerRequest {
 )]
 pub(crate) enum WorkerProfile {
     Reflection(ReflectionProfile),
+    View(ViewProfile),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +58,14 @@ impl WorkerRequest {
     pub fn map_name(&self) -> &str {
         match &self.profile {
             WorkerProfile::Reflection(profile) => &profile.map_name,
+            WorkerProfile::View(profile) => &profile.map_name,
+        }
+    }
+
+    pub fn channel(&self) -> crate::CaptureChannel {
+        match &self.profile {
+            WorkerProfile::Reflection(profile) => profile.channel,
+            WorkerProfile::View(profile) => profile.channel,
         }
     }
 }
@@ -672,7 +685,7 @@ pub fn capture_with_cleanup(
 }
 
 fn capture_inner(
-    mut request: CaptureRequest,
+    request: CaptureRequest,
     observer: &mut dyn CaptureObserver,
     disposition: &mut crate::CleanupDisposition,
     temporary_parent: &Path,
@@ -716,45 +729,25 @@ fn capture_inner(
             return Err(invalid("Invalid native sample identity"));
         }
     }
-    request.environment = guard::resolve_environment(&request.environment)?;
-    guard::validate_environment(&request.environment)?;
-    let directory = directory.keep().canonicalize()?;
+    let environment = checked_environment(&request.environment)?;
     let staged = crate::adapter::capture_staging_bsp_for_channel(&request.bsp, request.channel)?;
-    if staged
-        .len()
-        .checked_mul(2)
-        .and_then(|bytes| bytes.checked_add(64 * 1024 * 1024))
-        .is_none_or(|bytes| bytes > 256 * 1024 * 1024)
-    {
-        return Err(invalid(
-            "Native reflection capture admits at most 96 MiB of BSP staging plus 64 MiB scratch within 256 MiB",
-        ));
-    }
     drop(request.bsp);
-    util::atomic_write(&directory.join("staged.bsp"), &staged)?;
-    let input_hash = util::hash(&staged);
-    let worker = WorkerRequest {
-        version: WORKER_VERSION,
-        nonce: directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| invalid("Invalid capture directory"))?
-            .to_owned(),
-        supervisor: std::process::id(),
-        supervisor_start: start_time(std::process::id())?,
-        environment: request.environment,
-        profile: WorkerProfile::Reflection(ReflectionProfile {
-            channel: request.channel,
-            feedback_namespace: request.feedback_namespace.clone(),
-            map_name: request.map_name,
-            samples: request.samples,
-        }),
-    };
-    let result = run_owned(&directory, &worker, &lease, observer, disposition)?;
-    observer.checkpoint()?;
-    if util::hash_file(&directory.join("staged.bsp"), util::MAX_BSP)? != input_hash {
-        return Err(invalid("Native capture mutated its staged baseline"));
-    }
+    let profile = WorkerProfile::Reflection(ReflectionProfile {
+        channel: request.channel,
+        feedback_namespace: request.feedback_namespace.clone(),
+        map_name: request.map_name,
+        samples: request.samples,
+    });
+    let directory = directory.keep().canonicalize()?;
+    let result = run_profile(
+        &directory,
+        environment,
+        profile,
+        &staged,
+        &lease,
+        observer,
+        disposition,
+    )?;
     let bsp = util::read(&directory.join("captured.bsp"), util::MAX_BSP)?;
     Ok(CaptureReceipt {
         channel: request.channel,
@@ -766,6 +759,107 @@ fn capture_inner(
         verified_controls: true,
         preservation_passed: true,
     })
+}
+
+pub fn render_view(
+    request: ViewRequest,
+    observer: &mut dyn CaptureObserver,
+) -> Result<ViewFrame, crate::CaptureFailure> {
+    let mut cleanup = crate::CleanupDisposition::Confirmed;
+    render_view_inner(request, observer, &mut cleanup)
+        .map_err(|error| crate::CaptureFailure { error, cleanup })
+}
+
+fn render_view_inner(
+    request: ViewRequest,
+    observer: &mut dyn CaptureObserver,
+    disposition: &mut crate::CleanupDisposition,
+) -> io::Result<ViewFrame> {
+    observer.checkpoint()?;
+    util::validate_name(&request.map_name)?;
+    let profile = ViewProfile {
+        map_name: request.map_name,
+        channel: request.channel,
+        position: request.position,
+        pitch: request.pitch,
+        yaw: request.yaw,
+        vertical_fov: request.vertical_fov,
+    };
+    profile.validate()?;
+    let directory = private_directory_in(&std::env::temp_dir(), "hammerr_view")?;
+    let lease = lease()?;
+    let staged = profile.stage(&request.bsp, observer)?;
+    drop(request.bsp);
+    let result = run_profile(
+        directory.path(),
+        checked_environment(&request.environment)?,
+        WorkerProfile::View(profile),
+        &staged,
+        &lease,
+        observer,
+        disposition,
+    );
+    let result = match result {
+        Err(error) if *disposition == crate::CleanupDisposition::Unconfirmed => {
+            let _ = directory.keep();
+            return Err(error);
+        }
+        other => other?,
+    };
+    let png = crate::worker::read_view(directory.path())?;
+    directory.close()?;
+    Ok(ViewFrame {
+        png,
+        elapsed_ms: result.elapsed_ms,
+    })
+}
+
+fn checked_environment(requested: &CaptureEnvironment) -> io::Result<CaptureEnvironment> {
+    let environment = guard::resolve_environment(requested)?;
+    guard::validate_environment(&environment)?;
+    Ok(environment)
+}
+
+fn run_profile(
+    directory: &Path,
+    environment: CaptureEnvironment,
+    profile: WorkerProfile,
+    staged: &[u8],
+    lease: &Lease,
+    observer: &mut dyn CaptureObserver,
+    disposition: &mut crate::CleanupDisposition,
+) -> io::Result<WorkerResult> {
+    observer.checkpoint()?;
+    if staged
+        .len()
+        .checked_mul(2)
+        .and_then(|bytes| bytes.checked_add(64 * 1024 * 1024))
+        .is_none_or(|bytes| bytes > 256 * 1024 * 1024)
+    {
+        return Err(invalid(
+            "Native capture admits at most 96 MiB of BSP staging plus 64 MiB scratch within 256 MiB",
+        ));
+    }
+    util::atomic_write(&directory.join("staged.bsp"), staged)?;
+    let input_hash = util::hash(staged);
+    let worker = WorkerRequest {
+        version: WORKER_VERSION,
+        nonce: directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| invalid("Invalid capture directory"))?
+            .to_owned(),
+        supervisor: std::process::id(),
+        supervisor_start: start_time(std::process::id())?,
+        environment,
+        profile,
+    };
+    let result = run_owned(directory, &worker, lease, observer, disposition)?;
+    observer.checkpoint()?;
+    if util::hash_file(&directory.join("staged.bsp"), util::MAX_BSP)? != input_hash {
+        return Err(invalid("Native capture mutated its staged baseline"));
+    }
+    Ok(result)
 }
 
 fn run_owned(
@@ -838,7 +932,7 @@ fn run_owned(
                     return Err(invalid(
                         report
                             .and_then(|report| report.error)
-                            .unwrap_or_else(|| format!("Native supervisor exited with {status} without a failure report. Check supervisor.log and use the hammerr-native-runtime shipped with this build.")),
+                            .unwrap_or_else(|| format!("Native supervisor exited with {status} without a failure report. Use the hammerr-native-runtime shipped with this build.")),
                     ));
                 }
                 break;
@@ -870,8 +964,12 @@ fn run_owned(
             directory.display()
         )));
     }
-    let result =
-        result.map_err(|error| invalid(format!("{error}; inspect {}", directory.display())))?;
+    let result = match &worker.profile {
+        WorkerProfile::Reflection(_) => {
+            result.map_err(|error| invalid(format!("{error}; inspect {}", directory.display())))?
+        }
+        WorkerProfile::View(_) => result?,
+    };
     if !result.success || !result.verified_controls {
         return Err(invalid(
             "Native supervisor returned incomplete capture evidence",

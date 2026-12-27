@@ -66,6 +66,22 @@ pub struct CaptureRequest {
     pub samples: Vec<CaptureSample>,
 }
 
+pub struct ViewRequest {
+    pub environment: CaptureEnvironment,
+    pub bsp: Vec<u8>,
+    pub map_name: String,
+    pub channel: CaptureChannel,
+    pub position: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+    pub vertical_fov: f32,
+}
+
+pub struct ViewFrame {
+    pub png: Vec<u8>,
+    pub elapsed_ms: u64,
+}
+
 pub struct CaptureReceipt {
     pub channel: CaptureChannel,
     pub feedback_namespace: Option<String>,
@@ -120,16 +136,19 @@ mod util;
 #[cfg(target_os = "linux")]
 mod vdf;
 #[cfg(target_os = "linux")]
+mod view;
+#[cfg(target_os = "linux")]
 mod worker;
 
 pub use adapter::{capture_staging_bsp, capture_staging_bsp_for_channel, preflight_vmf};
 #[cfg(target_os = "linux")]
 pub use guard::{resolve_environment, validate_environment};
 #[cfg(target_os = "linux")]
-pub use process::{capture, capture_with_cleanup};
+pub use process::{capture, capture_with_cleanup, render_view};
 #[cfg(not(target_os = "linux"))]
 pub use unsupported::{
-    capture, capture_with_cleanup, resolve_environment, validate_environment, worker_entry,
+    capture, capture_with_cleanup, render_view, resolve_environment, validate_environment,
+    worker_entry,
 };
 
 #[cfg(target_os = "linux")]

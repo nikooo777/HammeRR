@@ -17,6 +17,7 @@ mod color_correction;
 mod detail_radiance;
 mod environment;
 mod glow;
+mod lighting;
 mod miniature;
 mod particle_card;
 mod particle_refract;
@@ -76,18 +77,19 @@ impl GpuContext {
             ..Default::default()
         }))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
-        let supports_view_formats = |adapter: &wgpu::Adapter| {
-            adapter
-                .get_downlevel_capabilities()
-                .flags
-                .contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+        let supports_renderer = |adapter: &wgpu::Adapter| {
+            adapter.get_downlevel_capabilities().flags.contains(
+                wgpu::DownlevelFlags::VIEW_FORMATS
+                    | wgpu::DownlevelFlags::VERTEX_STORAGE
+                    | wgpu::DownlevelFlags::COMPUTE_SHADERS,
+            ) && adapter.limits().max_storage_buffers_per_shader_stage >= 5
         };
-        let adapter = if supports_view_formats(&adapter) {
+        let adapter = if supports_renderer(&adapter) {
             adapter
         } else {
             let name = adapter.get_info().name;
-            pollster::block_on(instance.enumerate_adapters(backends)).into_iter().find(supports_view_formats)
-                .ok_or_else(|| format!("GPU adapter {name:?} cannot render texture views, and no compatible adapter is available. Check GPU access and Vulkan driver availability"))?
+            pollster::block_on(instance.enumerate_adapters(backends)).into_iter().find(supports_renderer)
+                .ok_or_else(|| format!("GPU adapter {name:?} cannot run the map renderer. It needs texture views, compute shaders, vertex storage and five storage buffers per shader stage"))?
         };
         let features = adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -416,6 +418,7 @@ pub struct SceneKey {
     lighting_channel: crate::LightingChannel,
     lighting_sky_ambient: bool,
     lighting_textured: bool,
+    lighting_quality: crate::lighting::Quality,
     preview_tool_textures: bool,
     additive_sprite_guides: bool,
     instance_contents: bool,
@@ -545,6 +548,7 @@ impl ViewOptions {
             lighting_channel: self.lighting_channel,
             lighting_sky_ambient: self.lighting_sky_ambient,
             lighting_textured: self.lighting_preview && self.surface == SurfaceView::Textured,
+            lighting_quality: self.lighting_quality,
             preview_tool_textures: (self.surface == SurfaceView::Textured
                 || self.instance_contents)
                 && self.tool_textures,
@@ -691,6 +695,7 @@ enum ImagePass {
 
 /// Geometry uploaded by a [`Renderer`]; draw it with the same renderer.
 pub struct GpuScene {
+    indirect: Option<lighting::Indirect>,
     water: Option<(crate::scene::water::Pool, Result<WaterSurface, String>)>,
     globals_binding: wgpu::BindGroup,
     modulated: Vec<ModulatedDraw>,
@@ -948,6 +953,8 @@ struct ScenePipelines {
 }
 
 pub struct Renderer {
+    map_shader: wgpu::ShaderModule,
+    indirect_pipeline: Option<wgpu::ComputePipeline>,
     baked_faces: baked_faces::State,
     color_correction: color_correction::State,
     color_correction_preview: Option<crate::color_correction::Preview>,
@@ -1059,7 +1066,14 @@ impl Renderer {
 
     pub fn new(ctx: &GpuContext) -> Self {
         let device = &ctx.device;
-        let shader = scene_shader(device, "map shader", include_str!("shader.wgsl"));
+        let shader = scene_shader(
+            device,
+            "map shader",
+            concat!(
+                include_str!("surface_material.wgsl"),
+                include_str!("shader.wgsl")
+            ),
+        );
 
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -1071,7 +1085,9 @@ impl Renderer {
             label: Some("globals"),
             entries: &[
                 uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
-                detail_radiance_entry(),
+                storage_entry(1, wgpu::ShaderStages::FRAGMENT),
+                storage_entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                storage_entry(3, wgpu::ShaderStages::VERTEX_FRAGMENT),
             ],
         });
         let inert_detail_radiance = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1182,7 +1198,10 @@ impl Renderer {
         let sky3d_surface_shader = scene_shader(
             device,
             "3D sky surface shader",
-            include_str!("sky3d_surface.wgsl"),
+            concat!(
+                include_str!("surface_material.wgsl"),
+                include_str!("sky3d_surface.wgsl")
+            ),
         );
         let sky3d_error_shader = scene_shader(
             device,
@@ -1568,6 +1587,8 @@ impl Renderer {
         let depth_grid_pipeline = device.create_render_pipeline(&line_descriptor);
 
         Self {
+            map_shader: shader,
+            indirect_pipeline: None,
             baked_faces,
             color_correction: color_correction::State::default(),
             color_correction_preview: None,
@@ -1642,6 +1663,20 @@ impl Renderer {
         mesh: &SceneMesh,
         library: &MaterialLibrary,
     ) -> Result<GpuScene, String> {
+        let transport = mesh
+            .transport
+            .as_ref()
+            .filter(|source| !source.samples.is_empty());
+        if mesh.lighting.report.active
+            && mesh.lighting.report.quality == crate::lighting::Quality::Detail
+            && !mesh.lighting.lights.is_empty()
+            && mesh.transport.is_none()
+        {
+            return Err("Prepare Detail lighting before uploading this scene".into());
+        }
+        if let Some(source) = transport {
+            lighting::Indirect::validate(ctx, source)?;
+        }
         self.baked_faces.validate(ctx, mesh)?;
         let baked_geometry_reservation = self.baked_faces.reserve_geometry(ctx, mesh)?;
         let baked_faces = mesh
@@ -1695,8 +1730,9 @@ impl Renderer {
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let indirect = transport.map(|source| self.upload_transport(ctx, source));
         let globals_binding = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene globals and raw detail HDR radiance"),
+            label: Some("Scene globals and lighting"),
             layout: &self.globals_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -1708,6 +1744,20 @@ impl Renderer {
                     resource: detail_radiance
                         .as_ref()
                         .unwrap_or(&self.inert_detail_radiance)
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: indirect
+                        .as_ref()
+                        .map_or(&self.inert_detail_radiance, |data| &data.nodes)
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: indirect
+                        .as_ref()
+                        .map_or(&self.inert_detail_radiance, |data| &data.irradiance)
                         .as_entire_binding(),
                 },
             ],
@@ -2048,6 +2098,7 @@ impl Renderer {
             )
         });
         let scene = GpuScene {
+            indirect,
             water,
             globals_binding,
             modulated,
@@ -2162,8 +2213,8 @@ impl Renderer {
         let limits = ctx.device.limits();
         if table_bytes as u64 > limits.max_buffer_size
             || table_bytes as u64 > limits.max_storage_buffer_binding_size
-            || limits.max_storage_buffers_per_shader_stage < 3
-            || limits.max_bindings_per_bind_group < 3
+            || limits.max_storage_buffers_per_shader_stage < 5
+            || limits.max_bindings_per_bind_group < 4
         {
             return Err("Detail HDR table or shared bindings exceed GPU device limits".into());
         }
@@ -2413,11 +2464,11 @@ impl Renderer {
         } else if let Some(detail) = detail {
             upload_vtf_color_space(ctx, &detail.texture, false)
                 .ok_or_else(|| format!("Detail layer for {} could not be uploaded", info.name))?
+        } else if let Some(blend) = &info.blend {
+            upload_vtf(ctx, blend)
+                .ok_or_else(|| format!("Blend layer for {} could not be uploaded", info.name))?
         } else {
-            info.blend
-                .as_ref()
-                .and_then(|vtf| upload_vtf(ctx, vtf))
-                .unwrap_or_else(|| base.clone())
+            base.clone()
         };
         let flag = |on: bool| if on { 1.0f32 } else { 0.0 };
         let normal_asset = info.normal.as_ref().filter(|asset| asset.image.is_some());
@@ -2631,6 +2682,13 @@ impl Renderer {
         display: crate::ResolvedSceneDisplay,
     ) -> Result<(), String> {
         let hdr = display.active;
+        if options.lighting_preview
+            && options.surface == SurfaceView::Textured
+            && scene.lighting.report.active
+            && options.lighting_quality != scene.lighting.report.quality
+        {
+            return Err("Lighting quality changed. Rebuild the scene before drawing.".into());
+        }
         if hdr {
             self.hdr_pipelines.as_ref().map_err(Clone::clone)?;
             self.targets.admit_frame(ctx, size)?;
@@ -2729,7 +2787,9 @@ impl Renderer {
             && scene.lighting.report.active
             && scene.lighting.lights.len() <= crate::lighting::MAX_LIGHTS;
         if lighting_active {
-            lighting_lights[..scene.lighting.lights.len()].copy_from_slice(&scene.lighting.lights);
+            scene
+                .lighting
+                .write_lights(&mut lighting_lights, options.material_animation_time)?;
         }
         let globals = Globals {
             lighting_settings: [
@@ -2818,6 +2878,15 @@ impl Renderer {
         let mut encoder = ctx
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("map") });
+        let indirect_update = if lighting_active && let Some(indirect) = &scene.indirect {
+            let pipeline = self
+                .indirect_pipeline
+                .as_ref()
+                .ok_or("Missing indirect lighting pipeline")?;
+            indirect.encode(&mut encoder, pipeline, &lighting_lights)?
+        } else {
+            None
+        };
         let mut sky3d_error = scene.sky3d_render_error(camera, options);
         let sky3d_target = if options.sky3d_active(camera) && sky3d_error.is_none() {
             match self.render_sky3d(
@@ -3144,6 +3213,9 @@ impl Renderer {
             return Err(format!("Scene GPU frame failed: {error}"));
         }
         completion?;
+        if let Some(mut previous) = indirect_update {
+            *previous = Some(lighting_lights);
+        }
         if hdr && let Some(error) = &self.last_sky3d_error {
             return Err(error.clone());
         }
@@ -3257,6 +3329,14 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
+                    resource: self.inert_detail_radiance.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.inert_detail_radiance.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: self.inert_detail_radiance.as_entire_binding(),
                 },
             ],
@@ -3844,10 +3924,10 @@ impl Renderer {
     }
 }
 
-fn detail_radiance_entry() -> wgpu::BindGroupLayoutEntry {
+fn storage_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
-        binding: 1,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        binding,
+        visibility,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only: true },
             has_dynamic_offset: false,

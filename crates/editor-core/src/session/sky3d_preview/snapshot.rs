@@ -133,7 +133,7 @@ impl Budget {
     }
 }
 
-pub(super) fn admit(vmf: &Vmf) -> Result<usize, String> {
+fn admit(vmf: &Vmf) -> Result<Budget, String> {
     let mut budget = Budget::default();
     budget.bytes(size_of::<Vmf>())?;
     budget.optional_properties(vmf.version_info.as_ref())?;
@@ -169,11 +169,19 @@ pub(super) fn admit(vmf: &Vmf) -> Result<usize, String> {
         budget.node(node, 1)?;
     }
     budget.nodes(&vmf.extra, 1)?;
+    Ok(budget)
+}
+
+pub(super) fn expanded_bytes(vmf: &Vmf) -> Result<usize, String> {
+    let mut budget = admit(vmf)?;
+    for entity in &vmf.entities {
+        budget.bytes(entity.layout_storage_bytes())?;
+    }
     Ok(budget.bytes)
 }
 
 pub(super) fn capture(vmf: &Vmf) -> Result<(Vmf, usize), String> {
-    let bytes = admit(vmf)?;
+    let bytes = admit(vmf)?.bytes;
     let mut snapshot = Vmf {
         assets: None,
         version_info: vmf.version_info.clone(),

@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::DEFAULT_SAMPLE_EDGE;
 use crate::guard::{self, Baseline};
-use crate::process::{WorkerProfile, WorkerRequest, WorkerResult};
+use crate::process::{ReflectionProfile, WorkerProfile, WorkerRequest, WorkerResult};
 use crate::util::{self, invalid};
 
 const PREMAP: &str = "HAMMERR_PRIVATE_PREMAP_READY";
@@ -42,8 +42,15 @@ fn control_help(channel: crate::CaptureChannel, separator: &str) -> String {
         .join(separator)
 }
 
-fn observer_script(channel: crate::CaptureChannel) -> String {
-    let help = control_help(channel, "; ");
+fn observer_script(request: &WorkerRequest) -> String {
+    let help = control_help(request.channel(), "; ");
+    let (camera, settle) = match &request.profile {
+        WorkerProfile::Reflection(_) => (String::new(), ""),
+        WorkerProfile::View(view) => (
+            view.camera_commands(),
+            r#"SendToConsole("getpos; fov"); ready_at = Time() + 0.5;"#,
+        ),
+    };
     format!(
         r#"
 stage <- 0;
@@ -57,15 +64,19 @@ function HammeRRCaptureThink() {{
         stage = 1;
     }}
     if (stage == 1 && Time() > ready_at && player.GetTeam() == 2 && player.GetHealth() > 0) {{
-        SendToConsole("noclip; {help}");
+        SendToConsole("noclip; {camera}{help}");
         ready_at = Time() + 3.0;
         stage = 2;
     }}
     if (stage == 2 && Time() > ready_at) {{
-        printl("HAMMERR_CUBEMAP_READY");
+        {settle}
         stage = 3;
     }}
-    if (stage == 3) SendToConsole("exec hammerr_capture_once.cfg");
+    if (stage == 3 && Time() > ready_at) {{
+        printl("{READY}");
+        stage = 4;
+    }}
+    if (stage == 4) SendToConsole("exec hammerr_capture_once.cfg");
     return 0.5;
 }}
 "#
@@ -120,8 +131,7 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
     for name in ["config.cfg", "autoexec.cfg"] {
         util::atomic_write(&game.join("cfg").join(name), b"")?;
     }
-    let WorkerProfile::Reflection(profile) = &request.profile;
-    let help = control_help(profile.channel, "\n");
+    let help = control_help(request.channel(), "\n");
     let postmap = format!(
         "toggle sv_lan 1\ntoggle mat_fullbright 0\ntoggle {SAMPLE_CVAR} {DEFAULT_SAMPLE_EDGE}\n{help}\n"
     );
@@ -132,15 +142,12 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
     ] {
         util::atomic_write(&game.join("cfg").join(name), postmap.as_bytes())?;
     }
-    util::atomic_write(
-        &game.join("motd.txt"),
-        b"HammeRR private reflection capture\n",
-    )?;
+    util::atomic_write(&game.join("motd.txt"), b"HammeRR private capture\n")?;
     util::atomic_write(
         &game.join("scripts/vscripts/mapspawn.nut"),
         b"printl(\"HAMMERR_MAPSPAWN\");\n",
     )?;
-    let observer = observer_script(profile.channel);
+    let observer = observer_script(request);
     guard::reject_writes(&observer, false)?;
     util::atomic_write(
         &game.join("scripts/vscripts/hammerr_capture.nut"),
@@ -152,8 +159,8 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
     )?;
     let launch_profile = format!(
         "toggle con_logfile hammerr-capture.log\ntoggle sv_cheats 1\ntoggle sv_lan 1\ntoggle mat_hdr_level {}\ntoggle mat_fullbright 0\ntoggle {SAMPLE_CVAR} {DEFAULT_SAMPLE_EDGE}\ntoggle fps_max 60\ntoggle servercfgfile hammerr_capture_postmap.cfg\n{help}\necho {PREMAP}\nmap {}\n",
-        profile.channel.hdr_level(),
-        profile.map_name
+        request.channel().hdr_level(),
+        request.map_name()
     );
     guard::reject_writes(&launch_profile, false)?;
     util::atomic_write(
@@ -163,7 +170,8 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
     util::atomic_write(&game.join("cfg/valve.rc"), b"stuffcmds\n")?;
     fs::copy(
         directory.join("staged.bsp"),
-        game.join("maps").join(format!("{}.bsp", profile.map_name)),
+        game.join("maps")
+            .join(format!("{}.bsp", request.map_name())),
     )?;
     Ok(game)
 }
@@ -190,20 +198,44 @@ fn verify_controls(text: &str, channel: crate::CaptureChannel) -> io::Result<()>
     Ok(())
 }
 
-fn capture_commands(channel: crate::CaptureChannel, passes: usize) -> String {
-    let mut help = control_help(channel, "\n");
+impl ReflectionProfile {
+    fn passes(&self) -> usize {
+        if self.feedback_namespace.is_some() {
+            crate::FEEDBACK_PASSES
+        } else {
+            1
+        }
+    }
+}
+
+fn finish_commands(request: &WorkerRequest) -> String {
+    let mut help = control_help(request.channel(), "\n");
+    if matches!(request.profile, WorkerProfile::Reflection(_))
+        && request.channel() == crate::CaptureChannel::Hdr
+    {
+        help.push_str(&format!("\nhelp {}", HDR_CAPTURE_RATE.0));
+    }
+    format!("echo {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n")
+}
+
+fn capture_commands(request: &WorkerRequest) -> String {
+    let WorkerProfile::Reflection(profile) = &request.profile else {
+        // The server sends the FOV back to the client after this command buffer runs.
+        return format!("echo {BEGIN}\ngetpos\nfov\n");
+    };
     let mut cfg = String::new();
-    if channel == crate::CaptureChannel::Hdr {
+    if profile.channel == crate::CaptureChannel::Hdr {
         let (name, rate) = HDR_CAPTURE_RATE;
         cfg = format!("toggle {name} {rate}\nhelp {name}\n");
-        help.push_str(&format!("\nhelp {name}"));
     }
     format!(
-        "{cfg}echo {BEGIN}\nbuildcubemaps {passes}\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
+        "{cfg}echo {BEGIN}\nbuildcubemaps {}\n{}",
+        profile.passes(),
+        finish_commands(request)
     )
 }
 
-fn verify_markers(text: &str, channel: crate::CaptureChannel) -> io::Result<()> {
+fn verify_markers(text: &str, request: &WorkerRequest) -> io::Result<()> {
     let mut previous = None;
     for marker in [
         PREMAP,
@@ -220,7 +252,15 @@ fn verify_markers(text: &str, channel: crate::CaptureChannel) -> io::Result<()> 
             if offset <= start {
                 return Err(invalid("Native capture handshake is out of order"));
             }
-            if channel == crate::CaptureChannel::Hdr && matches!(marker, BEGIN | DISCONNECTED) {
+            if marker == RETURNED
+                && let WorkerProfile::View(view) = &request.profile
+            {
+                view.check_camera(&text[start..offset])?;
+            }
+            if matches!(request.profile, WorkerProfile::Reflection(_))
+                && request.channel() == crate::CaptureChannel::Hdr
+                && matches!(marker, BEGIN | DISCONNECTED)
+            {
                 let (name, rate) = HDR_CAPTURE_RATE;
                 verify_control(&text[start..offset], name, rate)?;
             }
@@ -233,7 +273,7 @@ fn verify_markers(text: &str, channel: crate::CaptureChannel) -> io::Result<()> 
     if text.contains("Host_WriteConfiguration: Wrote") {
         return Err(invalid("Native capture wrote archived configuration"));
     }
-    verify_controls(text, channel)
+    verify_controls(text, request.channel())
 }
 
 pub(crate) fn private_launch_options(command: &mut Command) {
@@ -491,8 +531,17 @@ fn viewport(
         Command::new("grim").arg(&image),
         "viewport-command",
     )?;
-    let image = util::read(&image, 16 * 1024 * 1024)?;
-    selected.verify_png(&image, largest)
+    read_viewport(directory, selected, largest).map(|_| ())
+}
+
+pub(crate) fn read_view(directory: &Path) -> io::Result<Vec<u8>> {
+    read_viewport(directory, DEFAULT_VIEWPORT, 0)
+}
+
+fn read_viewport(directory: &Path, selected: CaptureViewport, largest: u16) -> io::Result<Vec<u8>> {
+    let image = util::read(&directory.join("viewport.png"), 16 * 1024 * 1024)?;
+    selected.verify_png(&image, largest)?;
+    Ok(image)
 }
 
 pub(crate) fn loader_budget(directory: &Path) -> io::Result<()> {
@@ -515,7 +564,12 @@ pub(crate) fn loader_budget(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn modules(directory: &Path, root: &Path, native_pid: u32) -> io::Result<()> {
+fn modules(
+    directory: &Path,
+    root: &Path,
+    native_pid: u32,
+    profile: &WorkerProfile,
+) -> io::Result<()> {
     let mut found = BTreeSet::new();
     let mut count = 0;
     let mut bytes = 0;
@@ -559,7 +613,9 @@ fn modules(directory: &Path, root: &Path, native_pid: u32) -> io::Result<()> {
             found.insert(name.to_owned());
         }
     }
-    if found.len() != 3 {
+    if !found.contains("engine.so")
+        || matches!(profile, WorkerProfile::Reflection(_)) && found.len() != 3
+    {
         return Err(invalid(
             "Did not positively observe all pinned native capture modules",
         ));
@@ -602,7 +658,7 @@ fn sample_progress(text: &str, passes: usize, samples: usize) -> io::Result<usiz
     Ok(current)
 }
 
-fn check_sample_loads(text: &str, profile: &crate::process::ReflectionProfile) -> io::Result<()> {
+fn check_sample_loads(text: &str, profile: &ReflectionProfile) -> io::Result<()> {
     for sample in &profile.samples {
         let name = sample
             .texture
@@ -636,23 +692,24 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
         return Err(invalid("Native worker requires its private compositor"));
     }
     guard::validate_environment(&request.environment)?;
-    let WorkerProfile::Reflection(profile) = &request.profile;
-    let passes = if profile.feedback_namespace.is_some() {
-        crate::FEEDBACK_PASSES
-    } else {
-        1
+    let (largest, selected_viewport) = match &request.profile {
+        WorkerProfile::Reflection(profile) => {
+            if !(1..=32).contains(&profile.samples.len()) {
+                return Err(invalid("Invalid native reflection sample count"));
+            }
+            let largest = profile
+                .samples
+                .iter()
+                .map(|sample| sample.dimension)
+                .max()
+                .unwrap_or(DEFAULT_SAMPLE_EDGE);
+            (largest, CaptureViewport::for_largest(largest)?)
+        }
+        WorkerProfile::View(view) => {
+            view.validate()?;
+            (0, DEFAULT_VIEWPORT)
+        }
     };
-    let samples = profile.samples.len();
-    if !(1..=32).contains(&samples) {
-        return Err(invalid("Invalid native reflection sample count"));
-    }
-    let largest = profile
-        .samples
-        .iter()
-        .map(|sample| sample.dimension)
-        .max()
-        .unwrap_or(DEFAULT_SAMPLE_EDGE);
-    let selected_viewport = CaptureViewport::for_largest(largest)?;
     configure_viewport(directory, request, selected_viewport)?;
     let game = game_directory(directory, request)?;
     for name in ["config", "cache", "data"] {
@@ -750,39 +807,56 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                 {
                     return Err(invalid("Private controls were not applied before map load"));
                 }
-                verify_controls(&text, profile.channel)?;
+                verify_controls(&text, request.channel())?;
+                if let WorkerProfile::View(view) = &request.profile {
+                    view.check_camera(&text)?;
+                }
                 viewport(directory, request, selected_viewport, largest)?;
-                check_sample_loads(&text, profile)?;
-                let cfg = capture_commands(profile.channel, passes);
+                if let WorkerProfile::Reflection(profile) = &request.profile {
+                    check_sample_loads(&text, profile)?;
+                }
+                let cfg = capture_commands(request);
                 util::atomic_write(&game.join("cfg/hammerr_capture_once.cfg"), cfg.as_bytes())?;
                 armed = true;
             }
             if armed && !disarmed && text.contains(BEGIN) {
-                util::atomic_write(
-                    &game.join("cfg/hammerr_capture_once.cfg"),
-                    b"echo HAMMERR_CUBEMAP_DISARMED\n",
-                )?;
+                let next = match request.profile {
+                    WorkerProfile::Reflection(_) => "echo HAMMERR_CUBEMAP_DISARMED\n".to_string(),
+                    WorkerProfile::View(_) => finish_commands(request),
+                };
+                util::atomic_write(&game.join("cfg/hammerr_capture_once.cfg"), next.as_bytes())?;
                 disarmed = true;
             }
-            let current = sample_progress(&text, passes, samples)?;
-            util::json_write(
-                &directory.join("progress.json"),
-                &[current, passes * samples],
-            )?;
+            if let WorkerProfile::Reflection(profile) = &request.profile {
+                let passes = profile.passes();
+                let samples = profile.samples.len();
+                let current = sample_progress(&text, passes, samples)?;
+                util::json_write(
+                    &directory.join("progress.json"),
+                    &[current, passes * samples],
+                )?;
+            }
             if let Some(status) = child.try_wait()? {
                 if !status.success() {
+                    let hint = match request.profile {
+                        WorkerProfile::Reflection(_) => {
+                            format!("Inspect {}", directory.join("launcher.log").display())
+                        }
+                        WorkerProfile::View(_) => {
+                            "Check the CS:S installation and compiled map".to_owned()
+                        }
+                    };
                     return Err(invalid(format!(
-                        "Isolated native client exited with {status}; inspect {}",
-                        directory.join("launcher.log").display()
+                        "Isolated native client exited with {status}. {hint}"
                     )));
                 }
                 break;
             }
             if started.elapsed() > Duration::from_secs(180) {
                 let message = if text.contains("HAMMERR_MAPSPAWN") && !text.contains(READY) {
-                    "Native reflection capture timed out before player readiness. Include a clear Terrorist spawn in the build and check team access"
+                    "Native capture timed out before player readiness. Include a clear Terrorist spawn in the build and check team access"
                 } else {
-                    "Native reflection capture exceeded 180 seconds"
+                    "Native capture exceeded 180 seconds"
                 };
                 return Err(io::Error::new(io::ErrorKind::TimedOut, message));
             }
@@ -790,22 +864,28 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
         }
         let text = util::diagnostic_text(&console, util::MAX_LOG)?;
         verify_native_diagnostics(&text)?;
-        verify_markers(&text, profile.channel)?;
-        check_sample_loads(&text, profile)?;
-        if sample_progress(&text, passes, samples)? != passes * samples {
-            return Err(invalid(
-                "Native capture did not report every pass and sample",
-            ));
+        verify_markers(&text, request)?;
+        if let WorkerProfile::Reflection(profile) = &request.profile {
+            check_sample_loads(&text, profile)?;
+            let passes = profile.passes();
+            let samples = profile.samples.len();
+            if sample_progress(&text, passes, samples)? != passes * samples {
+                return Err(invalid(
+                    "Native capture did not report every pass and sample",
+                ));
+            }
         }
         let native =
             native.ok_or_else(|| invalid("Native capture has no isolated process receipt"))?;
-        modules(directory, &root, native.pid)?;
+        modules(directory, &root, native.pid, &request.profile)?;
         stop_client_group(&mut child)?;
-        let captured = game.join("maps").join(format!("{}.bsp", profile.map_name));
-        if fs::metadata(&captured)?.len() > util::MAX_BSP as u64 {
-            return Err(invalid("Native captured BSP exceeds its file budget"));
+        if let WorkerProfile::Reflection(profile) = &request.profile {
+            let captured = game.join("maps").join(format!("{}.bsp", profile.map_name));
+            if fs::metadata(&captured)?.len() > util::MAX_BSP as u64 {
+                return Err(invalid("Native captured BSP exceeds its file budget"));
+            }
+            fs::rename(captured, directory.join("captured.bsp"))?;
         }
-        fs::rename(captured, directory.join("captured.bsp"))?;
         util::private_budget(directory, &root)?;
         Ok(())
     })();

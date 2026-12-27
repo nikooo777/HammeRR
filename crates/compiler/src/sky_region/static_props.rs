@@ -3,13 +3,15 @@ use std::io;
 
 use glam::{DAffine3, DVec3};
 use map_core::ObjectId;
-use source_formats::bsp::StaticProp;
+use source_formats::bsp::{StaticProp, contents};
 use source_formats::gamefs::{GameFs, asset_relative};
 use source_formats::model::{HardwareCharge, HardwareLimits, Model};
 use source_formats::vmf::Entity;
 
+use super::clip::{Attributes, Output, Triangle};
 use crate::Control;
 use crate::asset_sources::{AssetSourceGuard, BuildMaterialSources, CapturedBuildAsset};
+use crate::instances::{StaticPropPose, StaticPropPoses};
 
 pub const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PARSE_BYTES: usize = 8 * 1024 * 1024;
@@ -33,6 +35,7 @@ pub const CPU_RESERVATION_BYTES: usize = MAX_SOURCE_BYTES * 2
 pub(super) struct Capture<'a> {
     game: &'a GameFs,
     control: &'a Control,
+    poses: Option<&'a StaticPropPoses>,
     sources: BuildMaterialSources,
     parsed: HardwareCharge,
     models: BTreeMap<String, ModelEnvelope>,
@@ -42,10 +45,15 @@ pub(super) struct Capture<'a> {
 }
 
 impl<'a> Capture<'a> {
-    pub(super) fn new(game: &'a GameFs, control: &'a Control) -> Self {
+    pub(super) fn new(
+        game: &'a GameFs,
+        control: &'a Control,
+        poses: Option<&'a StaticPropPoses>,
+    ) -> Self {
         Self {
             game,
             control,
+            poses,
             sources: BuildMaterialSources::bounded_with_trace(
                 MAX_SOURCE_BYTES,
                 MAX_LOGICAL_PATHS,
@@ -104,6 +112,14 @@ impl<'a> Capture<'a> {
             .unwrap_or("0")
             .parse::<usize>()
             .map_err(|_| "Static prop requires a nonnegative skin")?;
+        if let Some(poses) = self.poses.and_then(|poses| poses.get(&entity.id)) {
+            self.charge(HardwareCharge {
+                bytes: 0,
+                work: poses.len() * 8,
+            })
+            .map_err(|error| error.to_string())?;
+            StaticPropPose::validate_all(poses, self.models[path].model.header, self.control)?;
+        }
         let envelope = &self.models[path];
         if skin >= envelope.model.skins.len() {
             return Err(format!(
@@ -111,7 +127,7 @@ impl<'a> Capture<'a> {
             ));
         }
         let count = envelope.model.vertices.len();
-        let parts = envelope.model.parts.len();
+        let parts = envelope.model.parts.len() + envelope.model.body_groups.len();
         let magnitude = envelope.magnitude;
         let transform = StaticProp {
             origin: origin.as_vec3().to_array(),
@@ -127,19 +143,21 @@ impl<'a> Capture<'a> {
             work: 3 * 3usize.pow(4) + count * 32 + parts,
         })
         .map_err(|error| error.to_string())?;
-        let mut bounds = rotation_envelope(magnitude, origin)?;
+        let native = rotation_envelope(magnitude, origin)?;
+        let mut display = (DVec3::MAX, DVec3::MIN);
         for (index, vertex) in self.models[path].model.vertices.iter().enumerate() {
             if index.is_multiple_of(1_024) {
                 self.control.checkpoint()?;
             }
             let point = transformed_position(vertex, transform)?;
             let packed = point.as_vec3().as_dvec3();
-            bounds.0 = bounds.0.min(point).min(packed);
-            bounds.1 = bounds.1.max(point).max(packed);
+            display.0 = display.0.min(point).min(packed);
+            display.1 = display.1.max(point).max(packed);
         }
+        let bounds = (native.0.min(display.0), native.1.max(display.1));
         if admission.outside(bounds)? {
             self.excluded += 1;
-        } else if admission.contains(bounds)? {
+        } else {
             let model = &self.models[path];
             for part in model.model.parts_for_body(0) {
                 let material = selected_material(model, skin, part.material)?;
@@ -151,16 +169,15 @@ impl<'a> Capture<'a> {
                 }
             }
             if self.instances.len() >= MAX_INSTANCES {
-                return Err("Sky region exceeded its inside static-prop count budget".into());
+                return Err("Sky region exceeded its candidate static-prop count budget".into());
             }
             self.instances.push(Instance {
                 entity: entity.id,
                 path: path.to_owned(),
                 skin,
                 transform,
+                whole: admission.contains(display)?,
             });
-        } else {
-            return Err("complete authored/native model bounds cannot be certified inside or outside the selected sky_camera component".into());
         }
         Ok(())
     }
@@ -183,6 +200,16 @@ impl<'a> Capture<'a> {
             &mut |charge| self.charge(charge),
         )
         .map_err(|error| format!("{path}: {error}"))?;
+        self.charge(HardwareCharge {
+            bytes: 0,
+            work: model.parts.len() + model.body_groups.len(),
+        })
+        .map_err(|error| error.to_string())?;
+        if model.parts_for_body(0).next().is_none() {
+            return Err(format!(
+                "{path}: default body has no authored LOD0 triangles"
+            ));
+        }
         self.vertices = self
             .vertices
             .checked_add(model.vertices.len())
@@ -269,12 +296,18 @@ impl<'a> Capture<'a> {
                         work: 1,
                     })
                     .map_err(|error| error.to_string())?;
+                    let expected = if material.alpha_test() || material.translucent() {
+                        contents::WINDOW | contents::TRANSLUCENT
+                    } else {
+                        contents::SOLID
+                    };
                     let semantics = material.compile_semantics();
                     materials.push(FixedMaterial {
                         name: candidate,
+                        translucent: material.translucent(),
                         ordinary: !material.is_tool()
                             && semantics.draws
-                            && semantics.contents == source_formats::bsp::contents::SOLID
+                            && semantics.contents == expected
                             && semantics.surface
                                 & (source_formats::bsp::surf::SKY
                                     | source_formats::bsp::surf::SKY2D
@@ -297,9 +330,7 @@ impl<'a> Capture<'a> {
     pub(super) fn append(
         &mut self,
         include: &impl Fn(ObjectId) -> bool,
-        surfaces: &mut Vec<super::Surface>,
-        stats: &mut super::Stats,
-        limits: super::Limits,
+        output: &mut Output<'_>,
         admission: &mut super::Admission<'_>,
     ) -> Result<Vec<super::SourceModel>, String> {
         let mut sources = Vec::new();
@@ -312,92 +343,66 @@ impl<'a> Capture<'a> {
                 continue;
             }
             let cached = &self.models[&instance.path];
-            admission.consume(cached.model.parts.len() * 2)?;
-            let count = cached
-                .model
-                .parts_for_body(0)
-                .try_fold(0usize, |count, part| {
-                    if !part.indices.len().is_multiple_of(3) {
-                        return Err("Sky model requires complete source triangle lists");
-                    }
-                    count
-                        .checked_add(part.indices.len() / 3)
-                        .ok_or("Sky model triangle count overflow")
-                })?;
-            let total = super::checked_total(
-                surfaces.len(),
-                count,
-                limits.faces.faces,
-                "model output surface",
-            )?;
-            if count == 0 {
-                return Err(format!(
-                    "entity:{}: sky model has no authored LOD0 triangles",
-                    instance.entity
-                ));
-            }
-            stats.vertices =
-                super::checked_total(stats.vertices, count * 3, limits.vertices, "output vertex")?;
-            surfaces
-                .try_reserve_exact(total - surfaces.len())
-                .map_err(|error| format!("Sky model output allocation failed: {error}"))?;
+            admission.consume(cached.model.parts.len() + cached.model.body_groups.len())?;
+            let start = output.surfaces.len();
             for part in cached.model.parts_for_body(0) {
                 let material = selected_material(cached, instance.skin, part.material)?;
-                for triangle in part.indices.as_chunks::<3>().0 {
-                    admission.consume(3 * 32 + material.name.len().div_ceil(64))?;
-                    let mut points = Vec::with_capacity(3);
-                    let mut normals = Vec::with_capacity(3);
-                    let mut uvs = Vec::with_capacity(3);
-                    for &index in triangle {
+                let part_start = output.surfaces.len();
+                let (triangles, remainder) = part.indices.as_chunks::<3>();
+                if !remainder.is_empty() {
+                    return Err("Sky model requires complete source triangle lists".into());
+                }
+                for triangle in triangles {
+                    admission.consume(3 * 32)?;
+                    let mut points = [DVec3::ZERO; 3];
+                    let mut normals = [DVec3::ZERO; 3];
+                    let mut uvs = [[0.0; 2]; 3];
+                    for (corner, &index) in triangle.iter().enumerate() {
                         let vertex = cached
                             .model
                             .vertices
                             .get(index as usize)
                             .ok_or("Sky model lost its validated vertex mapping")?;
-                        let (point, normal) = transformed(vertex, instance.transform)
+                        (points[corner], normals[corner]) = transformed(vertex, instance.transform)
                             .map_err(|error| format!("entity:{}: {error}", instance.entity))?;
-                        points.push(point);
-                        normals.push(normal);
-                        uvs.push(vertex.uv);
+                        uvs[corner] = vertex.uv;
                     }
-                    let normal = (points[2] - points[0]).cross(points[1] - points[0]);
-                    let packed =
-                        [points[0], points[1], points[2]].map(|point| point.as_vec3().as_dvec3());
-                    let packed_normal = (packed[2] - packed[0]).cross(packed[1] - packed[0]);
-                    if !normal.is_finite()
-                        || normal.length_squared() < 1e-12
-                        || !packed_normal.is_finite()
-                        || packed_normal.length_squared() < 1e-12
-                        || normal.dot(packed_normal) <= 0.0
-                    {
-                        return Err(format!(
-                            "entity:{}: sky model triangle collapses or reverses in display precision",
-                            instance.entity
-                        ));
-                    }
-                    surfaces.push(super::Surface {
-                        vertices: points,
-                        normal,
-                        material: material.name.clone(),
-                        texture_vectors: [[0.0; 4]; 2],
-                        texture_points: None,
-                        normals: Some(normals),
-                        normalized_uvs: Some(uvs),
-                        source_model: Some(instance.entity),
-                        flags: 0,
-                        source_sides: Vec::new(),
-                    });
+                    let source = Triangle {
+                        points,
+                        normals,
+                        material: &material.name,
+                        attributes: Attributes::Model {
+                            entity: instance.entity,
+                            uvs,
+                        },
+                    };
+                    output
+                        .append(source, instance.whole, admission)
+                        .map_err(|error| format!("entity:{}: {error}", instance.entity))?;
+                }
+                if material.translucent && output.surfaces.len() > part_start {
+                    cached
+                        .model
+                        .header
+                        .require_transparency()
+                        .map_err(|error| {
+                            format!("entity:{}: {}: {error}", instance.entity, material.name)
+                        })?;
                 }
             }
-            stats.inside_static_props += 1;
-            stats.static_prop_triangles += count;
+            let count = output.surfaces.len() - start;
+            if count == 0 {
+                self.excluded += 1;
+                continue;
+            }
+            output.stats.inside_static_props += 1;
+            output.stats.static_prop_triangles += count;
             sources.push(super::SourceModel {
                 entity: instance.entity,
                 model: instance.path,
                 skin: instance.skin,
             });
         }
-        stats.surfaces = surfaces.len();
         Ok(sources)
     }
 
@@ -432,6 +437,7 @@ struct ModelEnvelope {
 
 struct FixedMaterial {
     name: String,
+    translucent: bool,
     ordinary: bool,
 }
 
@@ -440,6 +446,7 @@ struct Instance {
     path: String,
     skin: usize,
     transform: DAffine3,
+    whole: bool,
 }
 
 fn selected_material(

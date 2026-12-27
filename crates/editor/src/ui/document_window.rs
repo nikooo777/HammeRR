@@ -309,8 +309,12 @@ impl Ui {
                 })+
             };
         }
+        if let Some(window) = &self.native_view {
+            window.invoke_release_render();
+        }
         hide_raw!(
             game_log_window,
+            native_view,
             entity_window,
             player_current_window,
             connection_window,

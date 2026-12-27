@@ -1,6 +1,63 @@
+use std::collections::HashMap;
+
 use super::sky::SkyLight;
+use super::styles::{Groups, MAX_SWITCHABLE_GROUPS};
 use super::{MIN_LIGHT_DISTANCE, PointLight};
-use source_formats::bsp::LightingKind;
+use crate::map::MapEntity;
+use source_formats::bsp::{AuthoredLightStyles, LightingKind};
+use source_formats::vmf::Entity;
+
+#[derive(Default)]
+pub struct Styles<'a> {
+    groups: Groups,
+    validation: HashMap<&'a str, Result<(), String>>,
+}
+
+impl<'a> Styles<'a> {
+    pub fn from_entities(entities: &[&'a Entity]) -> Result<Self, String> {
+        let mut styles = Self::default();
+        for entity in entities {
+            if !entity.classname().is_some_and(|class| {
+                class.eq_ignore_ascii_case("light") || class.eq_ignore_ascii_case("light_spot")
+            }) {
+                continue;
+            }
+            let Some(name) = entity
+                .properties
+                .get("targetname")
+                .filter(|name| !name.is_empty())
+            else {
+                continue;
+            };
+            let group = styles.validation.entry(name).or_insert(Ok(()));
+            if group.is_ok() {
+                *group = styles.groups.assign(&entity.properties.0).map(|_| ());
+            }
+            if styles.validation.len() > MAX_SWITCHABLE_GROUPS {
+                return Err(format!(
+                    "More than {MAX_SWITCHABLE_GROUPS} named light groups are visible; no lights were selected"
+                ));
+            }
+        }
+        Ok(styles)
+    }
+
+    pub fn prepare(
+        &mut self,
+        entity: &mut MapEntity,
+        patterns: &mut AuthoredLightStyles,
+    ) -> Result<(), String> {
+        if let Some(name) = source_formats::vmf::unique_property(&entity.properties, "targetname")?
+            && let Some(Err(error)) = self.validation.get(name)
+        {
+            return Err(error.clone());
+        }
+        self.groups.prepare_entity(entity)?;
+        patterns
+            .add_entity(&entity.properties)
+            .map_err(|error| error.to_string())
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sun {
@@ -85,6 +142,7 @@ pub struct Cone {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Parameters {
+    pub style: u8,
     pub origin: [f32; 3],
     pub intensity: [f32; 3],
     pub coefficients: [f32; 3],
@@ -108,15 +166,15 @@ fn vector(values: [f64; 3]) -> Result<[f32; 3], String> {
 }
 
 impl PointLight {
-    pub fn preview_parameters(&self) -> Result<Parameters, String> {
+    pub fn preview_parameters(&self, patterns: &AuthoredLightStyles) -> Result<Parameters, String> {
         if !self.origin.is_finite()
             || self.origin.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT
         {
             return Err("Light origin is outside the finite editor preview bounds".into());
         }
-        if self.style != 0 {
-            return Err("Unshadowed preview supports constant style-0 lights only".into());
-        }
+        let peak = patterns
+            .peak_gain(self.style)
+            .map_err(|error| error.to_string())?;
         let scale = self
             .falloff
             .coefficients
@@ -169,7 +227,8 @@ impl PointLight {
             }
             minimum = minimum.min(divisor - uncertainty);
         }
-        let contribution_bound = f64::from(intensity.into_iter().fold(0.0, f32::max)) / minimum;
+        let contribution_bound =
+            f64::from(intensity.into_iter().fold(0.0, f32::max) * peak) / minimum;
         if !contribution_bound.is_finite() || contribution_bound > MAX_CONTRIBUTION {
             return Err("Light exceeds the editor preview's linear-radiance headroom".into());
         }
@@ -185,6 +244,7 @@ impl PointLight {
             })
             .transpose()?;
         Ok(Parameters {
+            style: self.style,
             origin: vector(self.origin.to_array())?,
             intensity,
             coefficients,

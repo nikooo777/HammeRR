@@ -967,6 +967,11 @@ Enable `normal_maps:true` with `lighting_preview:true` and `lighting_quality:"de
 4. Read `get_lighting_preview` for admitted lights, receivers and located exclusions.
 5. Call `render_view` to inspect the result.
 
+Detail casts hard shadows. It checks sky visibility and estimates one diffuse
+bounce. Fast lights vertices without shadows. Set `material_animation_time`
+in seconds to sample light patterns at 10 Hz. Named lights use their initial
+switch state. Game inputs do not run in the editor.
+
 The default lighting channel is `"ldr"`. Inspection reports the selected channel even when the preview is off.
 Plain two-base `WorldVertexTransition` terrain uses vertex-alpha texture blending.
 Both exact static 2D LDR color bases must load. For bumped blends, enable
@@ -987,6 +992,18 @@ HDR fields, gains and absent or supported sentinel inheritance follow the compil
 Malformed requested HDR inputs exclude the source with its entity ID and reason; they do not select LDR.
 The preview uses the editor's manual exposure and Reinhard display policy, with no native brightness match.
 See [authored lighting preview](lighting-preview.md) for supported sources, receivers and limits.
+
+### Render the compiled camera in CS:S
+
+1. Use `compile_map` with baked lighting and a clear Terrorist spawn.
+2. Use `set_camera` with `projection:"perspective"`. Select a baked
+   `lighting_channel` with `set_view`.
+3. Call `render_native_view` without tool-specific arguments. It returns a
+   1280 × 720 PNG from a private Linux client. It does not install the BSP.
+4. Keep the build, mounted content, camera and channel unchanged until it returns.
+
+The game uses its own lighting and visibility. Editor overrides do not apply.
+See [Render in CS:S](lighting-preview.md#render-in-css) for prerequisites and limits.
 
 ## Documents
 
@@ -2241,53 +2258,29 @@ See [Linked paths](path-authoring.md) for supported paths and trains.
 4. Inspect again for readiness and issues. Use `action:"cancel"` to cancel
    preparation. Source, material or visibility changes require preparation again.
 
-World/detail terrain can remain outside the chosen component when checked
-source and native-LOD bounds prove separation. Whole patches certified inside
-the selected component render authored fine triangles with BASE texture
-coordinates and smooth vertex normals. Partial or uncertain contact refuses.
-`stats.region` reports `terrain_patches`, `terrain_triangles` and
-`terrain_grid_vertices`; render stats include `source_attribute_bytes`. Native
-LOD appearance and partial clipping are unavailable. Unknown bounds and
-unbounded material-generated detail geometry remain explicit errors.
+Keep the selected camera in the parent VMF. Save the parent and child files
+before preparation. Expansion uses compiler placement and region rules, even
+with `instance_contents:false`. The outer reference controls visibility.
+Changed child sources, definitions or placement settings require preparation again.
 
-Fixed unit-scale, single-bone `prop_static` models can also be certified outside
-the component. Preparation checks all declared draw LODs and fixed material
-sources. It does not use MDL header boxes or a single display LOD. Certified
-whole models inside the component render LOD 0 meshes, selected skins, normalized
-model UVs and transformed source normals. Conservative bounds require clearance;
-partial or uncertain contact and unsupported geometry or shaders refuse.
-`stats.region` reports `inside_static_props`, `static_prop_triangles`,
-`excluded_static_props`, `static_prop_models` and unique `static_prop_vertices`;
-`limits.static_prop_exclusion` gives the profile and budgets. `stats.source_models`
-reports actual entity/model/skin rows, with total and truncation fields.
-`source_owners` includes model entities; `source_sides` retains brush/terrain sides. Repeated props share one model preparation. A changed
-excluded model/material or a new shadowing provider invalidates readiness.
+Terrain and fixed model triangles clip to the camera region. Clipping keeps
+smooth normals, texture coordinates and terrain paint. Opaque
+`WorldVertexTransition` needs two static, repeating bases with identity transforms.
+For unit-scale, single-bone `prop_static`, all LODs contribute to bounds.
+The preview draws LOD 0 with the selected skin and default bodygroups.
 
-Flat world/detail surfaces also support plain single-base cutouts. Only
-`LightmappedGeneric` and `UnlitGeneric` with `$alphatest 1` qualify. The shared
-reference parser uses native float32 settings and an 8-bit cutoff; missing or
-received-zero references use 0.7. Invalid and positive subnormal references
-report errors. Terrain/model alpha and alpha Patch materials remain unavailable.
-Cutouts do not seal the component. Changed consumed VMT/VTF sources and winning
-lookup paths retire readiness, including topology-only material inputs.
-Preparation uses one original capture from Map semantics through all renderer
-reads; model inputs retain their separate guard. `stats.asset_source_guards`
-reports the retained guard count. `limits.asset_sources` exposes original-byte,
-logical/physical path, lookup-row, path-length and trace-memory caps.
-Use a fresh Prepare after loose-file changes. Changed VPK indexes or mounts need
-`reload_content` first; asset-catalogue refresh remains explicit. Requested stale
-3D sky rendering fails instead of returning its cached miniature.
+Opaque `LightmappedGeneric` surfaces accept a static mode-0 detail layer.
+Flat and model surfaces accept plain cutout or translucent materials.
+Cutouts use the native alpha threshold. Glass sorts by batch depth and can
+blend incorrectly at intersections. Neither seals the region. See
+`limits.terrain_blend`, `limits.flat_cutout`, `limits.flat_translucent`
+and `limits.static_prop_exclusion`. Use `render_native_view` on the compiled
+map for game visibility, lighting, LOD, water and animation.
 
-Flat world/detail also accepts plain single-base `$translucent 1` materials,
-using texture alpha. Alpha testing, additive coverage, modulation and proxies
-cannot be combined with this profile. Opaque/cutout batches draw first; glass
-uses depth tests without depth writes, followed by the existing premultiplied
-composite. Fog precedes blending; HDR exposure follows linear composition.
-`stats.geometry.translucent_surfaces` counts emitted glass fragments;
-`draw_metadata_bytes` includes retained and temporary ordering storage.
-`limits.flat_translucent` reports the profile and ordering policy. Sorting uses
-stable batch-center depth in miniature coordinates; intersecting or cyclic
-surfaces can blend incorrectly. Glass does not seal the component.
+Read `stats.instances`, `stats.region`, `stats.source_models`, `source_owners`
+and `source_sides` for geometry and source references. Changed input files or
+winning lookup paths invalidate the scene. After a VPK index or mount change,
+use `reload_content` before preparation.
 
 In Perspective Textured views, an enabled ready miniature automatically uses
 its camera's static fog when `fogenable` is true. World fog enable,
@@ -3936,7 +3929,7 @@ These groups locate the available operations.
 | [HDR scene display](fog.md#use-hdr-scene-display) | `get_scene_display`, `set_scene_display` |
 | [Terrain](terrain.md) | `begin_terrain_move_drag`, `begin_terrain_stroke`, `break_terrain_stroke`, `cancel_terrain_move_handles`, `cancel_terrain_stroke`, `cancel_terrain_triangle_removal`, `clear_terrain_triangle_highlight`, `commit_terrain_triangle_removal`, `create_terrain`, `enable_terrain_move_handles`, `finish_terrain_move_drag`, `finish_terrain_stroke`, `frame_terrain_triangles`, `frame_terrain_vertices`, `get_terrain_creation`, `get_terrain_grids`, `get_terrain_move_handles`, `get_terrain_stroke`, `get_terrain_triangle_highlight`, `get_terrain_triangle_removal`, `get_terrain_triangles`, `get_terrain_vertex_mask`, `get_terrain_vertices`, `get_terrain_volume_triangles`, `get_terrain_volume_vertices`, `highlight_terrain_triangles`, `highlight_terrain_vertices`, `pick_terrain_triangle`, `pick_terrain_vertex`, `preview_terrain_blend`, `preview_terrain_collision`, `preview_terrain_resolution`, `preview_terrain_sculpt`, `preview_terrain_sew`, `preview_terrain_smoothing`, `preview_terrain_subdivision`, `preview_terrain_triangle_removal`, `preview_terrain_triangle_tags`, `preview_terrain_vertex_move`, `preview_terrain_vertex_set`, `remove_terrain`, `select_terrain_triangles_in_volume`, `select_terrain_vertices_in_volume`, `update_terrain_move_drag`, `update_terrain_stroke` |
 | [Transform pivots](brushes.md) | `transform_pivot_attachment`, `transform_pivot_pick`, `transform_pivot_grid` |
-| [Cameras, rendering and inspection](basics.md) | `clear_pointfile`, `control_fog_preview`, `cycle_object_hit`, `delete_camera_view`, `frame_compiled_face`, `frame_compiled_prop_origin`, `frame_compiled_world_light`, `frame_pointfile`, `get_camera`, `get_view_layout`, `get_camera_views`, `get_fog_preview`, `get_lighting_preview`, `get_normal_map_preview`, `get_object_hit_candidates`, `get_pointfile`, `get_rope_preview`, `get_view`, `inspect_baked_lightmaps`, `inspect_baked_surfaces`, `inspect_baked_prop_vertices`, `inspect_baked_prop_samples`, `inspect_compiled_world_lights`, `inspect_sky_assets`, `load_pointfile`, `navigate_pointfile`, `pick_at_pixel`, `raycast`, `rename_camera_view`, `render_view`, `restore_camera_view`, `select_compiled_prop_source`, `select_compiled_world_light_source`, `save_camera_view`, `set_baked_surfaces`, `set_camera`, `set_view_layout`, `set_fog_preview`, `set_rope_preview`, `set_view` |
+| [Cameras, rendering and inspection](basics.md) | `clear_pointfile`, `control_fog_preview`, `cycle_object_hit`, `delete_camera_view`, `frame_compiled_face`, `frame_compiled_prop_origin`, `frame_compiled_world_light`, `frame_pointfile`, `get_camera`, `get_view_layout`, `get_camera_views`, `get_fog_preview`, `get_lighting_preview`, `get_normal_map_preview`, `get_object_hit_candidates`, `get_pointfile`, `get_rope_preview`, `get_view`, `inspect_baked_lightmaps`, `inspect_baked_surfaces`, `inspect_baked_prop_vertices`, `inspect_baked_prop_samples`, `inspect_compiled_world_lights`, `inspect_sky_assets`, `load_pointfile`, `navigate_pointfile`, `pick_at_pixel`, `raycast`, `rename_camera_view`, `render_native_view`, `render_view`, `restore_camera_view`, `select_compiled_prop_source`, `select_compiled_world_light_source`, `save_camera_view`, `set_baked_surfaces`, `set_camera`, `set_view_layout`, `set_fog_preview`, `set_rope_preview`, `set_view` |
 | [Working region](working-region.md) | `exclude_visibility_filter`, `get_editor_visibility`, `get_visibility_categories`, `get_visibility_profiles`, `get_working_region`, `remove_visibility_exclusion`, `set_editor_visibility`, `set_visibility_category`, `set_visibility_profile`, `set_working_region` |
 | [Prop leaf bounds](baked-prop-vertices.md) | `get_compiled_prop_leaf_bounds`, `set_compiled_prop_leaf_bounds` |
 | [Compiled visibility](visibility.md) | `frame_compiled_visibility`, `inspect_compiled_visibility`, `set_compiled_visibility_overlay` |

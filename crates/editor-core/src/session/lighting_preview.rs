@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use compiler::lighting::PointLight;
-use compiler::lighting::preview::{MAX_CONTRIBUTION, Parameters, Sun, SunParameters};
+use compiler::lighting::preview::{MAX_CONTRIBUTION, Parameters, Styles, Sun, SunParameters};
 use map_core::ObjectId;
 use render::lighting::{Light, MAX_LIGHTS, MAX_SUNS, Preview, Report};
 use render::{Camera, ResolvedSceneDisplay, SurfaceView, ViewOptions};
@@ -10,39 +10,34 @@ use source_formats::vmf::{Entity, Vmf};
 
 use super::{Session, instance_contents::Presentation};
 
-fn constant(entity: &Entity) -> Result<(), String> {
-    for key in ["targetname", "pattern", "parentname"] {
-        if entity
-            .properties
-            .unique(key)?
-            .is_some_and(|value| !value.is_empty())
-        {
-            return Err(format!(
-                "Unshadowed preview excludes light {key}; only unnamed constant lights are supported"
-            ));
-        }
-    }
-    for key in ["style", "defaultstyle"] {
-        let raw = entity
-            .properties
-            .unique(key)?
-            .map(str::trim)
-            .filter(|raw| !raw.is_empty())
-            .unwrap_or("0");
-        if raw.parse::<u8>() != Ok(0) {
-            return Err(format!(
-                "Unshadowed preview requires {key} 0; animation and switchable lights are excluded"
-            ));
-        }
-    }
-    let flags = map_core::light::spawnflags(&entity.properties.0)?;
-    if flags & 1 != 0 {
-        return Err("Unshadowed preview excludes Initially dark lights".into());
-    }
+fn validate_source(entity: &Entity, is_sun: bool) -> Result<(), String> {
     if !entity.solids.is_empty() {
-        return Err(
-            "Unshadowed preview requires point light entities without brush geometry".into(),
-        );
+        return Err("Lighting preview requires point entities without brush geometry".into());
+    }
+    entity.properties.unique("classname")?;
+    entity.properties.unique("origin")?;
+    if entity
+        .properties
+        .unique("parentname")?
+        .is_some_and(|name| !name.is_empty())
+    {
+        return Err("Lighting preview excludes parented lights".into());
+    }
+    if is_sun {
+        for key in ["style", "defaultstyle"] {
+            let raw = entity
+                .properties
+                .unique(key)?
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty())
+                .unwrap_or("0");
+            if raw.parse::<u8>() != Ok(0) {
+                return Err(format!("Sun preview requires {key} 0"));
+            }
+        }
+        if map_core::light::spawnflags(&entity.properties.0)? & 1 != 0 {
+            return Err("Sun preview excludes Initially dark lights".into());
+        }
     }
     Ok(())
 }
@@ -172,6 +167,14 @@ pub(super) fn prepare(
         .map(|(entity, _)| entity)
         .chain(references.visible_brush_targets())
         .collect::<Vec<_>>();
+    let mut styles = match Styles::from_entities(&visible_entities) {
+        Ok(styles) => styles,
+        Err(error) => {
+            preview.report.active = false;
+            preview.report.unavailable = Some(error);
+            return preview;
+        }
+    };
     let targets =
         map_core::light::scene_targets(&visible_entities, |name| session.is_origin_material(name));
     let mut valid = 0;
@@ -190,7 +193,7 @@ pub(super) fn prepare(
         let owner = child.map_or(entity.id, |source| source.owner);
         let result = if !["light", "light_spot", "light_environment"].contains(&class.as_str()) {
             Err(format!(
-                "Unshadowed preview does not support {class}; ambient and dynamic lights are excluded"
+                "Lighting preview does not support {class}; ambient and dynamic lights are excluded"
             ))
         } else if let Some((key, value)) = entity.properties.iter().find(|(key, value)| {
             compiler::instances::entity_parameter(classname, key, value).is_some()
@@ -201,8 +204,8 @@ pub(super) fn prepare(
         } else if is_sun && suns > MAX_SUNS {
             Err("Conflicting visible light_environment sources; every sun is excluded until only one remains visible".into())
         } else {
-            constant(entity).and_then(|()| {
-                let source = compiler::map::MapEntity {
+            validate_source(entity, is_sun).and_then(|()| {
+                let mut source = compiler::map::MapEntity {
                     id: entity.id,
                     classname: class.clone(),
                     properties: entity.properties.0.clone(),
@@ -214,8 +217,9 @@ pub(super) fn prepare(
                         Sun::from_entity_kind(&source, &targets, kind, view.lighting_sky_ambient);
                     light
                         .and_then(Sun::preview_parameters)
-                        .map(|parameters| (pack_sun(parameters), parameters.contribution_bound))
+                        .map(|parameters| (pack_sun(parameters), 0, parameters.contribution_bound))
                 } else {
+                    styles.prepare(&mut source, &mut preview.patterns)?;
                     PointLight::from_entity_kind(&source, -1, kind)
                         .and_then(|light| {
                             if class == "light_spot" {
@@ -224,18 +228,25 @@ pub(super) fn prepare(
                                 Ok(light)
                             }
                         })
-                        .and_then(|light| light.preview_parameters())
-                        .map(|parameters| (pack(parameters), parameters.contribution_bound))
+                        .and_then(|light| light.preview_parameters(&preview.patterns))
+                        .map(|parameters| {
+                            (
+                                pack(parameters),
+                                parameters.style,
+                                parameters.contribution_bound,
+                            )
+                        })
                 }
             })
         };
         match result {
-            Ok((light, contribution_bound)) => {
+            Ok((light, style, contribution_bound)) => {
                 valid += 1;
                 preview.report.admitted_suns += usize::from(is_sun);
                 headroom += contribution_bound;
                 if preview.lights.len() < MAX_LIGHTS {
                     preview.lights.push(light);
+                    preview.style_ids.push(style);
                     preview.report.admitted_entities.push(owner);
                 }
             }
@@ -260,6 +271,7 @@ pub(super) fn prepare(
             "Summed light radiance exceeds editor preview headroom; no lights were selected".into()
         });
         preview.lights.clear();
+        preview.style_ids.clear();
         preview.report.admitted_entities.clear();
         preview.report.excluded_lights += valid;
         preview.report.excluded_suns += preview.report.admitted_suns;
@@ -304,6 +316,7 @@ impl Session {
     ) -> serde_json::Value {
         serde_json::json!({
             "enabled":view.lighting_preview, "channel":view.lighting_channel.name(), "sky_ambient":view.lighting_sky_ambient, "quality":view.lighting_quality.name(), "exposure_ev":view.lighting_exposure_ev,
+            "style_time_seconds":view.material_animation_time,
             "requested_channel":view.lighting_channel.name(),"effective_channel":report.active.then_some(view.lighting_channel.name()),
             "requested_exposure_ev":view.lighting_exposure_ev,"effective_exposure_ev":display.as_ref().ok().map(|display|display.effective_exposure_ev(view.lighting_exposure_ev)),
             "hdr_active":display.as_ref().is_ok_and(|display|display.active),"exposure_owner":display.as_ref().ok().map(|display|if display.active {display.exposure_owner()}else{"authored_lighting"}),

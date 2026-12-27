@@ -5,7 +5,7 @@
 Edit VMF maps with native game assets. Build playable BSPs with integrated visibility, lighting and engine physics.
 Humans and AI agents share the same editing operations, previews and Undo history.
 
-[![Estimated implementation: 98.50% across 107 equally weighted capability groups](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
+[![107 of 107 capability groups complete within scope (100%)](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
 
 ![A HammeRR courtyard running in Counter-Strike: Source](docs/images/showcase-native-pool.png)
 
@@ -178,8 +178,8 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 
 | [Lighting preview](docs/lighting-preview.md) | [Baked lighting](docs/compile-and-play.md#lighting) |
 | --- | --- |
-| ![HDR authored lighting on brick and concrete](docs/images/authored-lighting-hdr.png) | ![Red and blue translucent terrain casts colored baked shadows](docs/images/texture-shadows-colored.png) |
-| Inspect unshadowed LDR/HDR point, spot and sun lighting. | Bake LDR/HDR, colored shadows, emission and brush/prop bounces. |
+| ![A crate and pillar cast shadows beside a green doorway](docs/images/lighting-shadows.png) | ![Red and blue translucent terrain casts colored baked shadows](docs/images/texture-shadows-colored.png) |
+| Preview shadows and light patterns, then render the view in CS:S. | Bake LDR/HDR, colored shadows, emission and brush/prop bounces. |
 
 | [Compiled terrain](docs/terrain.md#compile-split-borders) | [Baked surfaces](docs/baked-surfaces.md) |
 | --- | --- |

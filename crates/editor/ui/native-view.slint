@@ -1,0 +1,77 @@
+import { Button, ScrollView } from "widgets.slint";
+import { MutedText, Theme } from "kit.slint";
+
+export component NativeViewWindow inherits Window {
+    preferred-width: 1282px + 2 * Theme.space-xl;
+    preferred-height: 860px;
+    min-width: 460px;
+    min-height: 300px;
+    default-font-size: Theme.font;
+    background: Theme.panel;
+    title: "Render in CS:S - HammeRR";
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <bool> busy;
+    in property <string> error;
+    in property <string> status;
+    callback render-view();
+    callback release-render();
+    callback close-dialog();
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.close-dialog(); accept } else { reject }
+        }
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space-lg;
+            Text { text: "Render in CS:S"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            MutedText { text: "Use the active Perspective camera and the latest compile. Choose LDR or HDR in Overlays → Lighting → Channel."; }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: Theme.border;
+                if root.has-picture: Image {
+                    x: 1px; y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    image-fit: contain;
+                    source: root.picture;
+                    accessible-role: image;
+                    accessible-label: "Rendered CS:S view";
+                }
+                if !root.has-picture && root.error == "": Text {
+                    width: parent.width - 2 * Theme.space-lg;
+                    height: 100%;
+                    x: Theme.space-lg;
+                    text: root.busy ? "Rendering in CS:S…\nClose this window to cancel." : "Render opens an isolated CS:S client to capture a 1280 × 720 image.";
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.error != "": ScrollView {
+                    x: Theme.space-lg; y: Theme.space-lg;
+                    width: parent.width - 2 * Theme.space-lg;
+                    height: parent.height - 2 * Theme.space-lg;
+                    content-width: self.width;
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-right: Theme.space-lg;
+                        Text { text: root.error; color: Theme.warning; wrap: word-wrap; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
+                if root.status != "": Text { text: root.status; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Render"; enabled: !root.busy; primary: true; clicked => { root.render-view(); } }
+            }
+        }
+    }
+}

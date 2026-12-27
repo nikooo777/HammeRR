@@ -2724,6 +2724,7 @@ export component AppWindow inherits Window {
     callback save-map-as();
     callback compile-map();
     callback run-map();
+    callback native-view();
     callback game-log();
     callback stop-game();
     callback undo();
@@ -3272,6 +3273,7 @@ export component AppWindow inherits Window {
         { id: "design-context", title: "Design context…", group: "Map", enabled: true },
         { id: "compile", title: "Compile", group: "Build", enabled: !root.compiling && !root.launching, needs: "A build is running" },
         { id: "run-map", title: "Run map", group: "Build", enabled: !root.compiling && !root.launching && !root.game-running, needs: "A build or map is running" },
+        { id: "native-view", title: "Render in CS:S…", group: "Build", enabled: true },
         { id: "stop-map", title: "Stop map", group: "Build", enabled: root.game-running, needs: "The map is not running" },
         { id: "cancel-build", title: "Cancel build", group: "Build", enabled: root.compiling && root.compile-cancellable, needs: "No build is running" },
         { id: "build-settings", title: "Build settings…", group: "Build", enabled: true },
@@ -3497,6 +3499,7 @@ export component AppWindow inherits Window {
         else if id == "design-context" { root.design-context(); }
         else if id == "compile" { root.compile-map(); }
         else if id == "run-map" { root.run-map(); }
+        else if id == "native-view" { root.native-view(); }
         else if id == "stop-map" { root.stop-game(); }
         else if id == "cancel-build" { root.cancel-build(); }
         else if id == "build-settings" { root.build-status(false); }
@@ -3601,7 +3604,7 @@ export component AppWindow inherits Window {
             MenuItem { title: root.with-keys("Selection outlines", root.keys.selection-outlines); checkable: true; checked <=> root.selection-outlines; activated => { root.options-changed(); } }
             Menu {
                 title: "Previews";
-                MenuItem { title: "Map lights, no shadows"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
+                MenuItem { title: "Map lights"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
                 MenuItem { title: "3D sky preview…"; activated => { root.sky3d-preview(); } }
                 MenuItem { title: "Fog preview…"; activated => { root.fog-preview(); } }
                 MenuItem { title: "Rope preview…"; activated => { root.inspect-rope-preview(); } }
@@ -3724,6 +3727,7 @@ export component AppWindow inherits Window {
             title: "Build";
             MenuItem { title: root.compiling ? "Compiling…" : "Compile"; enabled: !root.compiling && !root.launching; activated => { root.compile-map(); } }
             MenuItem { title: root.launching ? "Launching…" : "Run map"; enabled: !root.compiling && !root.launching && !root.game-running; activated => { root.run-map(); } }
+            MenuItem { title: "Render in CS:S…"; activated => { root.native-view(); } }
             MenuItem { title: "Stop map"; enabled: root.game-running; activated => { root.stop-game(); } }
             MenuItem { title: "Cancel build"; enabled: root.compiling && root.compile-cancellable; activated => { root.cancel-build(); } }
             MenuSeparator { }
@@ -4449,7 +4453,7 @@ export component AppWindow inherits Window {
                                             SectionHeader { text: "LIGHTING"; expanded <=> root.overlay-lighting-open; }
                                             if root.overlay-lighting-open: VerticalLayout {
                                                 spacing: 2px;
-                                                OverlaySwitch { text: "Map lights, no shadows"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Map lights"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
                                                 FieldRow {
                                                     label: "Channel";
                                                     ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel; selected => { root.options-changed(); } }
@@ -4464,7 +4468,8 @@ export component AppWindow inherits Window {
                                                     LineEdit { text <=> root.lighting-exposure-ev; enabled: root.legacy-exposure-enabled; input-type: decimal; placeholder-text: "−8 to 8"; accepted => { root.options-changed(); } }
                                                 }
                                                 if root.lighting-preview && root.scene-exposure-context != "": OverlayNote { text: root.scene-exposure-context; }
-                                                if root.lighting-preview: OverlayNote { text: root.lighting-status + " · no shadows or bounce"; }
+                                                if root.lighting-preview: OverlayNote { text: root.lighting-quality == 0 ? "Fast skips shadows and bounce. Light patterns use Material time." : "Detail includes shadows and bounce. Light patterns use Material time."; }
+                                                if root.lighting-preview && root.lighting-status != "": OverlayNote { text: root.lighting-status; }
                                                 if root.lighting-error != "": OverlayNote { text: root.lighting-error; text-color: Theme.warning; }
                                             }
                                             SectionHeader { text: "ENVIRONMENT"; expanded <=> root.overlay-environment-open; }

@@ -17,25 +17,6 @@ const ANIMATED_BASE: u32 = 256u;
 const FULL_FACING_MODEL: u32 = 1024u;
 const VERTICAL_FACING_MODEL: u32 = 2048u;
 
-// x: alpha test, y: two-layer blend, z: translucent, w: untextured.
-struct MaterialParams {
-    flags: vec4<f32>,
-    helper: vec4<f32>,
-    normal_transform: vec4<f32>,
-    emission: vec4<f32>,
-    base_uv_transform: array<vec4<f32>, 2>,
-    phong_fresnel_boost: vec4<f32>,
-    phong_exponent: f32,
-    detail_tint_factor: vec4<f32>,
-    detail_scale: f32,
-    ssbump: f32,
-    environment: vec4<f32>,
-}
-
-@group(1) @binding(0) var base_texture: texture_2d<f32>;
-@group(1) @binding(1) var blend_texture: texture_2d<f32>;
-@group(1) @binding(2) var texture_sampler: sampler;
-@group(1) @binding(3) var<uniform> material: MaterialParams;
 @group(1) @binding(4) var normal_texture: texture_2d<f32>;
 @group(1) @binding(5) var second_normal_texture: texture_2d<f32>;
 @group(1) @binding(7) var environment_cube: texture_cube<f32>;
@@ -77,8 +58,66 @@ struct AuthoredLighting {
     specular: vec3<f32>,
 }
 
+const RAY_BIAS: f32 = 0.03125;
+const SCENE_RAY: f32 = 65536.0;
+
+@group(0) @binding(2) var<storage, read> shadow_tree: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> indirect: array<vec4<f32>>;
+
+struct Intersection {
+    distance: f32,
+    triangle: u32,
+}
+
+fn trace(origin: vec3<f32>, direction: vec3<f32>, limit: f32, any_hit: bool) -> Intersection {
+    var hit = Intersection(limit, 0u);
+    let inverse = select(vec3<f32>(-1.0), vec3<f32>(1.0), direction >= vec3<f32>(0.0))
+        / max(abs(direction), vec3<f32>(1e-12));
+    let end = u32(shadow_tree[0].w);
+    var index = 0u;
+    while index < end {
+        let low = shadow_tree[index];
+        let high = shadow_tree[index + 1u];
+        let first = (low.xyz - vec3<f32>(0.002) - origin) * inverse;
+        let last = (high.xyz + vec3<f32>(0.002) - origin) * inverse;
+        let a = min(first, last);
+        let b = max(first, last);
+        if max(max(a.x, a.y), max(a.z, 0.0)) > min(min(b.x, b.y), min(b.z, hit.distance)) {
+            index = u32(low.w);
+            continue;
+        }
+        index += 2u;
+        for (var i = 0u; i < u32(high.w); i += 1u) {
+            let triangle = index;
+            index += 3u;
+            let ab = shadow_tree[triangle + 1u].xyz;
+            let ac = shadow_tree[triangle + 2u].xyz;
+            let p = cross(direction, ac);
+            let det = dot(ab, p);
+            if abs(det) < 1e-10 { continue; }
+            let offset = origin - shadow_tree[triangle].xyz;
+            let u = dot(offset, p) / det;
+            if u < -1e-6 || u > 1.000001 { continue; }
+            let q = cross(offset, ab);
+            let v = dot(direction, q) / det;
+            if v < -1e-6 || u + v > 1.000001 { continue; }
+            let distance = dot(ac, q) / det;
+            if distance > 0.001 && distance < hit.distance {
+                hit = Intersection(distance, triangle);
+                if any_hit { return hit; }
+            }
+        }
+    }
+    return hit;
+}
+
+fn sees_sky(hit: Intersection) -> bool {
+    return hit.triangle != 0u && shadow_tree[hit.triangle].w < 0.0;
+}
+
 fn authored_lighting(
     position: vec3<f32>, normal: vec3<f32>, reflection: vec3<f32>, exponent: f32,
+    origin: vec3<f32>, shadowed: bool,
 ) -> AuthoredLighting {
     var total = AuthoredLighting(vec3<f32>(0.0), vec3<f32>(0.0));
     for (var index = 0u; index < min(u32(globals.lighting_settings.x), 32u); index += 1u) {
@@ -89,7 +128,11 @@ fn authored_lighting(
         if light.coefficients_spot.w == SUN_KIND {
             direction = normalize(light.direction_inner.xyz);
             weight = clamp(dot(normal, direction), 0.0, 1.0);
-            ambient = light.origin_radius.xyz;
+            if shadowed {
+                if weight == 0.0 || !sees_sky(trace(origin, direction, SCENE_RAY, false)) { continue; }
+            } else {
+                ambient = light.origin_radius.xyz;
+            }
         } else {
             let offset = light.origin_radius.xyz - position;
             let scale = max(max(abs(offset.x), abs(offset.y)), abs(offset.z));
@@ -125,6 +168,11 @@ fn authored_lighting(
                 }
             }
             weight = clamp(dot(normal, direction), 0.0, 1.0) * cone * fade / divisor;
+            if shadowed && weight > 0.0 {
+                let to_light = light.origin_radius.xyz - origin;
+                let range = length(to_light);
+                if range > RAY_BIAS && trace(origin, to_light / range, range, true).triangle != 0u { continue; }
+            }
         }
         let direct = light.intensity_cap.xyz * weight;
         total.diffuse += direct + ambient;
@@ -134,6 +182,66 @@ fn authored_lighting(
         }
     }
     return total;
+}
+
+struct IndirectSample {
+    position: vec4<f32>,
+    normal: vec4<f32>,
+}
+@group(0) @binding(4) var<storage, read> samples: array<IndirectSample>;
+@group(0) @binding(5) var<storage, read_write> irradiance: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn sample_indirect(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x >= arrayLength(&samples) { return; }
+    let sample = samples[id.x];
+    let normal = sample.normal.xyz;
+    let origin = sample.position.xyz + normal * RAY_BIAS;
+    let axis = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(normal.z) > 0.99);
+    let u = normalize(cross(axis, normal));
+    let v = cross(normal, u);
+    var ambient = vec3<f32>(0.0);
+    for (var i = 0u; i < u32(globals.lighting_settings.x); i += 1u) {
+        if globals.lighting_lights[i].coefficients_spot.w == SUN_KIND {
+            ambient = globals.lighting_lights[i].origin_radius.xyz;
+        }
+    }
+    var total = vec3<f32>(0.0);
+    for (var i = 0u; i < 16u; i += 1u) {
+        let radius2 = (f32(i) + 0.5) / 16.0;
+        let angle = f32(i) * 2.39996323;
+        let ray = (u * cos(angle) + v * sin(angle)) * sqrt(radius2) + normal * sqrt(1.0 - radius2);
+        let hit = trace(origin, ray, SCENE_RAY, false);
+        if hit.triangle == 0u { continue; }
+        if sees_sky(hit) {
+            total += ambient;
+            continue;
+        }
+        let a = shadow_tree[hit.triangle];
+        let ab = shadow_tree[hit.triangle + 1u];
+        let ac = shadow_tree[hit.triangle + 2u];
+        let reflectivity = vec3<f32>(a.w, ab.w, ac.w);
+        let facing = normalize(cross(ab.xyz, ac.xyz));
+        if dot(facing, ray) >= 0.0 || all(reflectivity == vec3<f32>(0.0)) { continue; }
+        let point = origin + ray * hit.distance;
+        total += reflectivity * authored_lighting(point, facing, vec3<f32>(0.0), 0.0, point + facing * RAY_BIAS, true).diffuse;
+    }
+    let dimensions = sample.position.w + sample.normal.w * 2048.0;
+    irradiance[id.x] = vec4<f32>(total / 16.0, dimensions);
+}
+
+fn indirect_at(in: VertexOut) -> vec3<f32> {
+    if globals.lighting_settings.x == 0.0 || in.baked_irradiance.z < 0.0 { return in.authored_irradiance; }
+    let start = u32(round(in.baked_irradiance.z)) - 1u;
+    let dimensions = u32(indirect[start].w);
+    let size = vec2<u32>(dimensions % 2048u, dimensions / 2048u);
+    let uv = clamp(in.baked_irradiance.xy, vec2<f32>(0.0), vec2<f32>(size - vec2<u32>(1u)));
+    let cell = min(vec2<u32>(uv), size - vec2<u32>(2u));
+    let blend = uv - vec2<f32>(cell);
+    let lo = start + cell.x + cell.y * size.x;
+    let hi = lo + size.x;
+    return mix(mix(indirect[lo].rgb, indirect[lo + 1u].rgb, blend.x),
+               mix(indirect[hi].rgb, indirect[hi + 1u].rgb, blend.x), blend.y);
 }
 
 fn view_direction(position: vec3<f32>) -> vec3<f32> {
@@ -158,19 +266,21 @@ fn environment_reflection(position: vec3<f32>, surface_normal: vec3<f32>, params
     return select(vec3<f32>(0.0), sampled * params.rgb * fresnel, enabled);
 }
 
-fn authored_radiance(position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, phong_mask: f32) -> vec3<f32> {
+fn authored_radiance(in: VertexOut, normal: vec3<f32>, albedo: vec3<f32>, phong_mask: f32, origin: vec3<f32>) -> vec3<f32> {
+    let position = in.world_position;
+    let bounce = indirect_at(in);
     let ranges = material.phong_fresnel_boost;
     if phong_mask == 0.0 || ranges.w == 0.0 {
-        return albedo * authored_lighting(position, normal, vec3<f32>(0.0), 0.0).diffuse;
+        return albedo * (authored_lighting(position, normal, vec3<f32>(0.0), 0.0, origin, true).diffuse + bounce);
     }
     let eye = view_direction(position);
     let ndotv = dot(normal, eye);
     let reflection = 2.0 * normal * ndotv - eye;
-    let lighting = authored_lighting(position, normal, reflection, material.phong_exponent);
+    let lighting = authored_lighting(position, normal, reflection, material.phong_exponent, origin, true);
     let edge = clamp(1.0 - ndotv, 0.0, 1.0);
     let q = edge * edge - 0.5;
     let fresnel = ranges.y + q * select(ranges.x, ranges.z, q >= 0.0);
-    return albedo * lighting.diffuse + lighting.specular * (phong_mask * ranges.w * fresnel);
+    return albedo * (lighting.diffuse + bounce) + lighting.specular * (phong_mask * ranges.w * fresnel);
 }
 
 fn bump_basis(normal: vec3<f32>, tangent: vec3<f32>, bitangent: vec3<f32>) -> mat3x3<f32> {
@@ -239,8 +349,12 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
         out.model_bitangent = normalize(cross(normal, tangent.xyz) * tangent.w);
     }
     out.authored_irradiance = vec3<f32>(0.0);
-    if globals.lighting_settings.z > 0.5 && globals.lighting_settings.y < 0.5 && v.lighting_receiver == 1u {
-        out.authored_irradiance = authored_lighting(position, normalize(normal), vec3<f32>(0.0), 0.0).diffuse;
+    if globals.lighting_settings.z > 0.5 && v.lighting_receiver == 1u {
+        if globals.lighting_settings.y < 0.5 {
+            out.authored_irradiance = authored_lighting(position, normalize(normal), vec3<f32>(0.0), 0.0, position, false).diffuse;
+        } else if v.baked_irradiance.z < 0.0 {
+            out.authored_irradiance = indirect[u32(v.baked_irradiance.x)].rgb;
+        }
     }
     return out;
 }
@@ -286,6 +400,7 @@ fn shade_main(in: VertexOut) -> vec4<f32> {
     let reflected = environment_reflection(in.world_position, in.normal, material.environment, (in.texture_flags & ENVIRONMENT_LAYER) != 0u);
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
+    let geometric = cross(dpdx(in.world_position), dpdy(in.world_position));
     let grid_width = max(fwidth(in.lightmap.xy), vec2<f32>(0.00001));
     let surface_overlay = surface_diagnostic(in, grid_width);
     if surface_overlay.a > 0.0 { return surface_overlay; }
@@ -366,12 +481,7 @@ fn shade_main(in: VertexOut) -> vec4<f32> {
     let capturing_water = globals.water_capture.y != 0.0;
     var albedo = texel.rgb * select(in.color.rgb, vec3<f32>(1.0), capturing_water);
     if (in.texture_flags & DETAIL_LAYER) != 0u {
-        let scale = material.detail_scale;
-        let detail_rgb = textureSampleGrad(
-            blend_texture, texture_sampler, in.uv * scale, uv_dx * scale, uv_dy * scale,
-        ).rgb;
-        let tinted_detail = detail_rgb * material.detail_tint_factor.rgb;
-        albedo *= vec3<f32>(1.0) + (2.0 * tinted_detail - vec3<f32>(1.0)) * material.detail_tint_factor.a;
+        albedo *= detail_gain(in.uv, uv_dx, uv_dy);
     }
     let masked_emission = material.emission.w > 1.5;
     let model_surface = (in.texture_flags & MODEL_SURFACE) != 0u;
@@ -383,7 +493,11 @@ fn shade_main(in: VertexOut) -> vec4<f32> {
     if globals.lighting_settings.z > 0.5 && in.lighting_receiver == 1u {
         var radiance = albedo * in.authored_irradiance;
         if globals.lighting_settings.y > 0.5 {
-            radiance = authored_radiance(in.world_position, shading_normal, albedo, phong_mask);
+            var offset = n;
+            if dot(geometric, geometric) > 0.0 {
+                offset = normalize(select(geometric, -geometric, dot(geometric, n) < 0.0));
+            }
+            radiance = authored_radiance(in, shading_normal, albedo, phong_mask, in.world_position + RAY_BIAS * offset);
         }
         if emission { radiance = mix(radiance, emitted, emission_weight); }
         radiance *= globals.lighting_settings.w;

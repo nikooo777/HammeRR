@@ -48,7 +48,7 @@ comments are accepted. Duplicate material/channel assignments reject.
 
 1. Apply a supported material with `$selfillum 1`, such as `props/plasticexitsign001a`.
 2. Choose **Textured** in the viewport header.
-3. Open **Overlays** and enable **Map lights, no shadows** to check the surface under authored lights.
+3. Open **Overlays** and enable **Map lights** to check the surface under authored lights.
 
 Plain opaque `LightmappedGeneric` and `VertexLitGeneric` materials use their
 base texture alpha as the glow mask and accept `$selfillumtint` as `[0–1]`

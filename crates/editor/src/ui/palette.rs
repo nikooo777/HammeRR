@@ -88,6 +88,7 @@ fn search_terms(id: &str) -> &'static str {
         "pointfile" => "leak",
         "leak-path" => "pointfile",
         "run-map" => "play test launch game",
+        "native-view" => "camera perspective native game screenshot capture png lighting skybox",
         "compile" => "bsp vbsp vvis vrad",
         "build-settings" => "compile options quality",
         "compiled-visibility" => "pvs vis portals leaf",

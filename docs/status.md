@@ -3,7 +3,7 @@
 # Status
 
 HammeRR supports brush-map authoring through the editor and MCP.
-The integrated compiler is experimental. Editing, file operations, rendering, BSP publication and game launching support Linux and Windows. Engine physics, native reflection capture and headless stdio MCP require Linux. Sign in to Steam before you capture reflections.
+The integrated compiler is experimental. Editing, file operations, rendering, BSP publication and game launching support Linux and Windows. Engine physics, native rendering, reflection capture and headless stdio MCP require Linux. Sign in to Steam for native rendering and reflection capture.
 
 Release tags use `vYYYY.M.PATCH`, such as `v2026.11.0`. The patch counter starts at zero each month.
 Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksums and a complete commit changelog. Windows executables use timestamped, self-signed signatures; Windows trust warnings can remain. See [download instructions](getting-started.md#download-a-build).
@@ -22,15 +22,13 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 98.50% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![107 of 107 capability groups complete within scope (100%)](images/roadmap-progress.svg)
 
-The bar averages the [per-group implementation estimates](progress.csv).
-Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
-Scores reflect supported workflows and open gaps. Amber counts only the implemented part of partial groups; grey is unfinished scope.
+All 107 groups meet their documented scope. The compiler remains experimental.
+The bar measures feature coverage. It does not measure reliability or game parity.
 
-Three groups use fixed workflow counts. Each complete workflow contributes
-1 / total workflows to its group. Open workflows contribute zero.
-Other partial-group scores remain estimates.
+Each [group](progress.csv) has the same weight. A group with 1 of 20 workflows
+complete contributes 5% of that group's weight. Three groups have fixed checklists.
 
 | Group | Complete | Total | Implemented |
 | --- | ---: | ---: | ---: |
@@ -121,7 +119,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Components](components.md) | Move, rotate, scale, weld, split and ridges; free face cuts with interior endpoints and crossings, saved triangle plans, explicit piece UV axes, convex materialization and supported cubemap/order remapping. | Terrain cuts, holes, nonmanifold topology and other face-binding remaps. |
 | [Materials](textures.md) | Grouped browsing with search after typing pauses, prefix/regex and resolved-shader filters, actual second blend-image inspection, plain self-illumination, winning-source filters, maps-path exclusion, favorites, mapping, relative face rotation, [random texture offsets](textures.md#vary-texture-offsets), painting, wrapping, replacement, saved named atlas regions, automatic face-island packing, padded image fitting with coplanar continuity, face lighting, [animated texture playback](textures.md#preview-animated-base-textures), checked native texture mip chains and located projection errors. | Full native shader preview. |
 | [Normal maps](normal-maps.md) | Flat brushes, curved world/detail terrain with painted blends, and supported static or reference-pose models. | Special encodings and unsupported material effects. |
-| [Lighting preview](lighting-preview.md) | Unshadowed LDR/HDR point, spot, sun and optional constant sky ambient on supported opaque brush, terrain and model surfaces. | Baked emission, shadows, sky visibility, bounce, styles, native exposure adaptation and brightness match. |
+| [Lighting preview](lighting-preview.md) | LDR/HDR, light patterns, hard shadows, sky visibility and one diffuse bounce. [Render in CS:S](lighting-preview.md#render-in-css) shows the compiled result. | Fast skips shadows. Live lighting uses manual exposure. The private client requires Linux and Steam. |
 | [HDR scene display](fog.md#use-hdr-scene-display) | One manual scene exposure for enabled lighting, sky and fog, with linear fog and translucency before the editor's Reinhard display curve. Shared UI/MCP settings and temporary render overrides. | Perspective Textured panes only; other panes retain component exposures. Missing content, excessive radiance and GPU limits report errors. No native adaptation or pixel parity. |
 | [Color correction](color-correction.md) | One explicit Source RGB8 `.raw` LUT, shared enable/weight controls and complete viewport display-color preview. | Native HDR, tone mapping, entities/volumes and multiple-LUT composition. |
 | [Terrain](terrain.md) | Native grid-attached UVs, creation, exact XYZ/Z vertex batches, height CSV import, sculpting, blending, masks, handles, resizing, sewing and subdivision through coherent full/full and whole/half chains with checked work limits. Carve openings or remove selected triangles through native patches, with shared Preview/Apply/Cancel and Undo. | Triangle removal retiles whole retained cells within 128 patches; small holes in larger grids can exceed the limit. General fractional joins. |
@@ -133,7 +131,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Magnetic movement](placement.md#magnetic-translation) | Pointer Move capture to visible brush, terrain and model vertices; individual child-brush support. | Explicit flat-brush source corner; bounded world-unit radius and first-visible target. |
 | [Point-entity gallery](entity-gallery.md) | Paged FGD point classes, actual helper/icon/model examples and reviewed bulk placement with one Undo step. | 1–32 distinct loaded classes per preview; static/reference-pose visual support and mounted asset limits. |
 | [Models](models.md) | Source filters, mesh, skin and bodygroup choices, reference poses, [single poses and weighted skeletal playback](models.md#play-a-model-animation), bone masks, named pose controls, fixed and timed blends, [sequence changes](models.md#preview-a-sequence-change), snap sequences, automatic aim layers, Default Animation, scale, tint, [opacity, timed FX, Distort, Hologram and Explode](models.md#sample-render-fx), [attachment placement and parenting](models.md#place-or-parent-a-child), including mounted model attachments. | Model warps need one rigid root. Overlapping fades, procedural animation outside manual ragdoll poses, live pose controllers and child-prop motion. |
-| [Resource previews](sprite-guides.md) | Sprite spawn visibility, [frame playback](sprite-guides.md#play-an-animated-sprite), [glow occlusion](sprite-guides.md#preview-a-glow), tint, opacity, additive blending, timed FX and HDR scale, [rope placement between surfaces and fixed models, playback, static textures, fixed anchors, world contact and pose-aware bounds](ropes.md), [world fog with radial distance, directional colors, an explicit official-map initial rule, fixed point-parent angles, mixed controller inputs and interrupted player switches, explicit authored fog-trigger touches, prepared underwater context and recorded radial setup history](fog.md), and [LDR/HDR backgrounds and 3D skies with independent static camera fog, whole terrain patches, fixed static props, flat alpha surfaces and guarded consumed asset sources](sky.md). | Complete native effects; runtime sky-camera history, automatic native render-pass history, automatic volume selection, camera/physics trigger contacts, general game I/O and live game-map context. |
+| [Resource previews](sprite-guides.md) | Sprite spawn visibility, [frame playback](sprite-guides.md#play-an-animated-sprite), [glow occlusion](sprite-guides.md#preview-a-glow), tint, opacity, additive blending, timed FX and HDR scale, [rope placement between surfaces and fixed models, playback, static textures, fixed anchors, world contact and pose-aware bounds](ropes.md), [world fog with radial distance, directional colors, an explicit official-map initial rule, fixed point-parent angles, mixed controller inputs and interrupted player switches, explicit authored fog-trigger touches, prepared underwater context and recorded radial setup history](fog.md), and [LDR/HDR skies and 3D sky regions with camera fog, saved instances, clipped terrain and props, blends and alpha materials](sky.md). | Use the [compiled game view](lighting-preview.md#render-in-css) for native sky visibility, water, animation and LOD. The live preview does not replay game inputs. |
 | [Particles](particles.md) | Mounted and packaged map manifests, water, fire, dust, two-track smoke, bubbles, impact droplets and embers. Includes timed branches, animated attachment chains, rotators and trains. Compiled tint uses map-start styles, settled dynamic lights and regular terrain shadows. | Broader operators and sheets, gameplay light changes and rays that can hit unsupported terrain. |
 | [Sounds](sounds.md) | File/script browsing, short audition and atomic multi-entity assignment with source guards, common-field selection and explicit diagnostics. | Game mixing, soundscapes and sentence synthesis. |
 | [Organization](layers.md) | Groups, native layers, automatic kind/class categories, current exclusions, map-local saved query profiles, prefabs, notes and saved views. | Prefab assets stay external. |

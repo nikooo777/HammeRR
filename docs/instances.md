@@ -21,7 +21,7 @@ assets and blocked team spawns before compilation.
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
 | [World water and slime](water.md#set-current-and-damping) | Brush overrides stay with the pool. Unset fields use the parent map's world settings. Current uses world axes even when you rotate the instance. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
-| Point, spot and sun lights | Checked static or supported built-in appearance settings. |
+| Point, spot and sun lights | Point and spot lights support patterns and named groups. Use Normal for the sun. |
 | [Sprites](instance-contents.md#show-child-sprites) | `env_sprite` points with local links. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |
 | Spotlight targets | Named `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
 | [Runtime props](#runtime-props-per-reference) | Dynamic and physics props with a model, an initial pose and an optional scoped name. |
@@ -448,7 +448,7 @@ hyphens. Use one part for **Fix Up Name**. Final names must fit 127 bytes.
 ## Aim a child spotlight
 
 1. Open the child and click **Place entity**. Create `info_target` and set **Name** to `aim`.
-2. Select an unnamed `light_spot`. Set **Entity to point at** to `aim` and retain valid **Pitch**, cone and light values.
+2. Select a `light_spot`. Set **Entity to point at** to `aim` and retain valid **Pitch**, cone and light values.
 3. Save the child. Set **Entity Name Fix Up** to **Prefix** on each reference.
 4. Refresh **Instance contents…**, then compile the parent.
 

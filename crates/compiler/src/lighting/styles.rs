@@ -10,13 +10,13 @@ use crate::map::{Map, MapEntity};
 use source_formats::vmf::unique_property;
 
 const FIRST_SWITCHABLE: u8 = 32;
-const MAX_SWITCHABLE_GROUPS: usize = 32;
+pub(super) const MAX_SWITCHABLE_GROUPS: usize = 32;
 const MAX_PATTERN_BYTES: usize = 64;
 const MAX_FACE_STYLES: usize = 4;
 pub(super) type SampleColors = [[DVec3; super::bump::MAPS]; MAX_FACE_STYLES];
 
-pub(crate) fn appearance(entity: &MapEntity, key: &str) -> Result<u8, String> {
-    let value = unique_property(&entity.properties, key)?
+pub(crate) fn appearance(properties: &[(String, String)], key: &str) -> Result<u8, String> {
+    let value = unique_property(properties, key)?
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("0")
@@ -37,8 +37,13 @@ struct State {
     dark: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct Groups {
+    entries: HashMap<String, (u8, State)>,
+}
+
 pub(crate) fn prepare(map: &mut Map<'_>, control: &Control) -> Result<usize, String> {
-    let mut groups: HashMap<String, (u8, State)> = HashMap::new();
+    let mut groups = Groups::default();
     for entity in &mut map.entities {
         control.checkpoint()?;
         if !entity.classname.eq_ignore_ascii_case("light")
@@ -46,76 +51,86 @@ pub(crate) fn prepare(map: &mut Map<'_>, control: &Control) -> Result<usize, Str
         {
             continue;
         }
-        let result = prepare_entity(entity, &mut groups);
+        let result = groups.prepare_entity(entity);
         if let Err(error) = result {
             return Err(format!("entity:{}: {error}", entity.id));
         }
     }
-    Ok(groups.len())
+    Ok(groups.entries.len())
 }
 
-fn prepare_entity(
-    entity: &mut MapEntity,
-    groups: &mut HashMap<String, (u8, State)>,
-) -> Result<(), String> {
-    let style = appearance(entity, "style")?;
-    let default = appearance(entity, "defaultstyle")?;
-    let pattern = unique_property(&entity.properties, "pattern")?.unwrap_or_default();
-    if pattern.len() > MAX_PATTERN_BYTES || !pattern.bytes().all(|value| value.is_ascii_lowercase())
-    {
-        return Err("Custom Appearance must contain at most 64 lowercase letters a–z".into());
-    }
-    let flags = map_core::light::spawnflags(&entity.properties)?;
-    let Some(name) =
-        unique_property(&entity.properties, "targetname")?.filter(|name| !name.is_empty())
-    else {
-        if !pattern.is_empty() || flags & 1 != 0 {
-            return Err("Custom Appearance and Initially dark need a named light".into());
+impl Groups {
+    pub(super) fn assign(
+        &mut self,
+        properties: &[(String, String)],
+    ) -> Result<Option<(u8, u8)>, String> {
+        let style = appearance(properties, "style")?;
+        let default = appearance(properties, "defaultstyle")?;
+        let pattern = unique_property(properties, "pattern")?.unwrap_or_default();
+        if pattern.len() > MAX_PATTERN_BYTES
+            || !pattern.bytes().all(|value| value.is_ascii_lowercase())
+        {
+            return Err("Custom Appearance must contain at most 64 lowercase letters a–z".into());
         }
-        return Ok(());
-    };
-    let name = name.to_string();
-    let state = State {
-        pattern: pattern.to_string(),
-        appearance: if !pattern.is_empty() {
-            0
-        } else if style != 0 {
-            style
+        let flags = map_core::light::spawnflags(properties)?;
+        let Some(name) = unique_property(properties, "targetname")?.filter(|name| !name.is_empty())
+        else {
+            if !pattern.is_empty() || flags & 1 != 0 {
+                return Err("Custom Appearance and Initially dark need a named light".into());
+            }
+            return Ok(None);
+        };
+        let state = State {
+            pattern: pattern.to_string(),
+            appearance: if !pattern.is_empty() {
+                0
+            } else if style != 0 {
+                style
+            } else {
+                default
+            },
+            dark: flags & 1 != 0,
+        };
+        let assigned = if let Some((assigned, previous)) = self.entries.get(name) {
+            if previous != &state {
+                return Err(format!(
+                    "Lights named {name} must share their initial light pattern and Initially dark"
+                ));
+            }
+            *assigned
         } else {
-            default
-        },
-        dark: flags & 1 != 0,
-    };
-    let assigned = if let Some((assigned, previous)) = groups.get(&name) {
-        if previous != &state {
-            return Err(format!(
-                "Lights named {name} must share their initial light pattern and Initially dark"
-            ));
-        }
-        *assigned
-    } else {
-        if groups.len() == MAX_SWITCHABLE_GROUPS {
-            return Err("Direct LDR supports at most 32 named light groups".into());
-        }
-        let assigned = FIRST_SWITCHABLE + groups.len() as u8;
-        groups.insert(name, (assigned, state));
-        assigned
-    };
-    if style != 0 {
-        entity
-            .properties
-            .retain(|(key, _)| !key.eq_ignore_ascii_case("defaultstyle"));
-        entity
-            .properties
-            .push(("defaultstyle".into(), style.to_string()));
+            if self.entries.len() == MAX_SWITCHABLE_GROUPS {
+                return Err(format!(
+                    "Lighting supports at most {MAX_SWITCHABLE_GROUPS} named light groups"
+                ));
+            }
+            let assigned = FIRST_SWITCHABLE + self.entries.len() as u8;
+            self.entries.insert(name.to_owned(), (assigned, state));
+            assigned
+        };
+        Ok(Some((style, assigned)))
     }
-    entity
-        .properties
-        .retain(|(key, _)| !key.eq_ignore_ascii_case("style"));
-    entity
-        .properties
-        .push(("style".into(), assigned.to_string()));
-    Ok(())
+
+    pub(crate) fn prepare_entity(&mut self, entity: &mut MapEntity) -> Result<(), String> {
+        let Some((style, assigned)) = self.assign(&entity.properties)? else {
+            return Ok(());
+        };
+        if style != 0 {
+            entity
+                .properties
+                .retain(|(key, _)| !key.eq_ignore_ascii_case("defaultstyle"));
+            entity
+                .properties
+                .push(("defaultstyle".into(), style.to_string()));
+        }
+        entity
+            .properties
+            .retain(|(key, _)| !key.eq_ignore_ascii_case("style"));
+        entity
+            .properties
+            .push(("style".into(), assigned.to_string()));
+        Ok(())
+    }
 }
 
 struct Channel {

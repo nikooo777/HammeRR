@@ -7,11 +7,16 @@ use source_formats::bsp::contents;
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Solid, Vmf};
 
-use crate::map::{Map, MapEntity, PreparedWorld, RootSide};
+use crate::brush_model_pose::{Pose, authored_angles, single_field};
+use crate::instances::{PreparedInstances, StaticPropMetadata};
+use crate::map::{
+    BrushCollisionScene, Map, MapEntity, PreparedWorld, RootSide, SpawnFrame, spawn_parent_class,
+};
 use crate::tree::Tree;
 use crate::winding::ON_EPSILON;
 use crate::{Control, Report, faces, portals, tree};
 
+mod clip;
 mod static_props;
 mod terrain;
 
@@ -125,6 +130,7 @@ pub struct Surface {
     pub texture_points: Option<Vec<DVec3>>,
     pub normals: Option<Vec<DVec3>>,
     pub normalized_uvs: Option<Vec<[f32; 2]>>,
+    pub blend_alpha: Option<Vec<f32>>,
     pub source_model: Option<u32>,
     pub flags: i32,
     pub source_sides: Vec<RootSide>,
@@ -246,6 +252,44 @@ pub fn resolve_limited(
     control: &Control,
     limits: Limits,
 ) -> Result<Region, String> {
+    resolve_with_props(
+        vmf,
+        fs,
+        camera_id,
+        include,
+        control,
+        limits,
+        StaticPropMetadata::default(),
+    )
+}
+
+pub fn resolve_instances_controlled(
+    prepared: &PreparedInstances<'_>,
+    fs: &GameFs,
+    camera_id: u32,
+    include: impl Fn(ObjectId) -> bool,
+    control: &Control,
+) -> Result<Region, String> {
+    resolve_with_props(
+        prepared.compilation_vmf()?,
+        fs,
+        camera_id,
+        include,
+        control,
+        Limits::default(),
+        prepared.static_prop_metadata(),
+    )
+}
+
+fn resolve_with_props(
+    vmf: &Vmf,
+    fs: &GameFs,
+    camera_id: u32,
+    include: impl Fn(ObjectId) -> bool,
+    control: &Control,
+    limits: Limits,
+    props: StaticPropMetadata<'_>,
+) -> Result<Region, String> {
     control.checkpoint()?;
     let mut stats = preflight(vmf, limits, control)?;
     let camera = camera(vmf, camera_id)?;
@@ -349,12 +393,8 @@ pub fn resolve_limited(
             )?;
         }
     }
-    let terrain = terrain::admit(terrain_surfaces, &mut admission, &mut stats)?;
-    let terrain_sides = terrain
-        .iter()
-        .map(|patch| patch.source.side)
-        .collect::<BTreeSet<_>>();
-    let mut prop_sources = static_props::Capture::new(fs, control);
+    let terrain_sides = terrain::admit(&terrain_surfaces, &mut admission, &mut stats)?;
+    let mut prop_sources = static_props::Capture::new(fs, control, props.poses);
     admit_original(
         vmf,
         &mut map.materials,
@@ -368,7 +408,6 @@ pub fn resolve_limited(
             .is_some_and(|source| include(source.owner))
     };
     let output = faces::build_region_limited(&map, &tree, &filtered, control, limits.faces)?;
-    stats.surfaces = output.len();
     stats.vertices = output.iter().try_fold(0usize, |total, face| {
         total
             .checked_add(face.winding.0.len())
@@ -401,22 +440,23 @@ pub fn resolve_limited(
             texture_points: None,
             normals: None,
             normalized_uvs: None,
+            blend_alpha: None,
             source_model: None,
             flags: info.flags,
             source_sides: sources,
         });
     }
+    let mut output = clip::Output::new(&mut surfaces, &mut stats, limits);
     terrain::append(
-        terrain,
+        terrain_surfaces,
+        &terrain_sides,
         vmf,
         &include,
-        &mut surfaces,
-        &mut stats,
-        limits,
+        &mut output,
         &mut admission,
     )?;
-    let source_models =
-        prop_sources.append(&include, &mut surfaces, &mut stats, limits, &mut admission)?;
+    let source_models = prop_sources.append(&include, &mut output, &mut admission)?;
+    stats.surfaces = surfaces.len();
     control.checkpoint()?;
     let source_guard = prop_sources.finish(&mut stats)?;
     Ok(Region {
@@ -524,7 +564,7 @@ impl Admission<'_> {
             .work
             .checked_add(amount)
             .filter(|&work| work <= self.limit)
-            .ok_or("Sky region exceeded its unsupported-membership work budget")?;
+            .ok_or("Sky region exceeded its membership work budget")?;
         Ok(())
     }
 
@@ -651,6 +691,82 @@ fn solid_bounds(solid: &Solid) -> Option<(DVec3, DVec3)> {
         .map(|geometry| (geometry.mins, geometry.maxs))
 }
 
+fn initial_frame(
+    scene: &mut BrushCollisionScene<'_>,
+    materials: &mut crate::materials::Materials<'_>,
+    entity: &Entity,
+) -> Result<(SpawnFrame, Option<u32>), String> {
+    let fields = &entity.properties.0;
+    let class = single_field(fields, "classname")?
+        .ok_or("Missing brush classname")?
+        .to_ascii_lowercase();
+    if spawn_parent_class(&class) != Some(true) {
+        if let Some(kind) = crate::water_analog::declared(entity) {
+            crate::water_analog::source_fields(entity, kind)?;
+        } else if !matches!(
+            class.as_str(),
+            "func_areaportal"
+                | "func_areaportalwindow"
+                | "func_occluder"
+                | "func_viscluster"
+                | "func_ladder"
+                | "func_clip_vphysics"
+                | "func_precipitation"
+                | "color_correction_volume"
+                | "game_zone_player"
+        ) || authored_angles(fields)? != DVec3::ZERO
+            || map_core::fog::fixed_parent_binding(entity)?.is_some()
+        {
+            return Err(format!("Cannot establish a fixed initial pose for {class}"));
+        }
+    }
+    scene.brush_model_frame(materials, entity, &class)
+}
+
+fn exclude_brush(
+    scene: &mut BrushCollisionScene<'_>,
+    materials: &mut crate::materials::Materials<'_>,
+    entity: &Entity,
+    admission: &mut Admission<'_>,
+) -> Result<(), String> {
+    let (frame, origin_solid) = initial_frame(scene, materials, entity)
+        .map_err(|error| format!("entity:{}: brush sky membership: {error}", entity.id))?;
+    let pivot = frame.authored.translation;
+    let pose = Pose::from(frame);
+    let class = entity.classname().unwrap_or("");
+    let kind = if class.eq_ignore_ascii_case("func_areaportal")
+        || class.eq_ignore_ascii_case("func_areaportalwindow")
+    {
+        "portal"
+    } else {
+        "brush entity geometry"
+    };
+    for solid in entity
+        .solids
+        .iter()
+        .filter(|solid| !solid.hidden && Some(solid.id) != origin_solid)
+    {
+        admission.consume(16)?;
+        let (mins, maxs) = solid_bounds(solid).ok_or_else(|| {
+            format!(
+                "entity:{} solid:{}: missing conservative brush bounds",
+                entity.id, solid.id
+            )
+        })?;
+        let (low, high) = pose
+            .raw_and_stored_bounds(mins - pivot, maxs - pivot)
+            .map_err(|error| format!("entity:{} solid:{}: {error}", entity.id, solid.id))?;
+        let bounds = (mins.min(low), maxs.max(high));
+        admission.source(
+            kind,
+            ObjectId::Entity(entity.id),
+            Some(solid.id),
+            Some(bounds),
+        )?;
+    }
+    Ok(())
+}
+
 fn admit_original(
     vmf: &Vmf,
     materials: &mut crate::materials::Materials<'_>,
@@ -717,6 +833,7 @@ fn admit_original(
             }
         }
     }
+    let mut scene = BrushCollisionScene::new(vmf);
     for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
         admission.control.checkpoint()?;
         let classname = entity.classname().unwrap_or("");
@@ -726,25 +843,8 @@ fn admit_original(
         if map_core::brush::is_detail(entity) {
             continue;
         }
-        for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
-            let kind = if solid.sides.iter().any(|side| side.displacement.is_some()) {
-                "displacement"
-            } else if classname.eq_ignore_ascii_case("func_areaportal")
-                || classname.eq_ignore_ascii_case("func_areaportalwindow")
-            {
-                "portal"
-            } else {
-                "brush entity geometry"
-            };
-            let bounds =
-                if entity.properties.get("angles").is_some_and(|angles| {
-                    source_formats::vmf::parse_vec3(angles) != Some(DVec3::ZERO)
-                }) {
-                    None
-                } else {
-                    solid_bounds(solid)
-                };
-            admission.source(kind, ObjectId::Entity(entity.id), Some(solid.id), bounds)?;
+        if entity.solids.iter().any(|solid| !solid.hidden) {
+            exclude_brush(&mut scene, materials, entity, admission)?;
         }
         if entity.solids.is_empty() && omitted_point_geometry(entity) {
             if classname == "prop_static" {
@@ -795,6 +895,7 @@ fn preflight(vmf: &Vmf, limits: Limits, control: &Control) -> Result<Stats, Stri
     let mut terrain_vertices = 0usize;
     let mut terrain_patches = 0usize;
     let mut terrain_triangles = 0usize;
+    let mut normal_scratch = 0usize;
     let mut longest_material = 0usize;
     for properties in std::iter::once(&vmf.world.properties)
         .chain(vmf.entities.iter().map(|entity| &entity.properties))
@@ -857,14 +958,21 @@ fn preflight(vmf: &Vmf, limits: Limits, control: &Control) -> Result<Stats, Stri
             .ok_or("Sky region source allocation count overflow")?;
         for side in &solid.sides {
             if let Some(disp) = &side.displacement {
-                let vertices = if (2..=4).contains(&disp.power) {
-                    ((1usize << disp.power) + 1).pow(2)
+                let power = if (2..=4).contains(&disp.power) {
+                    disp.power
                 } else {
-                    map_core::displacement::MAX_GRID_VERTICES
+                    4
                 };
+                let cells = 1usize << power;
+                normal_scratch = checked_total(
+                    normal_scratch,
+                    map_core::displacement::neighbors::vertex_normal_scratch_bytes(power)?,
+                    limits.cpu_bytes,
+                    "terrain normal scratch",
+                )?;
                 terrain_vertices = checked_total(
                     terrain_vertices,
-                    vertices,
+                    (cells + 1).pow(2),
                     source_formats::bsp::MAX_DISPLACEMENT_VERTICES,
                     "terrain membership vertex",
                 )?;
@@ -874,14 +982,9 @@ fn preflight(vmf: &Vmf, limits: Limits, control: &Control) -> Result<Stats, Stri
                     source_formats::bsp::MAX_DISPLACEMENTS,
                     "terrain membership patch",
                 )?;
-                let triangles = if (2..=4).contains(&disp.power) {
-                    2 * (1usize << disp.power).pow(2)
-                } else {
-                    512
-                };
                 terrain_triangles = checked_total(
                     terrain_triangles,
-                    triangles,
+                    2 * cells.pow(2),
                     source_formats::bsp::MAX_DISPLACEMENT_TRIANGLES,
                     "terrain input triangle",
                 )?;
@@ -895,27 +998,30 @@ fn preflight(vmf: &Vmf, limits: Limits, control: &Control) -> Result<Stats, Stri
             longest_material = longest_material.max(side.material.len());
         }
     }
+    let has_props = vmf
+        .entities
+        .iter()
+        .any(|entity| !entity.hidden && entity.classname() == Some("prop_static"));
+    let has_meshes = has_props || terrain_patches > 0;
+    let terrain_bytes = usize::from(terrain_patches > 0)
+        * (size_of::<DVec3>() * 9 + size_of::<[f32; 3]>() + size_of::<RootSide>() + 256);
+    let model_bytes = usize::from(has_props)
+        * (size_of::<DVec3>() * 6
+            + size_of::<[[f32; 2]; 3]>()
+            + static_props::MAX_MATERIAL_PATH_BYTES
+            + 128);
+    let [pending, points] = if has_meshes {
+        clip::scratch(limits)
+    } else {
+        [(0, 0); 2]
+    };
     let reservations = [
         (1, SKY_SOURCE_CPU_RESERVATION_BYTES),
-        (
-            usize::from(
-                vmf.entities
-                    .iter()
-                    .any(|entity| !entity.hidden && entity.classname() == Some("prop_static")),
-            ),
-            static_props::CPU_RESERVATION_BYTES,
-        ),
-        (
-            usize::from(
-                vmf.entities
-                    .iter()
-                    .any(|entity| !entity.hidden && entity.classname() == Some("prop_static")),
-            ) * limits.faces.faces,
-            size_of::<DVec3>() * 6
-                + size_of::<[f32; 2]>() * 3
-                + static_props::MAX_MATERIAL_PATH_BYTES
-                + 128,
-        ),
+        (usize::from(has_props), static_props::CPU_RESERVATION_BYTES),
+        pending,
+        points,
+        (limits.faces.faces, terrain_bytes.max(model_bytes)),
+        (1, normal_scratch),
         (1, crate::materials::MAX_GEOMETRY_MATERIAL_ALLOCATION_BYTES),
         (
             source_points,
@@ -936,14 +1042,6 @@ fn preflight(vmf: &Vmf, limits: Limits, control: &Control) -> Result<Stats, Stri
                 + 64,
         ),
         (terrain_patches, 4096),
-        (
-            terrain_triangles.min(limits.faces.faces),
-            size_of::<Surface>() * 2
-                + size_of::<DVec3>() * 9
-                + size_of::<RootSide>()
-                + longest_material
-                + 256,
-        ),
         (limits.tree.pending, size_of::<usize>()),
         (limits.tree.points, size_of::<DVec3>()),
         (limits.tree.nodes, size_of::<tree::Node>() * 2 + 256),

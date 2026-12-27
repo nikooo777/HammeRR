@@ -9,9 +9,9 @@ Create, edit and compile Counter-Strike: Source maps on Linux or Windows.
 ## Requirements
 
 - Counter-Strike: Source installed through Steam.
-- A compatible graphics driver for the editor and rendered views (Vulkan on Linux; Direct3D 12 or Vulkan on Windows).
+- Vulkan on Linux, or Direct3D 12 or Vulkan on Windows. The editor needs texture views, compute shaders, vertex storage and five storage buffers per shader stage.
 - FFmpeg and ffplay for [sound previews](sounds.md).
-- On Linux: Cage, grim, Bubblewrap and running Steam for [reflection capture](reflections.md).
+- On Linux: Cage, grim, Bubblewrap and running Steam for [reflection capture](reflections.md) and [native views](lighting-preview.md#render-in-css).
 - For source builds: Rust 1.92 or later, and a C++20 compiler. On Windows, use the MSVC Rust toolchain and Visual Studio C++ Build Tools with a Windows SDK.
 
 Editing and compilation without rendered views do not need a GPU.

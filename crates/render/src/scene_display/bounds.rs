@@ -641,8 +641,18 @@ fn authored_bound(preview: &Preview) -> Result<AuthoredBounds, String> {
         diffuse: [0.0; 3],
         direct: [0.0; 3],
     };
-    for light in &preview.lights {
-        let direct = light_bound(light)?;
+    if preview.lights.len() != preview.style_ids.len() {
+        return Err("HDR authored lights and style IDs do not match".into());
+    }
+    for (mut light, &style) in preview.lights.iter().copied().zip(&preview.style_ids) {
+        let peak = preview
+            .patterns
+            .peak_gain(style)
+            .map_err(|error| error.to_string())?;
+        for value in &mut light.intensity_cap[..3] {
+            *value *= peak;
+        }
+        let direct = light_bound(&light)?;
         for (channel, direct) in direct.into_iter().enumerate() {
             let ambient = if light.coefficients_spot[3] == crate::lighting::SUN_KIND {
                 let ambient = f64::from(light.origin_radius[channel]);
@@ -652,6 +662,9 @@ fn authored_bound(preview: &Preview) -> Result<AuthoredBounds, String> {
                 0.0
             };
             bounds.diffuse[channel] += direct + ambient;
+            if preview.report.quality == crate::lighting::Quality::Detail {
+                bounds.diffuse[channel] += direct;
+            }
             bounds.direct[channel] += direct;
         }
     }
@@ -809,6 +822,11 @@ fn miniature_bound(scene: &crate::sky3d::Scene) -> Result<[f64; 3], String> {
     for vertex in &scene.vertices {
         validate_vertex(vertex)?;
     }
-    // The miniature shader shades LDR texels, blends in LDR fog and composes with alpha-over.
-    Ok([COMPOSITION_HEADROOM; 3])
+    let mut bound = [COMPOSITION_HEADROOM; 3];
+    for asset in scene.materials.iter().filter_map(|m| m.info.detail.ready()) {
+        for (maximum, gain) in bound.iter_mut().zip(asset.maximum_gain()) {
+            *maximum = maximum.max(gain * COMPOSITION_HEADROOM);
+        }
+    }
+    Ok(bound)
 }

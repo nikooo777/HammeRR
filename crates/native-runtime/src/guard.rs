@@ -19,7 +19,7 @@ use crate::util::{self, MAX_CONFIG, invalid};
 mod cloud_log;
 use cloud_log::Observation as CloudLog;
 
-const SIGN_IN: &str = "Steam is offline. Sign in to Steam before capturing CS:S reflections";
+const SIGN_IN: &str = "Steam is offline. Sign in to Steam before native CS:S capture";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,7 +68,7 @@ pub(crate) fn ensure_no_client(root: &Path) -> io::Result<()> {
         if fs::read_link(entry.path().join("exe")).ok().as_deref() == Some(&executable) {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                "CS:S is already running; close it before capturing reflections",
+                "CS:S is already running; close it before native capture",
             ));
         }
     }
@@ -233,9 +233,7 @@ pub fn validate_environment(environment: &CaptureEnvironment) -> io::Result<()> 
             "f2fba1a27fab354ec6046b78adbb476618ccb929571b0de61e8e37143368014e",
         ),
         _ => {
-            return Err(invalid(
-                "Unsupported native engine.so for reflection capture",
-            ));
+            return Err(invalid("Unsupported native engine.so for CS:S capture"));
         }
     };
     for (name, expected) in [

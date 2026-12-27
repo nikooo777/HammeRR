@@ -71,6 +71,7 @@ pub(super) fn admit_with_targets(
     kind: Kind,
     targets: &map_core::light::Targets<'_>,
     definitions: &source_formats::fgd::Catalog,
+    light_groups: &mut crate::lighting::styles::Groups,
 ) -> Result<(), String> {
     match kind {
         Kind::Fog => return fog::admit(entity),
@@ -84,7 +85,10 @@ pub(super) fn admit_with_targets(
         Kind::Point | Kind::Spot | Kind::Environment => {}
     }
     runtime::point(entity)?;
-    let mut validate_appearance = false;
+    let named = entity
+        .properties
+        .get("targetname")
+        .is_some_and(|name| !name.is_empty());
     for (key, value) in entity.properties.iter() {
         let lower = key.to_ascii_lowercase();
         if runtime::link_field(&lower) && lower != "target" {
@@ -116,11 +120,23 @@ pub(super) fn admit_with_targets(
             | "_hardfalloff"
                 if !matches!(kind, Kind::Environment) => {}
             "_inner_cone" | "_cone" | "_exponent" if matches!(kind, Kind::Spot) => {}
-            "style" if matches!(kind, Kind::Point | Kind::Spot) => {
-                validate_appearance = value.trim().parse::<f64>().ok() != Some(0.0);
+            "style" | "defaultstyle"
+                if !matches!(kind, Kind::Environment) && (lower == "style" || named) =>
+            {
+                if value.trim().parse::<f64>().ok() != Some(0.0)
+                    && !(1..=MAX_CHILD_LIGHT_APPEARANCE).contains(
+                        &crate::lighting::styles::appearance(&entity.properties.0, key)?,
+                    )
+                {
+                    return Err(format!(
+                        "Static child light requires {key} from 0 to {MAX_CHILD_LIGHT_APPEARANCE}"
+                    ));
+                }
             }
+            "pattern" if !matches!(kind, Kind::Environment) && named => {}
             "spawnflags"
                 if !matches!(kind, Kind::Environment)
+                    && named
                     && value.parse::<u32>().is_ok_and(|flags| flags <= 1) => {}
             "style" | "defaultstyle" | "spawnflags" => {
                 if value.trim().parse::<f64>().ok() != Some(0.0) {
@@ -155,7 +171,7 @@ pub(super) fn admit_with_targets(
             .map_err(|error| format!("{error}. Check the local info_target named {name}"))?;
         map_core::light::direction(None, None, None, entity.origin().unwrap(), target)?;
     }
-    let mapped = crate::map::MapEntity {
+    let mut mapped = crate::map::MapEntity {
         id: entity.id,
         classname: entity.classname().unwrap().to_owned(),
         properties: entity
@@ -169,13 +185,8 @@ pub(super) fn admit_with_targets(
     if matches!(kind, Kind::Environment) {
         return crate::lighting::validate_environment_light(&mapped);
     }
-    if validate_appearance {
-        let appearance = crate::lighting::styles::appearance(&mapped, "style")?;
-        if !(1..=MAX_CHILD_LIGHT_APPEARANCE).contains(&appearance) {
-            return Err(format!(
-                "Static child light requires style from 0 to {MAX_CHILD_LIGHT_APPEARANCE}"
-            ));
-        }
+    if named {
+        light_groups.prepare_entity(&mut mapped)?;
     }
     for lighting in [LightingKind::Ldr, LightingKind::Hdr] {
         let light = crate::lighting::PointLight::from_entity_kind(&mapped, -1, lighting)?;

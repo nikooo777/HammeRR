@@ -18,6 +18,7 @@ pub(crate) const MODEL_PHONG_FRAME: u32 = 16;
 pub(crate) const DETAIL_LAYER: u32 = 32;
 pub(crate) const ENVIRONMENT_LAYER: u32 = 64;
 const WATER_CAPTURE_BRUSH: u32 = 512;
+pub(crate) const SHADOW_CASTER: u32 = 4096;
 
 mod model_lighting;
 mod model_normals;
@@ -157,6 +158,8 @@ pub(crate) struct ModelBlend {
 
 #[derive(Debug)]
 pub struct SceneMesh {
+    pub(crate) flat_receivers: Vec<std::ops::Range<usize>>,
+    pub(crate) transport: Option<crate::lighting::Transport>,
     pub(crate) water: Option<water::Captures>,
     pub(crate) projected_overlay_batches: std::ops::Range<usize>,
     pub baked_faces: Option<std::sync::Arc<crate::compiled_faces::LightingData>>,
@@ -430,6 +433,7 @@ pub struct FaceOverlay {
 }
 
 struct Builder<'a> {
+    flat_receivers: Vec<std::ops::Range<usize>>,
     authored_surfaces: bool,
     water: Option<water::Pool>,
     water_face: Option<FaceId>,
@@ -1173,6 +1177,10 @@ impl Builder<'_> {
             self.push_wire_loop(points.iter().map(|point| point.as_vec3()), tool);
         }
         let first = self.vertices.len() as u32;
+        if lighting_receiver == 1 {
+            self.flat_receivers
+                .push(self.vertices.len()..self.vertices.len() + points.len());
+        }
         for &point in points {
             self.push_vertex(Vertex {
                 position: point.as_vec3().to_array(),
@@ -1187,7 +1195,8 @@ impl Builder<'_> {
                     | detail
                     | environment
                     | animation
-                    | water_capture,
+                    | water_capture
+                    | if helper { 0 } else { SHADOW_CASTER },
                 tangent,
                 baked_irradiance: [0.0; 3],
                 lighting_receiver,
@@ -1439,7 +1448,11 @@ impl Builder<'_> {
             lightmap: lightmap_vertex(side, mesh.base_positions[i]),
             smoothing: side.smoothing_groups.unwrap_or(0),
             opacity: 1.0,
-            texture_flags: emission | base_transform | detail | animation,
+            texture_flags: emission
+                | base_transform
+                | detail
+                | animation
+                | if owner_supported { SHADOW_CASTER } else { 0 },
             tangent,
             baked_irradiance: [0.0; 3],
             lighting_receiver,
@@ -1764,6 +1777,7 @@ impl Builder<'_> {
         let first = self.vertices.len() as u32;
         let model = &instance.asset.model;
         let vertices = instance.vertices();
+        let caster = material_override.is_none() && instance.appearance.plain();
         for vertex in vertices {
             self.push_vertex(Vertex {
                 position: instance.surface_point(vertex.position).as_vec3().to_array(),
@@ -1790,7 +1804,7 @@ impl Builder<'_> {
                 opacity: 1.0,
                 texture_flags: u32::from(
                     instance.appearance.mode == source_formats::render_color::TEXTURE,
-                ),
+                ) | if caster { SHADOW_CASTER } else { 0 },
                 tangent: [0.0; 4],
                 baked_irradiance: [0.0; 3],
                 lighting_receiver: 0,
@@ -2686,6 +2700,7 @@ impl SceneMesh {
         let dynamic_light_targets =
             light::dynamic_targets(&visible_entities, &mut is_origin_material);
         let mut builder = Builder {
+            flat_receivers: Vec::new(),
             authored_surfaces,
             water: None,
             water_face: None,
@@ -2870,6 +2885,8 @@ impl SceneMesh {
             &mut builder.issues,
         );
         let mut mesh = Self {
+            flat_receivers: builder.flat_receivers,
+            transport: None,
             water: None,
             projected_overlay_batches: first_overlay..batches.len(),
             baked_faces: None,

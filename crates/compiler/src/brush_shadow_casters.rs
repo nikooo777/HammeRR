@@ -1,9 +1,9 @@
 use std::{collections::BTreeSet, io};
 
+pub(crate) use source_formats::vmt::static_material_raw;
 use source_formats::{
     bsp::{contents, surf},
     gamefs::GameFs,
-    keyvalues,
     vmf::{Entity, Vmf},
     vmt,
 };
@@ -123,75 +123,6 @@ fn geometry(entity: &Entity, control: &Control) -> Result<(), String> {
 fn opaque_raw(path: &str, bytes: &[u8]) -> io::Result<()> {
     static_material_raw(path, bytes, &["lightmappedgeneric", "unlitgeneric"])?;
     Ok(())
-}
-
-pub(crate) fn static_material_raw(path: &str, bytes: &[u8], shaders: &[&str]) -> io::Result<bool> {
-    let invalid =
-        |message: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {message}"));
-    let text = std::str::from_utf8(bytes).map_err(|_| invalid("material must be UTF-8"))?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let nodes =
-        keyvalues::parse_static_material_bounded(text, 3, 4096).map_err(io::Error::other)?;
-    let [root] = nodes.as_slice() else {
-        return Err(invalid("requires one material root"));
-    };
-    let children = root
-        .children()
-        .ok_or_else(|| invalid("requires a shader block"))?;
-    let patch = root.key.eq_ignore_ascii_case("patch");
-    if !patch
-        && !shaders
-            .iter()
-            .any(|shader| root.key.eq_ignore_ascii_case(shader))
-    {
-        return Err(invalid("requires an admitted static shader or Patch"));
-    }
-    fn scalars(nodes: &[keyvalues::Node]) -> bool {
-        let mut seen = BTreeSet::new();
-        nodes
-            .iter()
-            .all(|node| node.as_str().is_some() && seen.insert(node.key.to_ascii_lowercase()))
-    }
-    if patch {
-        let mut seen = BTreeSet::new();
-        for node in children {
-            let key = node.key.to_ascii_lowercase();
-            if !seen.insert(key.clone())
-                || match key.as_str() {
-                    "include" => node.as_str().is_none(),
-                    "insert" | "replace" => node.children().is_none_or(|nodes| !scalars(nodes)),
-                    _ => true,
-                }
-            {
-                return Err(invalid(
-                    "requires an unambiguous scalar Patch include/edit chain",
-                ));
-            }
-        }
-    } else if !scalars(children) {
-        return Err(invalid(
-            "conditional/animated blocks and duplicate material fields are unsupported",
-        ));
-    }
-    let parsed = vmt::Material::parse(text).map_err(io::Error::other)?;
-    let mut raw_params = children
-        .iter()
-        .filter_map(|node| node.as_str().map(|value| (&node.key, value)));
-    let params_agree = parsed.params.iter().all(|(key, value)| {
-        raw_params.next().is_some_and(|(raw_key, raw_value)| {
-            raw_key.eq_ignore_ascii_case(key) && raw_value == value.as_str()
-        })
-    }) && raw_params.next().is_none();
-    if parsed.shader != root.key.to_ascii_lowercase()
-        || !params_agree
-        || !children
-            .iter()
-            .filter(|node| node.children().is_some())
-            .eq(parsed.blocks.iter())
-    {
-        return Err(invalid("raw and resolved material parsers disagree"));
-    }
-    Ok(!patch)
 }
 
 pub(crate) fn validate_material(

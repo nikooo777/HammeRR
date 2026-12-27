@@ -263,7 +263,7 @@ Consumed detail helpers contribute world terrain. Runtime brush-model terrain re
 ## Preview authored lighting
 
 1. Choose **Textured** in the viewport header.
-2. Open **Overlays** and enable **Map lights, no shadows**.
+2. Open **Overlays** and enable **Map lights**.
 3. Set **Quality** to **Detail** for local light pools.
 
 ![Cyan, orange and pink lights on painted rock-and-sand terrain](images/terrain-blend-lighting.png)

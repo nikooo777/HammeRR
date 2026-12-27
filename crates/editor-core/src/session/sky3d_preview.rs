@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use compiler::sky_region;
+use compiler::{instances, sky_region};
 use map_core::ObjectId;
 use render::sky3d;
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use source_formats::{
 use super::worker::{Slot, Ticket};
 use super::{Actor, Session};
 
+mod assembly;
 mod snapshot;
 
 const MAX_CAMERAS: usize = 64;
@@ -33,6 +34,7 @@ struct Key {
     content: u64,
     visibility: u64,
     camera: u32,
+    instances: Option<assembly::Settings>,
 }
 
 impl Key {
@@ -45,6 +47,7 @@ impl Key {
             content: session.content_epoch,
             visibility: session.working_region.serial,
             camera,
+            instances: None,
         }
     }
 
@@ -56,6 +59,10 @@ impl Key {
             && self.materials == session.materials.generation()
             && self.content == session.content_epoch
             && self.visibility == session.working_region.serial
+            && self
+                .instances
+                .as_ref()
+                .is_none_or(|key| key.current(session))
     }
 
     fn json(&self) -> Value {
@@ -92,10 +99,16 @@ struct Ready {
     fog_defaults: Vec<&'static str>,
     fog_inert_keys: Vec<String>,
     source_guards: Vec<compiler::asset_sources::AssetSourceGuard>,
+    instances: Option<instances::DependencyGuard>,
 }
 
 impl Ready {
     fn verify_source_metadata(&self, control: &compiler::Control) -> Result<(), String> {
+        if let Some(instances) = &self.instances {
+            instances
+                .verify_metadata()
+                .map_err(|error| format!("Instance source changed: {error}"))?;
+        }
         for guard in &self.source_guards {
             guard
                 .verify_original_metadata(control, sky_region::MAX_SKY_SOURCE_METADATA_BYTES)
@@ -111,6 +124,7 @@ pub struct Request {
     control: compiler::Control,
     key: Key,
     vmf: Vmf,
+    location: Option<instances::SourceLocation>,
     game: Arc<GameFs>,
     included: HashSet<ObjectId>,
     snapshot_bytes: usize,
@@ -188,17 +202,16 @@ impl Request {
 
     fn prepare(&self) -> Result<Ready, String> {
         self.control.checkpoint()?;
-        let entity = self
-            .vmf
+        let assembly = assembly::Assembly::prepare(self)?;
+        let vmf = assembly.vmf();
+        let entity = vmf
             .entities
             .iter()
             .find(|entity| entity.id == self.key.camera)
             .ok_or("Selected sky_camera is missing from the frozen source")?;
         let fog = map_core::fog::parse_sky_camera(entity)?;
-        let reservation =
-            sky_region::admit(&self.vmf, sky_region::Limits::default(), &self.control)?;
-        let model_provenance_bytes = if self
-            .vmf
+        let reservation = sky_region::admit(vmf, sky_region::Limits::default(), &self.control)?;
+        let model_provenance_bytes = if vmf
             .entities
             .iter()
             .any(|entity| !entity.hidden && entity.classname() == Some("prop_static"))
@@ -209,19 +222,14 @@ impl Request {
         };
         let cpu_reservation = self
             .snapshot_bytes
-            .checked_add(reservation.cpu_reservation_bytes)
+            .checked_add(assembly.reservation)
+            .and_then(|bytes| bytes.checked_add(reservation.cpu_reservation_bytes))
             .and_then(|bytes| bytes.checked_add(sky3d::MAX_CPU_BYTES))
             .and_then(|bytes| bytes.checked_add(AUXILIARY_BYTES))
             .and_then(|bytes| bytes.checked_add(model_provenance_bytes))
             .filter(|bytes| *bytes <= MAX_CPU_BYTES)
             .ok_or("3D sky preview exceeds its aggregate CPU allocation budget")?;
-        let region = sky_region::resolve_controlled(
-            &self.vmf,
-            &self.game,
-            self.key.camera,
-            |id| self.included.contains(&id),
-            &self.control,
-        )?;
+        let region = assembly.region(self)?;
         self.control.checkpoint()?;
         let mut vertices = 0usize;
         let mut indices = 0usize;
@@ -296,21 +304,25 @@ impl Request {
             .iter()
             .map(|(owner, _, _)| *owner)
             .chain(model_ids.iter().copied().map(ObjectId::Entity))
+            .map(|id| assembly.owner(id))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .map(crate::identity::id_string)
             .collect::<Vec<_>>();
-        let model_provenance = region.source_models.iter().take(MAX_PROVENANCE_ROWS)
-            .map(|source| json!({"entity":crate::identity::id_string(ObjectId::Entity(source.entity)),"model":&source.model,"skin":source.skin}))
-            .collect::<Vec<_>>();
+        let model_provenance = region
+            .source_models
+            .iter()
+            .take(MAX_PROVENANCE_ROWS)
+            .map(|source| assembly.model_row(source))
+            .collect::<Result<Vec<_>, _>>()?;
         let source_models_total = region.source_models.len();
         let provenance = sources
             .iter()
             .take(MAX_PROVENANCE_ROWS)
-            .map(|(owner, solid, side)| {
-                json!({"owner":crate::identity::id_string(*owner),"solid":solid,"side":side})
-            })
-            .collect::<Vec<_>>();
+            .map(|&(owner, solid, side)| assembly.side_row(owner, solid, side))
+            .collect::<Result<Vec<_>, _>>()?;
+        let instance_reservation = assembly.reservation;
+        let (instance_stats, instances) = assembly.into_sources();
         let camera = sky3d::Camera {
             origin: received_origin(region.origin),
             scale: f64::from(region.scale),
@@ -326,6 +338,7 @@ impl Request {
                 points: surface.vertices,
                 texture_points: surface.texture_points,
                 normalized_uvs: surface.normalized_uvs,
+                blend_alpha: surface.blend_alpha,
                 normals: surface.normals,
                 model: surface.source_model.is_some(),
                 normal: surface.normal,
@@ -347,6 +360,11 @@ impl Request {
             || self.control.checkpoint(),
         )?;
         self.control.checkpoint()?;
+        if let Some(guard) = &instances {
+            guard
+                .verify(&self.control)
+                .map_err(|error| format!("3D sky instance source changed: {error}"))?;
+        }
         for guard in &source_guards {
             guard
                 .verify_sources(&self.game, &self.control)
@@ -363,6 +381,7 @@ impl Request {
                 .map_err(|error| format!("3D sky source metadata: {error}"))?;
         }
         let stats = json!({"region":stats,"geometry":scene.stats,"cpu_reservation_bytes":cpu_reservation,
+            "instances":instance_stats,"instance_reservation_bytes":instance_reservation,
             "source_owners":owners,"source_sides":provenance,"source_sides_total":sources.len(),
             "source_sides_truncated":sources.len()>MAX_PROVENANCE_ROWS,
             "source_models":model_provenance,"source_models_total":source_models_total,
@@ -376,6 +395,7 @@ impl Request {
             fog_defaults: fog.defaults,
             fog_inert_keys: fog.inert_keys,
             source_guards,
+            instances,
         })
     }
 }
@@ -475,7 +495,14 @@ impl Session {
             self.retire_sky3d_preview("failed", Some(error.clone()));
             return Err(error);
         }
-        let (vmf, snapshot_bytes) = match snapshot::capture(self.document.vmf()) {
+        let snapshot = snapshot::capture(self.document.vmf()).and_then(|(vmf, bytes)| {
+            let location = instances::requires_source(&vmf)
+                .then(|| self.instance_location())
+                .transpose()
+                .map_err(|error| bounded(&error))?;
+            Ok((vmf, bytes, location))
+        });
+        let (vmf, snapshot_bytes, location) = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 self.retire_sky3d_preview("failed", Some(error.clone()));
@@ -491,7 +518,8 @@ impl Session {
         let token = self.sky3d_preview.serial;
         let identity = Arc::new(());
         let control = compiler::Control::default();
-        let key = Key::capture(self, camera);
+        let mut key = Key::capture(self, camera);
+        key.instances = location.as_ref().map(|_| assembly::Settings::capture(self));
         self.sky3d_preview.pending = Some(Pending {
             actor,
             token,
@@ -506,6 +534,7 @@ impl Session {
             control,
             key,
             vmf,
+            location,
             game: self.game.clone(),
             included: self.working_evaluation(&self.document).objects.clone(),
             snapshot_bytes,
@@ -529,7 +558,7 @@ impl Session {
         if self.closing || !completed.key.current(self) {
             self.retire_sky3d_preview(
                 "stale",
-                Some("Map, camera, materials or editor visibility changed; prepare again".into()),
+                Some("Map, camera, materials, instance settings or editor visibility changed; prepare again".into()),
             );
             return Err("3D sky preview result is stale; prepare again".into());
         }
@@ -540,7 +569,7 @@ impl Session {
                     self.retire_sky3d_preview(
                         "stale",
                         Some(bounded(&format!(
-                            "3D sky asset source changed: {error}; prepare again"
+                            "3D sky source changed: {error}; prepare again"
                         ))),
                     );
                 } else {
@@ -624,7 +653,7 @@ impl Session {
         if stale {
             self.retire_sky3d_preview(
                 "stale",
-                Some("Map, camera, materials or editor visibility changed; prepare again".into()),
+                Some("Map, camera, materials, instance settings or editor visibility changed; prepare again".into()),
             );
             return true;
         }
@@ -637,7 +666,7 @@ impl Session {
             self.retire_sky3d_preview(
                 "stale",
                 Some(bounded(&format!(
-                    "3D sky asset source changed: {error}; prepare again"
+                    "3D sky source changed: {error}; prepare again"
                 ))),
             );
             return true;
@@ -808,16 +837,52 @@ impl Session {
             "snapshot_bytes":ready.map(|ready|ready.snapshot_bytes),"issue":issue,"summary":summary,
             "fog":fog.unwrap_or_else(|error|json!({"ready":false,"applied":false,"issue":bounded(&error)})),
             "diagnostics":issue.as_ref().map(|issue|vec![json!({"level":"error","message":bounded(issue)})]).unwrap_or_default(),
-            "limits":{"region":sky_region::Limits::default(),"asset_sources":{"raw_bytes":sky_region::MAX_SKY_SOURCE_BYTES,"logical_paths":sky_region::MAX_SKY_LOGICAL_PATHS,"physical_paths":sky_region::MAX_SKY_PHYSICAL_PATHS,"lookup_rows":sky_region::MAX_SKY_LOOKUP_ROWS,"path_bytes":sky_region::MAX_SKY_SOURCE_PATH_BYTES,"trace_bytes":sky_region::MAX_SKY_SOURCE_TRACE_BYTES,"metadata_bytes":sky_region::MAX_SKY_SOURCE_METADATA_BYTES,"cpu_reservation_bytes":sky_region::SKY_SOURCE_CPU_RESERVATION_BYTES,"guards":MAX_SOURCE_GUARDS,"policy":"One original capture for Map material semantics and renderer VMT/Patch/VTF reads; original file and lookup changes retire readiness. Model sources retain their own guard. Content catalogue refresh remains explicit."},"flat_translucent":{"scope":"Flat world/func_detail only; terrain and models remain opaque","profile":"Same strict plain single-base LightmappedGeneric/UnlitGeneric alpha-material validation; $translucent 1 with texture alpha, no alpha test, modulation or additive coverage","patches":false,"sort":"Stable back-to-front batch AABB center depth in miniature coordinates; intersecting or cyclic surfaces can blend in the wrong order","passes":"Opaque/cutout first; translucent depth test without depth writes; existing premultiplied target and main composite","fog_exposure":"Fog before blending; HDR exposure after linear composition","source_policy":"Original consumed VMT/VTF and lookup changes retire readiness; content catalogue refresh remains explicit"},"flat_cutout":{"scope":"Flat world/func_detail only; terrain and models remain opaque","profile":"Plain single-base LightmappedGeneric or UnlitGeneric with unique scalar parameters and $alphatest 1","patches":false,"translucency":false,"reference_policy":"Shared received-float defaults and native byte quantization; shader threshold is reference byte divided by255","source_policy":"Consumed original material/texture and lookup changes retire readiness; content catalogue refresh remains explicit"},"static_prop_exclusion":{
-                "profile":"Fixed unit-scale root prop_static; fixed rest model with one bone and plain VertexLitGeneric/Patch materials; all draw LODs.",
-                "bounds":"Rotation-independent conservative native transform envelope from every validated model vertex; potential component contact refuses exclusion.",
+            "limits":{"region":sky_region::Limits::default(),
+            "instances":{
+                "references":instances::MAX_INSTANCES,"files":instances::MAX_FILES,
+                "file_bytes":instances::MAX_FILE_BYTES,"total_bytes":instances::MAX_TOTAL_BYTES,
+                "parent_bytes":instances::MAX_PARENT_BYTES,"expansion_depth":instances::MAX_EXPANSION_DEPTH,
+                "objects":instances::MAX_OBJECTS,"sides":instances::MAX_SIDES,"occurrence_bytes":instances::MAX_OCCURRENCE_BYTES,
+                "policy":"Save the parent VMF first. Preparation expands saved children using the loaded entity definitions, child regions and compiler placement rules. The outer reference controls display visibility after topology. Prepared geometry is independent of the Instance contents overlay. Changes to the parent file, saved children, definitions or brush texture shadow setting require fresh preparation."
+            },
+            "asset_sources":{
+                "raw_bytes":sky_region::MAX_SKY_SOURCE_BYTES,"logical_paths":sky_region::MAX_SKY_LOGICAL_PATHS,
+                "physical_paths":sky_region::MAX_SKY_PHYSICAL_PATHS,"lookup_rows":sky_region::MAX_SKY_LOOKUP_ROWS,
+                "path_bytes":sky_region::MAX_SKY_SOURCE_PATH_BYTES,"trace_bytes":sky_region::MAX_SKY_SOURCE_TRACE_BYTES,
+                "metadata_bytes":sky_region::MAX_SKY_SOURCE_METADATA_BYTES,
+                "cpu_reservation_bytes":sky_region::SKY_SOURCE_CPU_RESERVATION_BYTES,"guards":MAX_SOURCE_GUARDS,
+                "policy":"Map material semantics and renderer VMT/Patch/VTF reads share one original capture. Model sources and instance dependencies retain separate guards. Original file and lookup changes retire readiness. Refresh the content catalogue explicitly."
+            },
+            "terrain_blend":{
+                "profile":"Opaque WorldVertexTransition with two static LDR textures, shared BASE UVs, repeat sampling and identity transforms.",
+                "alpha":"Authored vertex alpha normalized to 0–1 and interpolated at clipping boundaries."
+            },
+            "flat_translucent":{
+                "scope":"Flat world/func_detail surfaces and supported fixed models. Terrain stays opaque.",
+                "profile":"Single-base LightmappedGeneric, UnlitGeneric or model VertexLitGeneric with $translucent 1 and texture alpha. No alpha test, modulation or additive coverage.",
+                "patches":true,
+                "sort":"Stable back-to-front batch AABB center depth in miniature coordinates. Intersecting or cyclic surfaces can blend in the wrong order.",
+                "passes":"Opaque and cutout first. Translucent surfaces test depth without writing it. The composite uses premultiplied alpha.",
+                "fog_exposure":"Fog before blending and HDR exposure after linear composition.",
+                "source_policy":"Original consumed VMT/VTF and lookup changes retire readiness. Refresh the content catalogue explicitly."
+            },
+            "flat_cutout":{
+                "scope":"Flat world/func_detail surfaces and supported fixed models. Terrain stays opaque.",
+                "profile":"Single-base LightmappedGeneric, UnlitGeneric or model VertexLitGeneric with $alphatest 1.",
+                "patches":true,"translucency":false,
+                "reference_policy":"The shader threshold uses the native reference byte divided by 255, including the default for a received zero.",
+                "source_policy":"Consumed original material, texture and lookup changes retire readiness. Refresh the content catalogue explicitly."
+            },
+            "static_prop_exclusion":{
+                "profile":"Fixed unit-scale prop_static with one bone and supported VertexLitGeneric materials. Body 0 selects the first variant of each bodygroup.",
+                "bounds":"All validated draw LODs contribute to the conservative envelope. When needed, the preview clips LOD 0 triangles to the selected camera leaves.",
                 "source_bytes":sky_region::MAX_PROP_SOURCE_BYTES,"parse_bytes":sky_region::MAX_PROP_PARSE_BYTES,
                 "metadata_bytes":sky_region::MAX_PROP_SOURCE_METADATA_BYTES,"vertices":sky_region::MAX_PROP_VERTICES,
                 "work":sky_region::MAX_PROP_WORK,"material_file_bytes":sky_region::MAX_PROP_MATERIAL_BYTES,
                 "logical_paths":sky_region::MAX_PROP_LOGICAL_PATHS,"physical_paths":sky_region::MAX_PROP_PHYSICAL_PATHS,
                 "lookup_rows":sky_region::MAX_PROP_LOOKUP_ROWS,"cpu_reservation_bytes":sky_region::PROP_CPU_RESERVATION_BYTES
             },"material_semantics":{"file_bytes":compiler::materials::MAX_GEOMETRY_MATERIAL_BYTES,"total_bytes":compiler::materials::MAX_GEOMETRY_MATERIAL_TOTAL_BYTES,"reads":compiler::materials::MAX_GEOMETRY_MATERIAL_READS,"allocation_bytes":compiler::materials::MAX_GEOMETRY_MATERIAL_ALLOCATION_BYTES},"render":{"vertices":sky3d::MAX_VERTICES,"indices":sky3d::MAX_INDICES,"surfaces":sky3d::MAX_SURFACES,"materials":sky3d::MAX_MATERIALS,"cpu_bytes":sky3d::MAX_CPU_BYTES,"gpu_bytes":sky3d::MAX_GPU_BYTES,"gpu_asset_bytes":sky3d::MAX_GPU_ASSET_BYTES,"gpu_upload_bytes":sky3d::MAX_GPU_UPLOAD_BYTES,"target_bytes":sky3d::MAX_TARGET_BYTES,"target_dimension":sky3d::MAX_TARGET_DIMENSION},"cpu_bytes":MAX_CPU_BYTES,"auxiliary_bytes":AUXILIARY_BYTES,"snapshot_bytes":snapshot::MAX_BYTES,"snapshot_items":snapshot::MAX_ITEMS,"snapshot_depth":snapshot::MAX_DEPTH,"camera_rows":MAX_CAMERAS,"provenance_rows":MAX_PROVENANCE_ROWS,"model_provenance_rows":MAX_PROVENANCE_ROWS,"model_provenance_records":sky3d::MAX_SURFACES,"model_provenance_bytes":MODEL_PROVENANCE_BYTES,"active_workers":1,"cached_snapshots":1},
-            "policy":"Explicit root sky_camera; sealed committed world/detail component with flat surfaces, admitted whole authored fine terrain patches and whole fixed prop_static LOD0 meshes; editor visibility filters display geometry after topology. Terrain uses BASE texture coordinates and shared vertex normals; models use normalized authored UVs and transformed source normals. Whole conservative membership is required, with no patch/model clipping or native LOD appearance matching. Static single-base textured miniature with its independent static camera fog. Flat world/func_detail supports plain alpha-tested cutouts with shared received-float defaults and native byte-quantized references, or static single-base texture-alpha translucency. Opaque brushes must seal the component. Translucent batches draw after opaque/cutout batches and sort by batch-center depth in miniature coordinates; intersecting or cyclic surfaces can blend in the wrong order. Fog applies before blending and HDR exposure after linear composition; the existing premultiplied composite retains the 2D background contribution. Terrain and fixed models remain opaque. Portals, water, instances and runtime effects are unsupported inside it. Distant terrain and fixed static props require certified conservative separation; changes to consumed original VMT/VTF/model sources or winning lookup paths retire readiness and require preparation again. Content catalogue refresh remains explicit. Main picking, source, selection, history and camera remain ordinary editor state. 2D sky preview is independent, with combined fog material compatibility required. No native framebuffer parity claim."})
+            "policy":"Choose a root sky_camera in a sealed component. Preparation expands saved instances before finding the component, then filters display geometry by editor visibility. Terrain uses authored fine triangles, BASE UVs and smooth normals. Fixed prop_static meshes use LOD 0, model UVs and transformed normals. Both clip to the selected leaves. Terrain stays opaque. Flat brushes and supported models can use cutouts or texture-alpha translucency. Opaque brushes must seal the component. Translucent batches sort by center depth, so intersecting surfaces may blend incorrectly. Static camera fog precedes blending and HDR exposure follows linear composition. Water, portals and runtime effects inside the component are unsupported. Changes to consumed sources or winning lookup paths require fresh preparation. This preview leaves picking, selection, history and the editor camera unchanged. Independent 2D sky backgrounds must support the combined fog settings. Native LOD, lighting and area visibility can differ."})
     }
 
     fn retire_sky3d_preview(&mut self, status: &'static str, issue: Option<String>) {

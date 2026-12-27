@@ -62,6 +62,7 @@ mod instance_contents;
 mod instance_extraction;
 mod instance_reference;
 mod model_animation;
+mod native_view;
 mod object_picking;
 mod outliner;
 mod palette;
@@ -104,6 +105,7 @@ struct Ui {
     object_cycle: object_picking::Gesture,
     seen_log: u64,
     game_log_window: Option<GameLogWindow>,
+    native_view: Option<NativeViewWindow>,
     last_log_refresh: Instant,
     entity_window: Option<EntityWindow>,
     player_current_window: Option<PlayerCurrentWindow>,
@@ -258,6 +260,7 @@ impl Ui {
             object_cycle: object_picking::Gesture::default(),
             seen_log: 0,
             game_log_window: None,
+            native_view: None,
             last_log_refresh: Instant::now(),
             entity_window: None,
             player_current_window: None,
@@ -1837,6 +1840,11 @@ fn create_document_window(
         &ui,
         true
     ));
+    root_callback!(@named app, ui, on_native_view, |app| {
+        if let Err(error) = native_view::show(&ui) {
+            app.unwrap().set_message(error.to_string().into());
+        }
+    });
     root_callback!(app, ui, on_game_log, |app| show_game_log(
         &app.unwrap(),
         &ui

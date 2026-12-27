@@ -357,8 +357,15 @@ impl Renderer {
             || scene.indices.len() * std::mem::size_of::<u32>() > limits.max_buffer_size as usize
             || limits.max_texture_dimension_2d < sky3d::MAX_TARGET_DIMENSION
             || scene.materials.iter().any(|material| {
-                material.info.width > limits.max_texture_dimension_2d
-                    || material.info.height > limits.max_texture_dimension_2d
+                let info = &material.info;
+                info.base
+                    .iter()
+                    .chain(&info.blend)
+                    .chain(info.detail.ready().map(|d| &d.texture))
+                    .any(|texture| {
+                        texture.width > limits.max_texture_dimension_2d
+                            || texture.height > limits.max_texture_dimension_2d
+                    })
             })
         {
             return Err("3D sky geometry/material/target exceeds GPU device limits".into());
@@ -368,6 +375,12 @@ impl Renderer {
         let mut materials = Vec::with_capacity(scene.materials.len());
         for material in &scene.materials {
             let info = &material.info;
+            if info.blend_texture.is_some() != info.blend.is_some() {
+                return Err(format!(
+                    "3D sky material {} lost its blend layer",
+                    info.name
+                ));
+            }
             let texture = info
                 .base
                 .as_ref()
@@ -379,7 +392,11 @@ impl Renderer {
                 ctx,
                 info,
                 material.unlit,
-                &self.sampler,
+                if material.clamp_edges {
+                    &self.icon_sampler
+                } else {
+                    &self.sampler
+                },
                 texture.into(),
                 material.alpha_reference,
             )?);
@@ -418,6 +435,14 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
+                    resource: self.inert_detail_radiance.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.inert_detail_radiance.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: self.inert_detail_radiance.as_entire_binding(),
                 },
             ],

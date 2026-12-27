@@ -3,13 +3,13 @@ use std::io;
 
 use crate::{
     CaptureEnvironment, CaptureFailure, CaptureObserver, CaptureReceipt, CaptureRequest,
-    CleanupDisposition,
+    CleanupDisposition, ViewFrame, ViewRequest,
 };
 
 fn unsupported() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "Native reflection capture requires the Linux Steam client, Cage, grim and Bubblewrap; editing, rendering and compilation without generated reflections remain available",
+        "Native CS:S views and reflection capture require the Linux Steam client, Cage, grim and Bubblewrap",
     )
 }
 
@@ -41,4 +41,14 @@ pub fn capture_with_cleanup(
 
 pub fn worker_entry(_arguments: Vec<OsString>) -> io::Result<()> {
     Err(unsupported())
+}
+
+pub fn render_view(
+    _request: ViewRequest,
+    observer: &mut dyn CaptureObserver,
+) -> Result<ViewFrame, CaptureFailure> {
+    Err(CaptureFailure {
+        error: observer.checkpoint().err().unwrap_or_else(unsupported),
+        cleanup: CleanupDisposition::Confirmed,
+    })
 }

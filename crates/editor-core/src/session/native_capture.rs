@@ -45,7 +45,7 @@ fn checked_engine(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Session {
-    fn resolve_native_capture(
+    pub(super) fn resolve_native_capture(
         game: &GameFs,
         engine: Option<&Path>,
         steam: Option<&Path>,

@@ -7,6 +7,7 @@ use crate::session::compilation::{CompileOrigin, CompileRequest, CompileResult};
 use crate::session::{Actor, LaunchOrigin, LaunchRequest, Session};
 
 mod background;
+pub use crate::session::native_view::NativeFrame;
 pub use background::BackgroundSession;
 mod compile_queue;
 pub(crate) mod native_activity;
@@ -33,6 +34,50 @@ pub type SharedSession = Arc<Mutex<Session>>;
 
 pub fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
     session.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct NativeViewSubmission {
+    session: SharedSession,
+    actor: Actor,
+    request: crate::session::native_view::NativeView,
+}
+
+pub struct NativeViewCancellation(std::sync::Weak<compiler::Control>);
+
+impl Drop for NativeViewCancellation {
+    fn drop(&mut self) {
+        if let Some(control) = self.0.upgrade() {
+            let _ = control.cancel();
+        }
+    }
+}
+
+impl NativeViewSubmission {
+    pub fn begin(session: &SharedSession, actor: Actor) -> Result<Self, String> {
+        let request = BackgroundSession::for_command_of(session, actor).begin_native_view(actor)?;
+        Ok(Self {
+            session: session.clone(),
+            actor,
+            request,
+        })
+    }
+
+    pub fn cancellation(&self) -> NativeViewCancellation {
+        NativeViewCancellation(Arc::downgrade(&self.request.control))
+    }
+
+    pub fn channel(&self) -> render::LightingChannel {
+        self.request.channel
+    }
+
+    pub fn run(mut self) -> Result<NativeFrame, String> {
+        let result = self.request.render();
+        BackgroundSession::for_job_of(&self.session, self.actor).finish_native_view(
+            self.actor,
+            &self.request,
+            result,
+        )
+    }
 }
 
 pub(crate) struct LaunchSubmission {

@@ -874,13 +874,14 @@ fn child_admission(
     targets: &map_core::light::Targets<'_>,
     definitions: &source_formats::fgd::Catalog,
 ) -> Result<(), String> {
+    let mut light_groups = crate::lighting::styles::Groups::default();
     for entity in child.entities.iter().filter(|entity| !entity.hidden) {
         control.checkpoint()?;
         if is_instance(entity) {
             continue;
         }
         if let Some(kind) = entities::kind(entity) {
-            entities::admit_with_targets(entity, kind, targets, definitions)
+            entities::admit_with_targets(entity, kind, targets, definitions, &mut light_groups)
                 .map_err(|error| format!("Child {} {}: {error}", kind.label(), entity.id))?;
             continue;
         }

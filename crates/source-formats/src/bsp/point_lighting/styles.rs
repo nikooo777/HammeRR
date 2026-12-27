@@ -41,10 +41,19 @@ const STOCK_PATTERNS: [&[u8]; 13] = [
     b"mmnnmmnnnmmnn",
 ];
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct AuthoredLightStyles {
     overrides: [Option<Box<[u8]>>; STYLE_COUNT],
     dynamic_lights: Vec<WorldLight>,
+}
+
+impl Default for AuthoredLightStyles {
+    fn default() -> Self {
+        Self {
+            overrides: std::array::from_fn(|_| None),
+            dynamic_lights: Vec::new(),
+        }
+    }
 }
 
 impl AuthoredLightStyles {
@@ -77,32 +86,54 @@ impl AuthoredLightStyles {
         entities: &[FlatBlock],
         checkpoint: &mut impl FnMut() -> io::Result<()>,
     ) -> io::Result<Self> {
-        let mut overrides: [Option<Box<[u8]>>; STYLE_COUNT] = std::array::from_fn(|_| None);
+        let mut styles = Self::default();
         for (index, entity) in entities.iter().enumerate() {
             checkpoint()?;
-            let Some((style, pattern)) = spawn_pattern(entity).map_err(|error| {
+            styles.add_entity(entity).map_err(|error| {
                 invalid(format!(
                     "Authored light styles, entity {}: {error}",
                     index + 1
                 ))
-            })?
-            else {
-                continue;
-            };
-            if let Some(previous) = &overrides[style] {
-                if previous.as_ref() != pattern {
-                    return Err(invalid(format!(
-                        "Authored light style {style} has conflicting map-start patterns",
-                    )));
-                }
-            } else {
-                overrides[style] = Some(pattern.into());
-            }
+            })?;
         }
-        Ok(Self {
-            overrides,
-            dynamic_lights: Vec::new(),
+        Ok(styles)
+    }
+
+    pub fn add_entity(&mut self, entity: &FlatBlock) -> io::Result<()> {
+        let Some((style, pattern)) = spawn_pattern(entity)? else {
+            return Ok(());
+        };
+        if let Some(previous) = &self.overrides[style] {
+            if previous.as_ref() != pattern {
+                return Err(invalid(format!(
+                    "Authored light style {style} has conflicting map-start patterns",
+                )));
+            }
+        } else {
+            self.overrides[style] = Some(pattern.into());
+        }
+        Ok(())
+    }
+
+    fn pattern(&self, style: usize) -> Option<&[u8]> {
+        self.overrides[style].as_deref().or_else(|| {
+            if style == BLACK_STYLE {
+                Some(b"a".as_slice())
+            } else {
+                STOCK_PATTERNS.get(style).copied()
+            }
         })
+    }
+
+    pub fn peak_gain(&self, style: u8) -> io::Result<f32> {
+        if usize::from(style) >= STYLE_COUNT {
+            return Err(invalid("Light style must be from 0 to 63"));
+        }
+        let units = self
+            .pattern(usize::from(style))
+            .and_then(|pattern| pattern.iter().copied().max())
+            .map_or(DEFAULT_STYLE_UNITS, letter_units);
+        Ok(f32::from(units) * STYLE_UNIT_SCALE)
     }
 
     pub fn retained_bytes(&self) -> usize {
@@ -129,15 +160,8 @@ impl AuthoredLightStyles {
         }
         let tick = tick as usize;
         Ok(std::array::from_fn(|style| {
-            let pattern = self.overrides[style].as_deref().or_else(|| {
-                if style == BLACK_STYLE {
-                    Some(b"a".as_slice())
-                } else {
-                    STOCK_PATTERNS.get(style).copied()
-                }
-            });
-            pattern.map_or(DEFAULT_STYLE_UNITS, |pattern| {
-                u16::from(pattern[tick % pattern.len()] - b'a') * UNITS_PER_LETTER
+            self.pattern(style).map_or(DEFAULT_STYLE_UNITS, |pattern| {
+                letter_units(pattern[tick % pattern.len()])
             })
         }))
     }
@@ -146,6 +170,10 @@ impl AuthoredLightStyles {
         self.values_at(seconds)
             .map(|values| values.map(|units| f32::from(units) * STYLE_UNIT_SCALE))
     }
+}
+
+fn letter_units(letter: u8) -> u16 {
+    u16::from(letter - b'a') * UNITS_PER_LETTER
 }
 
 fn read_bsp_entities(

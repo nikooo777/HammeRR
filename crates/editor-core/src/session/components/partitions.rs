@@ -34,7 +34,7 @@ pub struct PartitionRef {
     pub partition: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Draft {
     pub partitions: Vec<Partition>,
     pub free_partitions: Vec<subobject::FreePartition>,
@@ -691,10 +691,16 @@ impl Session {
     }
 
     pub(super) fn append_partition_guides(&mut self, mesh: &mut render::SceneMesh) {
-        let Some(draft) = self.partition_surface_draft() else {
+        let Some(drafts) = self.partition_surface_drafts() else {
             return;
         };
-        let visible = self.partition_piece_visibility(&draft);
+        for draft in drafts {
+            self.append_draft_guides(mesh, &draft);
+        }
+    }
+
+    fn append_draft_guides(&mut self, mesh: &mut render::SceneMesh, draft: &Draft) {
+        let visible = self.partition_piece_visibility(draft);
         for part in &draft.free_partitions {
             for edge in &part.edges {
                 let adjacent = part

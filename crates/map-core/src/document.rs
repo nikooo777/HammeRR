@@ -462,8 +462,8 @@ impl Document {
             removed: HashSet::new(),
             instance_order,
             start_positions: None,
-            reserved_measurement_ids: None,
-            reserved_measurement_side_ids: None,
+            reserved_object_ids: None,
+            reserved_side_ids: None,
             world: None,
             extra: None,
             cordon: None,
@@ -687,14 +687,31 @@ pub struct Transaction<'a> {
     removed: HashSet<ObjectId>,
     instance_order: Option<Ordering>,
     start_positions: Option<std::collections::HashMap<ObjectId, usize>>,
-    reserved_measurement_ids: Option<HashSet<u32>>,
-    reserved_measurement_side_ids: Option<HashSet<u32>>,
+    reserved_object_ids: Option<HashSet<u32>>,
+    reserved_side_ids: Option<HashSet<u32>>,
     world: Option<Properties>,
     extra: Option<Vec<Node>>,
     cordon: Option<Option<Node>>,
     groups: Option<Vec<Group>>,
     visgroups: Option<VisGroups>,
     recipients_in_instances: Option<Vec<InstanceRecipient>>,
+}
+
+fn reserve_missing_ids(
+    references: impl Iterator<Item = u32>,
+    next: u64,
+    limit: usize,
+) -> Result<HashSet<u32>, EditError> {
+    let mut ids = HashSet::new();
+    for id in references.filter(|id| u64::from(*id) >= next) {
+        ids.insert(id);
+        if ids.len() > limit {
+            return Err(EditError::Invalid(format!(
+                "More than {limit} missing IDs are referenced. Repair missing attachments before adding geometry"
+            )));
+        }
+    }
+    Ok(ids)
 }
 
 impl Transaction<'_> {
@@ -776,10 +793,17 @@ impl Transaction<'_> {
     }
 
     pub fn new_object_id(&mut self) -> Result<u32, EditError> {
-        if self.reserved_measurement_ids.is_none() {
-            self.reserved_measurement_ids =
-                Some(crate::measurements::reserved_origin_ids(self.vmf()));
+        if self.reserved_object_ids.is_none() {
+            let vmf = self.vmf();
+            self.reserved_object_ids = Some(reserve_missing_ids(
+                crate::measurements::reserved_origin_ids(vmf)
+                    .into_iter()
+                    .chain(crate::partition_metadata::reserved_object_ids(vmf)),
+                self.doc.next_object_id,
+                source_formats::bsp::MAX_BRUSHES,
+            )?);
         }
+        let reserved_ids = self.reserved_object_ids.as_ref().unwrap();
         loop {
             let id = u32::try_from(self.doc.next_object_id)
                 .map_err(|_| EditError::Invalid("Map object IDs are exhausted".into()))?;
@@ -787,11 +811,7 @@ impl Transaction<'_> {
             let notes = &self.doc.context()?.notes;
             let reserved = notes.contains_key(&Scope::Object(ObjectId::Solid(id)))
                 || notes.contains_key(&Scope::Object(ObjectId::Entity(id)))
-                || self
-                    .reserved_measurement_ids
-                    .as_ref()
-                    .unwrap()
-                    .contains(&id);
+                || reserved_ids.contains(&id);
             if !reserved {
                 return Ok(id);
             }
@@ -799,20 +819,27 @@ impl Transaction<'_> {
     }
 
     pub fn new_side_id(&mut self) -> Result<u32, EditError> {
-        if self.reserved_measurement_side_ids.is_none() {
-            self.reserved_measurement_side_ids =
-                Some(crate::measurements::reserved_side_ids(self.vmf()));
+        if self.reserved_side_ids.is_none() {
+            let vmf = self.vmf();
+            let receivers = vmf
+                .entities
+                .iter()
+                .flat_map(crate::surface::receiver_side_ids);
+            self.reserved_side_ids = Some(reserve_missing_ids(
+                crate::measurements::reserved_side_ids(vmf)
+                    .into_iter()
+                    .chain(crate::partition_metadata::reserved_side_ids(vmf))
+                    .chain(receivers),
+                self.doc.next_side_id,
+                source_formats::bsp::MAX_BRUSH_SIDES,
+            )?);
         }
+        let reserved = self.reserved_side_ids.as_ref().unwrap();
         loop {
             let id = u32::try_from(self.doc.next_side_id)
                 .map_err(|_| EditError::Invalid("Map face IDs are exhausted".into()))?;
             self.doc.next_side_id += 1;
-            if !self
-                .reserved_measurement_side_ids
-                .as_ref()
-                .unwrap()
-                .contains(&id)
-            {
+            if !reserved.contains(&id) {
                 return Ok(id);
             }
         }
@@ -942,6 +969,7 @@ impl Transaction<'_> {
     }
 
     pub fn entity_mut(&mut self, id: u32) -> Result<&mut Entity, EditError> {
+        self.reserved_side_ids = None;
         self.touch(ObjectId::Entity(id));
         self.doc
             .vmf
@@ -986,6 +1014,12 @@ impl Transaction<'_> {
         )?;
         self.capture_object_order();
         self.touch(id);
+        if self.reserved_side_ids.is_some()
+            && crate::surface::receiver_side_ids(&entity)
+                .any(|side| u64::from(side) >= self.doc.next_side_id)
+        {
+            self.reserved_side_ids = None;
+        }
         self.doc.vmf.entities.push(entity);
         Ok(id)
     }
@@ -1053,9 +1087,14 @@ impl Transaction<'_> {
     }
 
     pub(crate) fn set_editor_metadata(&mut self, key: &str, node: Option<Node>) {
-        if key == crate::measurements::KEY {
-            self.reserved_measurement_ids = None;
-            self.reserved_measurement_side_ids = None;
+        if matches!(
+            key,
+            crate::measurements::KEY
+                | crate::partition_metadata::KEY
+                | crate::free_partition_metadata::KEY
+        ) {
+            self.reserved_object_ids = None;
+            self.reserved_side_ids = None;
         }
         self.extra.get_or_insert_with(|| self.doc.vmf.extra.clone());
         let existing = self.doc.vmf.extra.iter().position(|node| node.key == key);

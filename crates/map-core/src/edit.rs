@@ -440,9 +440,60 @@ fn in_compiled_order(document: &Document, ids: &[ObjectId]) -> Result<Vec<usize>
     Ok(order)
 }
 
+pub(crate) fn validate_copy_entity(
+    entity: &Entity,
+    catalog: Option<&source_formats::fgd::Catalog>,
+) -> Result<(), EditError> {
+    let id = entity.id;
+    if entity.properties.get_all("classname").count() != 1 {
+        return Err(invalid(format!(
+            "Entity {id} needs one unambiguous classname before copying"
+        )));
+    }
+    if crate::overlay::is_overlay(entity) || crate::overlay::water::has_transition_data(entity) {
+        return Err(invalid(format!(
+            "Entity {id} has an overlay projection. Leave it out and add a new overlay to the copies"
+        )));
+    }
+    let class = entity.classname().and_then(|name| catalog?.class(name));
+    for (key, value) in entity.properties.iter() {
+        if !value.trim().is_empty() && crate::surface::side_reference_field(key, class) {
+            return Err(invalid(format!(
+                "Entity {id} has face bindings ({key}) that cannot be copied. Remove the bindings or leave it out"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_source_entities<'a>(
+    document: &'a Document,
+    ids: &[ObjectId],
+    catalog: Option<&source_formats::fgd::Catalog>,
+) -> Result<Vec<&'a Entity>, EditError> {
+    let mut entities = Vec::new();
+    for &id in ids {
+        if let ObjectId::Entity(entity) = id {
+            let entity = document.entity(entity).ok_or(EditError::NotFound(id))?;
+            validate_copy_entity(entity, catalog)?;
+            entities.push(entity);
+        }
+    }
+    Ok(entities)
+}
+
 /// Copies objects with fresh ids, offset by `offset`. The copies keep the
 /// order of the compiled map among themselves and are returned in the order of `ids`.
 pub fn duplicate(
+    tx: &mut Transaction,
+    ids: &[ObjectId],
+    offset: DVec3,
+) -> Result<Vec<ObjectId>, EditError> {
+    copy_source_entities(tx.document(), ids, None)?;
+    duplicate_admitted(tx, ids, offset)
+}
+
+pub(crate) fn duplicate_admitted(
     tx: &mut Transaction,
     ids: &[ObjectId],
     offset: DVec3,

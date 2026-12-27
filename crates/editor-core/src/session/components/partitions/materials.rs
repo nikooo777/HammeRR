@@ -115,7 +115,7 @@ impl Draft {
 }
 
 impl Session {
-    pub(super) fn partition_surface_draft(&self) -> Option<Draft> {
+    pub(super) fn partition_surface_drafts(&self) -> Option<Vec<Draft>> {
         if let Some(draft) = self
             .geometry
             .components
@@ -123,7 +123,7 @@ impl Session {
             .as_ref()
             .and_then(|preview| preview.partition.as_ref())
         {
-            return Some(draft.clone());
+            return Some(vec![draft.clone()]);
         }
         let ids = if self.geometry.components.picking.is_some() {
             self.component_solids().into_iter().collect::<BTreeSet<_>>()
@@ -138,41 +138,38 @@ impl Session {
         if ids.is_empty() {
             return None;
         }
-        let metadata =
-            map_core::partition_metadata::Metadata::parse(self.render_document().vmf()).ok()?;
-        let partitions = metadata
-            .resolve(self.render_document())
-            .into_iter()
-            .filter(|entry| ids.contains(&entry.source.solid))
-            .filter_map(|entry| entry.result.ok())
-            .collect::<Vec<_>>();
-        let free_metadata =
-            map_core::free_partition_metadata::Metadata::parse(self.render_document().vmf())
-                .ok()?;
-        let free_partitions = free_metadata
-            .resolve(self.render_document())
-            .into_iter()
-            .filter(|entry| ids.contains(&entry.solid))
-            .filter_map(|entry| entry.result.ok())
-            .collect::<Vec<_>>();
-        let (mut materials, mut textures) =
-            super::free::saved_surfaces(&free_metadata, &free_partitions);
-        materials.extend(saved_materials(&metadata, &partitions));
-        textures.extend(super::textures::saved_textures(
-            self.render_document(),
-            &metadata,
-            &partitions,
-        ));
-        Some(Draft {
-            materials,
-            textures,
-            partitions,
-            free_partitions,
-            rise: 0.0,
-            roof_texture_lock: false,
-            neighbor_texture_lock: false,
-            selection: BTreeSet::new(),
-        })
+        let document = self.render_document();
+        let metadata = map_core::partition_metadata::Metadata::parse(document.vmf()).ok()?;
+        let free = map_core::free_partition_metadata::Metadata::parse(document.vmf()).ok()?;
+        let mut drafts = Vec::new();
+        for intent in metadata.entries.values() {
+            if ids.contains(&intent.source.solid)
+                && let Ok(partition) = intent.resolve(document)
+            {
+                let partitions = vec![partition];
+                drafts.push(Draft {
+                    materials: saved_materials(&metadata, &partitions),
+                    textures: super::textures::saved_textures(document, &metadata, &partitions),
+                    partitions,
+                    ..Draft::default()
+                });
+            }
+        }
+        for intent in free.entries.values() {
+            if ids.contains(&intent.solid)
+                && let Ok(partition) = intent.resolve(document)
+            {
+                let free_partitions = vec![partition];
+                let (materials, textures) = super::free::saved_surfaces(&free, &free_partitions);
+                drafts.push(Draft {
+                    materials,
+                    textures,
+                    free_partitions,
+                    ..Draft::default()
+                });
+            }
+        }
+        Some(drafts)
     }
 
     pub(in crate::session) fn partition_face_overlays(&self) -> Vec<render::scene::FaceOverlay> {
@@ -190,56 +187,55 @@ impl Session {
         {
             return Vec::new();
         }
-        let Some(draft) = self
-            .partition_surface_draft()
-            .filter(|draft| draft.rise == 0.0)
-        else {
+        let Some(drafts) = self.partition_surface_drafts() else {
             return Vec::new();
         };
-        draft
-            .pieces()
-            .into_iter()
-            .filter_map(|piece| {
-                let target = PartitionRef {
-                    solid: piece.solid,
-                    partition: piece.id,
-                };
-                if !draft
-                    .materials
-                    .keys()
-                    .chain(draft.textures.keys())
-                    .any(|target| target.solid == piece.solid)
-                {
-                    return None;
-                }
-                let source = map_core::surface::side(
-                    &self.document,
-                    map_core::surface::FaceId {
-                        solid: piece.solid,
-                        side: piece.side,
-                    },
-                )?;
-                Some(render::scene::FaceOverlay {
-                    source: map_core::surface::FaceId {
-                        solid: piece.solid,
-                        side: piece.side,
-                    },
-                    points: piece.points,
-                    material: draft
-                        .effective_piece_material(
-                            &self.document,
-                            piece.solid,
-                            piece.side,
-                            piece.id,
-                        )?
-                        .to_string(),
-                    projection: draft
-                        .textures
-                        .get(&target)
-                        .and_then(|texture| texture.project(source).ok()),
-                })
-            })
+        drafts
+            .iter()
+            .filter(|draft| draft.rise == 0.0)
+            .flat_map(|draft| self.draft_face_overlays(draft))
             .collect()
+    }
+
+    fn draft_face_overlays(
+        &self,
+        draft: &Draft,
+    ) -> impl Iterator<Item = render::scene::FaceOverlay> {
+        draft.pieces().into_iter().filter_map(move |piece| {
+            let target = PartitionRef {
+                solid: piece.solid,
+                partition: piece.id,
+            };
+            if !draft
+                .materials
+                .keys()
+                .chain(draft.textures.keys())
+                .any(|target| target.solid == piece.solid)
+            {
+                return None;
+            }
+            let source = map_core::surface::side(
+                &self.document,
+                map_core::surface::FaceId {
+                    solid: piece.solid,
+                    side: piece.side,
+                },
+            )?;
+            Some(render::scene::FaceOverlay {
+                source: map_core::surface::FaceId {
+                    solid: piece.solid,
+                    side: piece.side,
+                },
+                points: piece.points,
+                material: draft
+                    .effective_piece_material(&self.document, piece.solid, piece.side, piece.id)?
+                    .to_string(),
+                projection: draft
+                    .textures
+                    .get(&target)
+                    .and_then(|texture| texture.project(source).ok()),
+            })
+        })
     }
 
     pub(super) fn partition_piece_visibility(
@@ -261,15 +257,19 @@ impl Session {
         draft: &Draft,
         include_outputs: bool,
     ) -> BTreeMap<PartitionRef, bool> {
-        let hidden = self.hidden_tool_brushes();
-        let no_tools = HashSet::new();
-        let inward = self
+        let extrusion = self
             .geometry
             .components
             .preview
             .as_ref()
-            .and_then(|preview| preview.extrusion.as_ref())
-            .is_some_and(|extrusion| extrusion.spec.height < 0.0);
+            .and_then(|preview| preview.extrusion.as_ref());
+        let inward = extrusion.is_some_and(|extrusion| extrusion.spec.height < 0.0);
+        let hidden = if include_outputs && extrusion.is_some() {
+            self.hidden_tool_brushes()
+        } else {
+            HashSet::new()
+        };
+        let no_tools = HashSet::new();
         let mut visible = BTreeMap::new();
         for piece in draft.pieces() {
             let reference = PartitionRef {

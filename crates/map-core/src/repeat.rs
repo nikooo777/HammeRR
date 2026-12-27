@@ -132,26 +132,7 @@ fn validate_sources_with_limit(
                 let entity = document
                     .entity(id)
                     .ok_or(EditError::NotFound(ObjectId::Entity(id)))?;
-                if entity
-                    .properties
-                    .0
-                    .iter()
-                    .filter(|(key, _)| key.eq_ignore_ascii_case("classname"))
-                    .count()
-                    != 1
-                {
-                    return Err(invalid(format!(
-                        "Entity {id} needs one unambiguous classname before repeating"
-                    )));
-                }
-                if entity.classname().is_some_and(|class| {
-                    class.eq_ignore_ascii_case("info_overlay")
-                        || class.eq_ignore_ascii_case("info_overlay_transition")
-                }) {
-                    return Err(invalid(
-                        "Overlays cannot be copied. Leave them out, then add new overlays to the copies",
-                    ));
-                }
+                edit::validate_copy_entity(entity, Some(catalog))?;
                 let class = entity.classname().and_then(|name| catalog.class(name));
                 if entity.properties.0.iter().any(|(key, value)| {
                     !value.is_empty()
@@ -160,17 +141,13 @@ fn validate_sources_with_limit(
                                 |property| {
                                     matches!(
                                         property.kind.as_str(),
-                                        "sidelist"
-                                            | "side_list"
-                                            | "node_dest"
-                                            | "node_id"
-                                            | "node_source"
+                                        "node_dest" | "node_id" | "node_source"
                                     )
                                 },
                             ))
                 }) {
                     return Err(invalid(format!(
-                        "Entity {id} has node/side IDs that repeat arrays cannot safely remap"
+                        "Entity {id} has node IDs that repeat arrays cannot safely remap"
                     )));
                 }
                 sides += entity
@@ -621,13 +598,7 @@ pub fn duplicate_with_own_path_names(
         return Err(invalid("Give each object to duplicate only once"));
     }
     let document = tx.document();
-    let entities = ids
-        .iter()
-        .filter_map(|id| match id {
-            ObjectId::Entity(id) => document.entity(*id),
-            ObjectId::Solid(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let entities = edit::copy_source_entities(document, ids, Some(catalog))?;
     let name_of = |entity: &source_formats::vmf::Entity| {
         entity
             .properties
@@ -644,7 +615,7 @@ pub fn duplicate_with_own_path_names(
         .iter()
         .any(|entity| references::is_path_node(entity) || references::needs_own_name(entity))
     {
-        return edit::duplicate(tx, ids, offset);
+        return edit::duplicate_admitted(tx, ids, offset);
     }
     let holders = entities
         .iter()
@@ -662,7 +633,7 @@ pub fn duplicate_with_own_path_names(
         )));
     }
     if path_names.is_empty() {
-        return edit::duplicate(tx, ids, offset);
+        return edit::duplicate_admitted(tx, ids, offset);
     }
     let names = source_names(document, &holders)?;
     validate_opaque_links(document, &sources, &names)?;
@@ -685,7 +656,7 @@ pub fn duplicate_with_own_path_names(
         )));
     }
     let renamed = planned_names(document, tx, catalog, &names, &scan)?;
-    let copies = edit::duplicate(tx, ids, offset)?;
+    let copies = edit::duplicate_admitted(tx, ids, offset)?;
     let mapping = ids
         .iter()
         .zip(&copies)
@@ -963,7 +934,7 @@ fn create_plan_with_limit(
         .enumerate()
     {
         let index = offset as u32 + 1;
-        let objects = edit::duplicate(tx, ids, DVec3::ZERO)?;
+        let objects = edit::duplicate_admitted(tx, ids, DVec3::ZERO)?;
         if objects.len() != ids.len() {
             return Err(invalid(
                 "Placement copies no longer match their source objects",

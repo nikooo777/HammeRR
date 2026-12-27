@@ -80,6 +80,11 @@ See [Roof ridge](components.md#roof-ridge).
 **Keep top texture at corners** attaches outward top textures.
 **Keep floor texture at corners** attaches inward floor textures.
 
+Before an inward cut, rebind any cubemap, overlay or water transition on a
+face the cut will split, reshape or remove. Applying the cut clears all saved
+cuts on each changed brush, including plans on its other faces. One Undo
+restores the brushes and their plans.
+
 ## Plan materials and texture placement
 
 1. Highlight the required pieces.

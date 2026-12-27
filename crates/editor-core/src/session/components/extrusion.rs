@@ -62,6 +62,7 @@ impl Session {
                 )
             })
             .map_err(|error| error.to_string())?;
+        require_unbound_side_references(self, &plan.changed_sides)?;
         Ok(self.install_component_preview(Preview {
             extrusion: Some(Draft {
                 spec,
@@ -86,6 +87,7 @@ impl Session {
                 "Highlighted pieces changed; preview the extrusion again before Apply".into(),
             );
         }
+        require_unbound_side_references(self, &extrusion.plan.changed_sides)?;
         let partitions = draft.partitions.clone();
         let materials = draft.material_plan();
         let textures = draft.texture_plan();

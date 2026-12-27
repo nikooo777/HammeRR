@@ -11,6 +11,26 @@ pub struct FaceId {
     pub side: u32,
 }
 
+pub fn side_reference_field(key: &str, class: Option<&source_formats::fgd::Class>) -> bool {
+    key.eq_ignore_ascii_case("sides")
+        || key.eq_ignore_ascii_case("sides2")
+        || class
+            .and_then(|class| class.property(key))
+            .is_some_and(|property| {
+                matches!(property.kind.as_str(), "side" | "sidelist" | "side_list")
+            })
+}
+
+pub(crate) fn receiver_side_ids(entity: &source_formats::vmf::Entity) -> impl Iterator<Item = u32> {
+    entity
+        .properties
+        .iter()
+        .filter_map(|(key, value)| side_reference_field(key, None).then_some(value))
+        .chain(crate::overlay::water::side_lists(entity))
+        .flat_map(str::split_whitespace)
+        .filter_map(|value| value.parse().ok())
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SurfaceEdit {
     pub terrain: Option<crate::displacement::Operation>,

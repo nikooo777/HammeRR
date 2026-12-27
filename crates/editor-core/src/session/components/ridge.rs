@@ -278,15 +278,16 @@ fn check_side_references(
     cubemaps: bool,
     overlays: bool,
 ) -> Result<(), String> {
+    if sides.is_empty() {
+        return Ok(());
+    }
     let existing = session.document.vmf().side_ids().collect::<BTreeSet<_>>();
     for entity in &session.document.vmf().entities {
+        let class = entity
+            .classname()
+            .and_then(|name| session.definitions.class(name));
         for (key, value) in entity.properties.iter() {
-            let typed = session
-                .definitions
-                .class(entity.classname().unwrap_or_default())
-                .and_then(|class| class.property(key))
-                .is_some_and(|property| matches!(property.kind.as_str(), "sidelist" | "side_list"));
-            if !key.eq_ignore_ascii_case("sides") && !typed {
+            if !map_core::surface::side_reference_field(key, class) {
                 continue;
             }
             let ids = parsed_side_references(entity, key, value, &existing)?;
@@ -296,11 +297,22 @@ fn check_side_references(
                         && entity
                             .classname()
                             .is_some_and(|class| class.eq_ignore_ascii_case("info_overlay"))));
-            if !remapped && ids.iter().any(|id| sides.contains(id)) {
+            if !remapped && let Some(id) = ids.into_iter().find(|id| sides.contains(id)) {
                 return Err(format!(
-                    "entity:{} is attached to a face that this would split ({key}). Remove it first and add it again afterwards",
+                    "entity:{} is attached to side:{id} ({key}). Rebind it or remove the attachment before changing that face",
                     entity.id
                 ));
+            }
+        }
+        if !overlays {
+            for value in map_core::overlay::water::side_lists(entity) {
+                let ids = parse_side_list(entity, "water overlay sides", value, &existing)?;
+                if let Some(id) = ids.into_iter().find(|id| sides.contains(id)) {
+                    return Err(format!(
+                        "entity:{} has a water transition bound to side:{id}. Rebind or remove it before changing that face",
+                        entity.id
+                    ));
+                }
             }
         }
     }
@@ -313,10 +325,23 @@ pub(super) fn parsed_side_references(
     value: &str,
     existing: &BTreeSet<u32>,
 ) -> Result<Vec<u32>, String> {
-    if entity.properties.get_all(key).count() != 1 || value.len() > 16 * 1024 {
+    if entity.properties.get_all(key).count() != 1 {
         return Err(
-            "Ambiguous or oversized inbound side binding; repair it before changing face topology"
-                .into(),
+            "Ambiguous inbound side binding; repair it before changing face topology".into(),
+        );
+    }
+    parse_side_list(entity, key, value, existing)
+}
+
+fn parse_side_list(
+    entity: &source_formats::vmf::Entity,
+    key: &str,
+    value: &str,
+    existing: &BTreeSet<u32>,
+) -> Result<Vec<u32>, String> {
+    if value.len() > 16 * 1024 {
+        return Err(
+            "Oversized inbound side binding; repair it before changing face topology".into(),
         );
     }
     let mut seen = BTreeSet::new();

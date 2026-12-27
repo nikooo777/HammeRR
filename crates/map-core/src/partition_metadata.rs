@@ -169,12 +169,42 @@ fn encoded(ids: &[u32]) -> String {
     ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
 }
 
+fn saved_fields(vmf: &Vmf) -> impl Iterator<Item = &Node> {
+    vmf.extra
+        .iter()
+        .filter(|node| matches!(node.key.as_str(), KEY | crate::free_partition_metadata::KEY))
+        .filter_map(Node::children)
+        .flatten()
+        .filter(|node| node.key == "partition")
+        .filter_map(Node::children)
+        .flatten()
+}
+
+pub(crate) fn reserved_object_ids(vmf: &Vmf) -> impl Iterator<Item = u32> {
+    saved_fields(vmf)
+        .filter(|node| node.key == "solid")
+        .filter_map(Node::as_str)
+        .filter_map(|value| value.parse().ok())
+}
+
+pub(crate) fn reserved_side_ids(vmf: &Vmf) -> impl Iterator<Item = u32> {
+    saved_fields(vmf)
+        .filter(|node| {
+            matches!(node.key.as_str(), "side" | "edges" | "corner")
+                || MEMBERSHIP_FIELDS.contains(&node.key.as_str())
+        })
+        .filter_map(Node::as_str)
+        .flat_map(str::split_whitespace)
+        .filter_map(|value| value.parse().ok())
+}
+
 pub(crate) fn checked_top_material(material: &str) -> Result<&str, String> {
     if material.len() > MAX_TEXT_BYTES {
         return Err("Partition metadata exceeds the shared 64 KiB text budget".into());
     }
+    source_formats::keyvalues::validate_string(material).map_err(|error| error.to_string())?;
     if material.trim().is_empty() || material.chars().any(char::is_control) {
-        return Err("Planned top materials need nonempty names without control characters".into());
+        return Err("Partition materials need nonempty names without control characters".into());
     }
     Ok(material.trim())
 }

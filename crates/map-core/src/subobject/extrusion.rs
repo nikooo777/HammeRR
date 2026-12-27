@@ -43,6 +43,7 @@ pub struct ExtrusionPiece {
 pub struct ExtrusionPlan {
     pub pieces: Vec<ExtrusionPiece>,
     pub fragments: Vec<ExtrusionFragment>,
+    pub changed_sides: BTreeSet<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,15 +109,12 @@ pub fn plan_partition_extrusion_with_surfaces(
             "Extrusion depth must have magnitude 0.125–4096 units; positive adds outward, negative cuts inward",
         ));
     }
-    if spec
+    let wall_material = spec
         .wall_material
-        .as_ref()
-        .is_some_and(|material| material.trim().is_empty())
-    {
-        return Err(invalid(
-            "Choose a nonempty wall material, or inherit boundary materials",
-        ));
-    }
+        .as_deref()
+        .map(crate::partition_metadata::normalize_top_material)
+        .transpose()
+        .map_err(EditError::Invalid)?;
     if selection.is_empty() || selection.len() > MAX_EXTRUSION_PIECES {
         return Err(invalid("Select 1–32 flat pieces to extrude"));
     }
@@ -245,8 +243,8 @@ pub fn plan_partition_extrusion_with_surfaces(
                 scale: crate::edit::DEFAULT_TEXTURE_SCALE,
             };
             side.rotation = 0.0;
-            if let Some(material) = &spec.wall_material {
-                side.material = material.trim().to_ascii_uppercase();
+            if let Some(material) = &wall_material {
+                side.material.clone_from(material);
             }
             sides.push(side);
             faces.push(ExtrusionFace {
@@ -297,6 +295,7 @@ pub fn plan_partition_extrusion_with_surfaces(
     let mut plan = ExtrusionPlan {
         pieces,
         fragments: Vec::new(),
+        changed_sides: BTreeSet::new(),
     };
     if spec.height < 0.0 {
         plan_inward(document, &mut plan)?;
@@ -306,6 +305,7 @@ pub fn plan_partition_extrusion_with_surfaces(
 
 fn plan_inward(document: &Document, plan: &mut ExtrusionPlan) -> Result<(), EditError> {
     crate::partition_metadata::Metadata::parse(document.vmf()).map_err(EditError::Invalid)?;
+    crate::free_partition_metadata::Metadata::parse(document.vmf()).map_err(EditError::Invalid)?;
     let used = document.vmf().side_ids().collect::<BTreeSet<_>>();
     let mut temporary = u32::MAX;
     let mut cut_faces = BTreeMap::new();
@@ -355,8 +355,30 @@ fn plan_inward(document: &Document, plan: &mut ExtrusionPlan) -> Result<(), Edit
                 "Brush {id}: inward extrusion would remove the entire source; select fewer pieces or reduce the depth"
             )));
         }
+        let original = topology(source)?;
+        let mut remaining = original
+            .faces
+            .iter()
+            .map(|face| (face.side, face))
+            .collect::<BTreeMap<_, _>>();
         for fragment in fragments {
-            topology(&fragment)?;
+            let shape = topology(&fragment)?;
+            for face in &shape.faces {
+                if cut_faces.contains_key(&face.side) {
+                    continue;
+                }
+                let unchanged = remaining.remove(&face.side).is_some_and(|before| {
+                    before.vertices.len() == face.vertices.len()
+                        && before.vertices.iter().all(|&a| {
+                            face.vertices.iter().any(|&b| {
+                                original.vertices[a].position == shape.vertices[b].position
+                            })
+                        })
+                });
+                if !unchanged {
+                    plan.changed_sides.insert(face.side);
+                }
+            }
             let faces = fragment
                 .sides
                 .iter()
@@ -376,6 +398,7 @@ fn plan_inward(document: &Document, plan: &mut ExtrusionPlan) -> Result<(), Edit
                 faces,
             });
         }
+        plan.changed_sides.extend(remaining.into_keys());
     }
     Ok(())
 }
@@ -394,15 +417,8 @@ fn apply_inward(tx: &mut Transaction, plan: &mut ExtrusionPlan) -> Result<(), Ed
             face.side = side.id;
         }
     }
-    let mut metadata =
-        crate::partition_metadata::Metadata::parse(tx.vmf()).map_err(EditError::Invalid)?;
-    let count = metadata.entries.len();
-    metadata
-        .entries
-        .retain(|(solid, _), _| !retained_solids.contains(solid));
-    if count != metadata.entries.len() {
-        metadata.write(tx)?;
-    }
+    crate::partition_metadata::transfer::remove_for_solids(tx, &retained_solids)?;
+    crate::free_partition_metadata::transfer::remove_for_solids(tx, &retained_solids)?;
     for id in retained_solids {
         let fragments = plan
             .fragments

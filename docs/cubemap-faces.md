@@ -27,6 +27,10 @@ Removing every bound face rejects; rebind the helper first.
   assignment uses the original face center. A submerged cut keeps the
   binding on the original liquid surface.
 - Missing, duplicate or unsupported targets reject before applying changes.
+- Deleting a brush leaves its manual bindings marked as missing. New brushes
+  cannot inherit those face IDs, even after saving and reopening the map.
+- Duplicate, Repeat and clipboard copies require an automatic sample. To keep
+  a sample's manual bindings intact, place a new `env_cubemap` separately.
 - Bindings do not capture reflection textures. Enable [Generate reflections](reflections.md) for that.
 - The report lists root-authored faces; it does not list every face in the assembly. Sample choices and validation use the complete assembled compiler plan.
 - Child faces and helpers are read-only from the parent map. Open the child source to edit its own faces, including when it has nested references, then save it.

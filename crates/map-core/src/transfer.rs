@@ -785,6 +785,9 @@ pub fn paste(
     {
         return Err(invalid("Paste offset must be finite and within ±65536"));
     }
+    for entity in &payload.document().vmf().entities {
+        edit::validate_copy_entity(entity, Some(catalog))?;
+    }
     let pivot = match options.pivot {
         Some(pivot) => pivot,
         None => {

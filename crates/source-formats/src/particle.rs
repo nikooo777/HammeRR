@@ -66,6 +66,10 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+pub fn map_manifest_path(path: &std::path::Path) -> Result<String, String> {
+    crate::entity_resources::map_script_path(path, "maps/", "_particles")
+}
+
 pub fn manifest(data: &[u8]) -> io::Result<Vec<ManifestFile>> {
     parse_manifest(data, false)
 }

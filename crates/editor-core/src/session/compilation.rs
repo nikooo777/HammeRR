@@ -59,6 +59,8 @@ struct Job {
 pub struct CompileRequest {
     portable: Option<portable_maps::Prepared>,
     native_plan: Option<NativeCapturePlan>,
+    reservation: compiler::WriteReservation,
+    output_locks: Option<(compiler::OutputLock, compiler::OutputLock)>,
     output_claims: crate::path_claims::OutputClaims,
     token: u64,
     control: compiler::Control,
@@ -76,8 +78,6 @@ pub struct CompileRequest {
     source_path: Option<PathBuf>,
     source_stamp: Option<compiler::FileStamp>,
     instance_source: Option<compiler::instances::SourceContext>,
-    pointfile_stamp: Option<compiler::FileStamp>,
-    destination_stamp: Option<compiler::FileStamp>,
     origin: CompileOrigin,
     ticket: Option<Ticket>,
 }
@@ -100,7 +100,6 @@ pub struct CompileResult {
     content_epoch: u64,
     static_prop_sources: Option<StaticPropSources>,
     source: Option<compiler::FileIdentity>,
-    destination_stamp: Option<compiler::FileStamp>,
     control: compiler::Control,
     publication: Mutex<Publication>,
 }
@@ -111,9 +110,7 @@ struct Publication {
     claims: Option<crate::path_claims::OutputClaims>,
     artifact: Option<crate::path_claims::Claim>,
     warning: Option<String>,
-    lease: Option<compiler::OutputLease>,
-    pointfile_lease: Option<compiler::OutputLease>,
-    pointfile_stamp: Option<compiler::FileStamp>,
+    leases: Option<(compiler::OutputLease, compiler::OutputLease)>,
     sources: Option<compiler::asset_sources::OutputAssetSourceGuard>,
     published: bool,
     committed: bool,
@@ -289,7 +286,7 @@ impl CompileRequest {
     }
 
     fn run_inner_admitted(
-        self,
+        mut self,
         native: &mut Option<crate::runtime::native_activity::Permit>,
     ) -> Result<CompileResult, String> {
         self.control.checkpoint()?;
@@ -309,15 +306,11 @@ impl CompileRequest {
             None
         };
         let instances = compiler::instances::requires_source(&self.vmf);
-        let guarded =
-            self.options.requires_guarded_publication_for(&self.vmf) || self.portable.is_some();
-        let mut lease = None;
         let mut source = None;
-        let mut pointfile_lease = None;
         if self.options.generate_reflections {
             native_runtime::preflight_vmf(&self.vmf).map_err(|e| e.to_string())?;
         }
-        if guarded {
+        let leases = if let Some((bsp, pointfile)) = self.output_locks.take() {
             if !instances {
                 if let Some(stamp) = &self.source_stamp {
                     stamp.verify_metadata().map_err(|e| e.to_string())?;
@@ -338,48 +331,19 @@ impl CompileRequest {
                     .verify(&self.control)
                     .map_err(|error| error.to_string())?;
             }
-            let stamp = self
-                .destination_stamp
-                .as_ref()
-                .ok_or("Guarded destination snapshot missing")?;
-            stamp.verify_metadata().map_err(|e| e.to_string())?;
-            lease = Some(
-                compiler::OutputLease::acquire(&self.path, &self.control)
+            Some((
+                bsp.acquire(&self.control).map_err(|e| e.to_string())?,
+                pointfile
+                    .acquire(&self.control)
                     .map_err(|e| e.to_string())?,
-            );
-            stamp
-                .verify_lease(lease.as_ref().ok_or("Guarded output lease missing")?)
-                .map_err(|e| e.to_string())?;
-            if let Some(stamp) = &self.pointfile_stamp {
-                stamp.verify_metadata().map_err(|error| error.to_string())?;
-            }
-            pointfile_lease = Some(
-                compiler::OutputLease::acquire(
-                    self.output_claims.pointfile.destination().physical_path(),
-                    &self.control,
-                )
-                .map_err(|error| error.to_string())?,
-            );
-            if let Some(stamp) = &self.pointfile_stamp {
-                stamp
-                    .verify_lease(
-                        pointfile_lease
-                            .as_ref()
-                            .ok_or("Guarded pointfile lease missing")?,
-                    )
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        let path = lease
-            .as_ref()
+            ))
+        } else {
+            None
+        };
+        let bsp = leases.as_ref().map(|(bsp, _)| bsp);
+        let path = bsp
             .map(|lease| lease.path().to_owned())
             .unwrap_or_else(|| self.path.clone());
-        let reservation = compiler::WriteReservation::for_destinations(
-            self.output_claims.bsp.destination(),
-            self.output_claims.pointfile.destination(),
-            &self.control,
-        )
-        .map_err(|error| error.to_string())?;
         let mut output = compiler::compile_with_resources_controlled(
             &self.vmf,
             &self.game,
@@ -460,25 +424,19 @@ impl CompileRequest {
             return Err("Static-prop packing did not return its retained asset plan".into());
         }
 
+        if output.bsp.is_none()
+            && output.leak.is_some()
+            && let Some((_, pointfile)) = &leases
+        {
+            pointfile
+                .verify_metadata()
+                .map_err(|error| error.to_string())?;
+        }
+        let pending = output
+            .prepare_write_reserved(self.reservation, &self.control)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
         let mut sources = None;
-        let (pending, published, committed, claims, artifact, warning) = if guarded {
-            if output.bsp.is_none() && output.leak.is_some() {
-                if let Some(stamp) = &self.pointfile_stamp {
-                    stamp.verify_metadata().map_err(|error| error.to_string())?;
-                }
-                if let Some(stamp) = &self.pointfile_stamp {
-                    stamp
-                        .verify_lease(
-                            pointfile_lease
-                                .as_ref()
-                                .ok_or("Guarded pointfile lease missing")?,
-                        )
-                        .map_err(|error| error.to_string())?;
-                }
-            }
-            let pending = output
-                .prepare_write_reserved(reservation, &self.control)
-                .map_err(|e| e.to_string())?;
+        let (pending, published, committed, claims, artifact, warning) = if let Some(bsp) = bsp {
             sources = Some(
                 compiler::asset_sources::capture_output_asset_source_guard(
                     &output,
@@ -495,17 +453,10 @@ impl CompileRequest {
                     .verify(&self.control)
                     .map_err(|error| error.to_string())?;
             }
-            lease
-                .as_ref()
-                .ok_or("Guarded destination lease missing")?
-                .verify(&self.control)
-                .map_err(|e| e.to_string())?;
+            bsp.verify(&self.control).map_err(|e| e.to_string())?;
             let claims = pending.as_ref().map(|_| self.output_claims);
             (pending, false, false, claims, None, None)
         } else {
-            let pending = output
-                .prepare_write_reserved(reservation, &self.control)
-                .map_err(|error| format!("{}: {error}", self.path.display()))?;
             match pending {
                 Some(pending) => {
                     let receipt = pending
@@ -549,7 +500,6 @@ impl CompileRequest {
             content_epoch: self.content_epoch,
             static_prop_sources,
             source,
-            destination_stamp: self.destination_stamp,
             control: self.control,
             publication: Mutex::new(Publication {
                 portable: self.portable,
@@ -557,9 +507,7 @@ impl CompileRequest {
                 artifact,
                 warning,
                 pending,
-                lease,
-                pointfile_lease,
-                pointfile_stamp: self.pointfile_stamp,
+                leases,
                 sources,
                 published,
                 committed,
@@ -598,7 +546,6 @@ impl CompileRequest {
             content_epoch: self.content_epoch,
             static_prop_sources: None,
             source,
-            destination_stamp: self.destination_stamp,
             control: self.control,
             publication: Mutex::new(Publication {
                 portable: self.portable,
@@ -606,9 +553,7 @@ impl CompileRequest {
                 claims: None,
                 artifact: None,
                 warning: None,
-                lease: None,
-                pointfile_lease: None,
-                pointfile_stamp: None,
+                leases: None,
                 sources: None,
                 published: false,
                 committed: false,
@@ -1553,18 +1498,37 @@ impl Session {
         .map_err(|error| error.to_string())?;
         let output_claims = self.file_claims.outputs(destination, pointfile)?;
         let control = compiler::Control::default();
-        let mut vmf = self.document.vmf().clone();
-        let portable = self.refresh_portable_map(&mut vmf, &path)?;
-        let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
         let instances = compiler::instances::requires_source(self.document.vmf());
         let guarded = self
             .compilation
             .options
-            .requires_guarded_publication_for(self.document.vmf())
-            || portable.is_some();
+            .requires_guarded_publication_for(self.document.vmf());
         if instances && self.path.is_none() {
             return Err("Save the parent VMF before compiling instances; the BSP output path is not a source directory".into());
         }
+        let source_stamp = (guarded && !instances)
+            .then_some(self.path.as_ref())
+            .flatten()
+            .map(|path| compiler::FileStamp::capture(path).map_err(|e| e.to_string()))
+            .transpose()?;
+        let output_locks = if guarded {
+            Some((
+                compiler::OutputLock::reserve(&path).map_err(|e| e.to_string())?,
+                compiler::OutputLock::reserve(&path.with_extension("lin"))
+                    .map_err(|e| e.to_string())?,
+            ))
+        } else {
+            None
+        };
+        let reservation = compiler::WriteReservation::for_destinations(
+            output_claims.bsp.destination(),
+            output_claims.pointfile.destination(),
+            &control,
+        )
+        .map_err(|error| error.to_string())?;
+        let mut vmf = self.document.vmf().clone();
+        let portable = self.refresh_portable_map(&mut vmf, &path)?;
+        let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
         let generating = self.compilation.options.generate_reflections;
         let physics_engine_root =
             (self.compilation.options.physics == compiler::PhysicsMode::Engine).then(|| {
@@ -1578,12 +1542,6 @@ impl Session {
         } else {
             None
         };
-        let pointfile_stamp = guarded
-            .then(|| {
-                compiler::FileStamp::capture(&path.with_extension("lin"))
-                    .map_err(|error| error.to_string())
-            })
-            .transpose()?;
         let context = (generating || self.compilation.options.radar_overview.enabled())
             .then(|| compiler::CompileContext::from_output(&path))
             .transpose()?;
@@ -1605,18 +1563,6 @@ impl Session {
                 })
             })
             .transpose()?;
-        let (source_stamp, destination_stamp) = if guarded {
-            let source_stamp = (!instances)
-                .then_some(self.path.as_ref())
-                .flatten()
-                .map(|path| compiler::FileStamp::capture(path).map_err(|e| e.to_string()))
-                .transpose()?;
-            let destination_stamp =
-                compiler::FileStamp::capture(&path).map_err(|e| e.to_string())?;
-            (source_stamp, Some(destination_stamp))
-        } else {
-            (None, None)
-        };
         if self.file_claims.source.is_none()
             && let Some(source) = &self.path
         {
@@ -1689,6 +1635,8 @@ impl Session {
         let request = CompileRequest {
             portable,
             native_plan,
+            reservation,
+            output_locks,
             output_claims,
             token: self.compilation.serial,
             control,
@@ -1706,8 +1654,6 @@ impl Session {
             source_path: self.path.clone(),
             source_stamp,
             instance_source,
-            pointfile_stamp,
-            destination_stamp,
             origin: origin.clone(),
             ticket: Some(Ticket::new(origin)),
         };
@@ -1793,12 +1739,11 @@ impl Session {
                 .take()
                 .ok_or("Prepared guarded output missing")?;
             let leak_output = result.output.bsp.is_none() && result.output.leak.is_some();
-            let lease = if leak_output {
-                publication.pointfile_lease.as_ref()
-            } else {
-                publication.lease.as_ref()
-            }
-            .ok_or("Guarded destination lease missing")?;
+            let (bsp, pointfile) = publication
+                .leases
+                .as_ref()
+                .ok_or("Guarded destination leases missing")?;
+            let lease = if leak_output { pointfile } else { bsp };
             let receipt = pending
                 .commit_checked_with_receipt(lease, &result.control, || {
                     if let Some(portable) = &publication.portable {
@@ -1820,11 +1765,8 @@ impl Session {
                         .as_ref()
                         .ok_or_else(|| std::io::Error::other("Guarded asset sources missing"))?
                         .verify_metadata()?;
-                    if let Some(stamp) = &result.destination_stamp {
-                        stamp.verify_metadata()?;
-                    }
-                    if leak_output && let Some(stamp) = &publication.pointfile_stamp {
-                        stamp.verify_metadata()?;
+                    if leak_output {
+                        bsp.verify_metadata()?;
                     }
                     Ok(())
                 })
@@ -1843,8 +1785,7 @@ impl Session {
             publication.committed = true;
             Ok(())
         })();
-        publication.lease = None;
-        publication.pointfile_lease = None;
+        publication.leases = None;
         publication.sources = None;
         publication.portable = None;
         if let Err(error) = &outcome {
@@ -2062,8 +2003,7 @@ impl Session {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             publication.pending = None;
             publication.claims = None;
-            publication.lease = None;
-            publication.pointfile_lease = None;
+            publication.leases = None;
             publication.sources = None;
             if self.closing {
                 publication.artifact = None;

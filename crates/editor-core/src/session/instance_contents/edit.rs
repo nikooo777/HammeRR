@@ -326,12 +326,14 @@ impl Session {
         edit.keep_links(self)?;
         let guard = ready.dependencies.clone().ok_or("No child dependencies")?;
         let source = guard.child_source(&edit.file)?;
-        let destination = BoundDestination::capture(source.path(), Policy::ReplaceEntry)
+        let destination = BoundDestination::capture(source.path(), Policy::DirectSource)
             .map_err(|error| error.to_string())?;
         let control = compiler::Control::default();
         guard.verify_metadata().map_err(|error| error.to_string())?;
-        let (_claim, _, warnings) =
-            self.publish_map_text(destination, &edit.text, || guard.verify(&control))?;
+        let (_claim, _, warnings, ()) = self.publish_map_text(destination, |_, output| {
+            output.write(edit.text.as_bytes())?;
+            guard.verify(&control).map_err(|error| error.to_string())
+        })?;
         self.reset_instance_contents();
         self.log(actor, format!("Saved instance source {}", edit.file));
         for warning in &warnings {

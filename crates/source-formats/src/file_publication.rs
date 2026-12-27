@@ -66,6 +66,7 @@ pub struct FileSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
     FollowSource,
+    DirectSource,
     ReplaceEntry,
 }
 
@@ -575,7 +576,7 @@ pub struct StagedFile {
 impl StagedFile {
     #[cfg(target_os = "linux")]
     fn new(destination: BoundDestination) -> io::Result<Self> {
-        let permissions = if destination.policy == Policy::FollowSource {
+        let permissions = if destination.policy != Policy::ReplaceEntry {
             destination
                 .existing
                 .as_ref()

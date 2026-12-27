@@ -386,18 +386,15 @@ impl FileIdentity {
 }
 
 #[derive(Debug)]
-pub struct OutputLease {
-    identity: FileIdentity,
+pub struct OutputLock {
+    stamp: FileStamp,
     _lock: File,
 }
 
-impl OutputLease {
-    pub fn path(&self) -> &Path {
-        &self.identity.path
-    }
-
-    pub fn acquire(path: &Path, control: &Control) -> io::Result<Self> {
-        let destination = canonical_destination(path)?;
+impl OutputLock {
+    pub fn reserve(path: &Path) -> io::Result<Self> {
+        let stamp = FileStamp::capture(path)?;
+        let destination = stamp.path();
         let name = destination
             .file_name()
             .and_then(|name| name.to_str())
@@ -439,17 +436,39 @@ impl OutputLease {
         }
         #[allow(unreachable_code)]
         {
-            let identity = FileIdentity::capture(path, control)?;
-            if identity.path != destination {
-                return Err(io::Error::other(
-                    "Reflection output parent changed while acquiring its lease",
-                ));
-            }
-            Ok(Self {
-                identity,
-                _lock: lock,
-            })
+            stamp.verify_metadata()?;
+            Ok(Self { stamp, _lock: lock })
         }
+    }
+
+    pub fn acquire(self, control: &Control) -> io::Result<OutputLease> {
+        self.stamp.verify_metadata()?;
+        let identity = FileIdentity::capture(&self.stamp.requested, control)?;
+        self.stamp.verify_identity(&identity)?;
+        Ok(OutputLease {
+            identity,
+            lock: self,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct OutputLease {
+    identity: FileIdentity,
+    lock: OutputLock,
+}
+
+impl OutputLease {
+    pub fn path(&self) -> &Path {
+        &self.identity.path
+    }
+
+    pub fn acquire(path: &Path, control: &Control) -> io::Result<Self> {
+        OutputLock::reserve(path)?.acquire(control)
+    }
+
+    pub fn verify_metadata(&self) -> io::Result<()> {
+        self.lock.stamp.verify_identity(&self.identity)
     }
 
     pub fn verify(&self, control: &Control) -> io::Result<()> {
@@ -462,7 +481,7 @@ impl OutputLease {
                 "Prepared build output differs from its leased destination",
             ));
         }
-        self.identity.verify_metadata()
+        self.verify_metadata()
     }
 }
 

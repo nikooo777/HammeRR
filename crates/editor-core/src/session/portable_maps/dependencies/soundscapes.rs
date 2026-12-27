@@ -1,6 +1,6 @@
 use super::{Arc, BTreeMap, Collection, Node, keyvalues, sound};
 
-const MANIFEST: &str = "scripts/soundscapes_manifest.txt";
+use sound::SOUNDSCAPE_MANIFEST as MANIFEST;
 
 struct Definition {
     path: Arc<str>,
@@ -161,13 +161,9 @@ impl Collection<'_> {
             catalog.add(file, &data)?;
             self.registry_sources.insert(file.clone());
         }
-        if let Some((path, data)) = self.map_script(
-            |path| {
-                source_formats::entity_resources::map_script_path(path, "scripts/soundscapes_", "")
-            },
-            &files,
-            sound::MAX_SCRIPT_BYTES,
-        )? {
+        if let Some((path, data)) =
+            self.map_script(sound::soundscape_path, &files, sound::MAX_SCRIPT_BYTES)?
+        {
             catalog.add(&path, &data)?;
         }
         Ok(Arc::new(catalog))

@@ -23,15 +23,24 @@ HammeRR follows material includes, textures, sky faces, model files and
 materials, rope materials, sound cues and files, color lookup tables and
 the declared material-emission file. It also follows break models and
 ragdolls in physics files, including names without `models/` or `.mdl`.
+Model materials are searched in the directories listed by the model, in order.
+An empty entry searches the root of `materials/`.
+
 It keeps surface registries, their sound cues and all waves in custom
-preloaded sound scripts.
+preloaded sound scripts. A saved map can override global cues with
+`maps/<map>_level_sounds.txt`. HammeRR includes that script and all its
+declared waves. A missing wave stops sharing even if the global cue works.
 For [soundscapes](sounds.md#set-a-soundscape), it follows nested names,
-loops and random waves. A renamed copy or BSP gets its map script under
-the new name. If a different script uses that name, choose another name.
+loops and random waves. A renamed copy or BSP gets its level sound and
+soundscape scripts under the new name. If a different script uses that
+name, choose another name.
+
 For [particles](particles.md#use-a-map-particle-manifest), it keeps active
 manifests, PCFs and the materials for referenced and preloaded effects.
 For smoke stacks, it includes each numbered material up to the first gap.
 For water, it follows the bottom material, underwater overlay and named reflections.
+Named cubemaps include the LDR texture and any matching `.hdr.vtf` file.
+Water and slime require both textures.
 For brush details, it includes the effective dictionary and all models for the
 referenced types. Sprite details also include the sprite material.
 

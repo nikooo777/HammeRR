@@ -1,4 +1,6 @@
+use std::collections::BTreeSet;
 use std::io;
+use std::path::Path;
 
 use crate::{
     gamefs::asset_relative,
@@ -9,6 +11,10 @@ pub const MAX_MANIFEST_SCRIPTS: usize = 128;
 pub const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_CUES: usize = 8192;
 pub const MAX_VARIANTS: usize = 128;
+
+pub fn level_script_path(path: &Path) -> Result<String, String> {
+    crate::entity_resources::map_script_path(path, "maps/", "_level_sounds")
+}
 
 pub fn uses_soundscape(class: &str) -> bool {
     class.eq_ignore_ascii_case("env_soundscape")
@@ -113,6 +119,12 @@ fn script_path(field: &Node) -> io::Result<String> {
     Ok(path)
 }
 
+pub const SOUNDSCAPE_MANIFEST: &str = "scripts/soundscapes_manifest.txt";
+
+pub fn soundscape_path(map: &std::path::Path) -> Result<String, String> {
+    crate::entity_resources::map_script_path(map, "scripts/soundscapes_", "")
+}
+
 pub fn soundscape_files(text: &str) -> io::Result<Vec<String>> {
     manifest_fields(text, None)?
         .iter()
@@ -207,6 +219,31 @@ pub fn parse_script(text: &str) -> io::Result<Vec<Cue>> {
         });
     }
     Ok(result)
+}
+
+pub fn level_overrides(path: &str, bytes: &[u8]) -> Result<Vec<Cue>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| format!("{path}: {error}"))?;
+    let cues = parse_script(text).map_err(|error| format!("{path}: {error}"))?;
+    let mut names = BTreeSet::new();
+    for cue in &cues {
+        if !names.insert(cue.name.to_ascii_lowercase()) {
+            return Err(format!("{path}: ambiguous level sound cue {}", cue.name));
+        }
+        if cue.waves.is_empty() {
+            return Err(format!(
+                "{path}: sound cue {} has no declared waves",
+                cue.name
+            ));
+        }
+    }
+    Ok(cues)
+}
+
+pub fn dependency_path(value: &str) -> io::Result<String> {
+    if value.to_ascii_lowercase().contains("$gender") {
+        return Err(invalid("dynamic $gender sound paths are unsupported"));
+    }
+    audio_path(value).map(|relative| format!("sound/{relative}"))
 }
 
 pub fn audio_path(value: &str) -> io::Result<String> {

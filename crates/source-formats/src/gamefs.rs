@@ -10,7 +10,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::keyvalues::{self, Node};
+use crate::vmf::portable::MapAssets;
 use crate::vpk::Vpk;
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -479,7 +481,7 @@ pub struct MountedPath {
 
 #[derive(Debug, Default)]
 pub struct GameFs {
-    map_asset_dirs: Vec<std::sync::Arc<tempfile::TempDir>>,
+    map_asset_dirs: Vec<Arc<tempfile::TempDir>>,
     map_assets_digest: Option<String>,
     /// The folder containing `gameinfo.txt` (e.g. `.../cstrike`).
     pub game_dir: PathBuf,
@@ -534,11 +536,89 @@ impl GameFs {
         self.map_assets_digest.as_deref()
     }
 
-    pub fn with_map_assets(
-        &self,
-        assets: Option<&crate::vmf::portable::MapAssets>,
-        cache: &Path,
-    ) -> io::Result<Self> {
+    pub fn css_base_game(&self) -> Result<Self, String> {
+        let directories = [
+            self.base_dir.join("cstrike"),
+            self.base_dir.join("hl2"),
+            self.base_dir.join("platform"),
+        ];
+        let mounts: Vec<_> = self
+            .mounts
+            .iter()
+            .filter(|mounted| match &mounted.mount {
+                Mount::Directory(_) => false,
+                Mount::Pak(pak) => {
+                    pak.path().parent().is_some_and(|parent| {
+                        directories.iter().any(|directory| directory == parent)
+                    }) && pak
+                        .path()
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            [
+                                "cstrike_pak",
+                                "cstrike_english",
+                                "hl2_textures",
+                                "hl2_misc",
+                                "hl2_sound_misc",
+                                "hl2_sound_vo_english",
+                                "platform_misc",
+                            ]
+                            .iter()
+                            .any(|stem| {
+                                name == format!("{stem}.vpk") || name == format!("{stem}_dir.vpk")
+                            })
+                        })
+                }
+            })
+            .cloned()
+            .collect();
+        if mounts.is_empty() {
+            return Err("No official base-game VPKs are mounted; portable sharing cannot distinguish custom assets".into());
+        }
+        Ok(Self {
+            game_dir: self.game_dir.clone(),
+            base_dir: self.base_dir.clone(),
+            mounts,
+            ..Self::default()
+        })
+    }
+
+    pub fn prepare_map_assets(
+        self: &Arc<Self>,
+        assets: Option<&MapAssets>,
+        cache_directory: impl FnOnce() -> Result<PathBuf, String>,
+    ) -> Result<Arc<Self>, String> {
+        let digest = assets.map(MapAssets::digest);
+        let mounted = if self.map_assets_digest() == digest {
+            self.clone()
+        } else {
+            let cache = if assets.is_some() {
+                cache_directory()?
+            } else {
+                PathBuf::new()
+            };
+            Arc::new(
+                self.with_map_assets(assets, &cache)
+                    .map_err(|e| format!("Cannot mount portable map assets: {e}"))?,
+            )
+        };
+        if let Some(assets) = assets {
+            for path in crate::vmf::portable::required_base(assets.base_dependencies()) {
+                if !mounted
+                    .contains(path)
+                    .map_err(|e| format!("Base content {path}: {e}"))?
+                {
+                    return Err(format!(
+                        "Portable map requires unavailable base content: {path}; mount the required game/content profile"
+                    ));
+                }
+            }
+        }
+        Ok(mounted)
+    }
+
+    pub fn with_map_assets(&self, assets: Option<&MapAssets>, cache: &Path) -> io::Result<Self> {
         let mut result = Self {
             game_dir: self.game_dir.clone(),
             base_dir: self.base_dir.clone(),
@@ -546,7 +626,7 @@ impl GameFs {
         };
         if let Some(assets) = assets {
             std::fs::create_dir_all(cache)?;
-            let directory = std::sync::Arc::new(
+            let directory = Arc::new(
                 tempfile::Builder::new()
                     .prefix("vmf-assets-")
                     .tempdir_in(cache)?,

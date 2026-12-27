@@ -1,5 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use compiler::{
     CompileContext, Control, FileIdentity, Level, LightingMode, Options, OutputLease, PhysicsMode,
@@ -8,7 +9,7 @@ use compiler::{
 };
 use source_formats::file_publication::{BoundDestination, Policy};
 use source_formats::gamefs::GameFs;
-use source_formats::vmf::Vmf;
+use source_formats::vmf::{Vmf, portable};
 
 const MAX_PRINTED_LIGHTING_CONTRIBUTORS: usize = 8;
 
@@ -151,12 +152,17 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     }) {
         return Err("BSP and pointfile outputs must be distinct from the source map".into());
     }
-    let source_bytes = source.read_existing()?.ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "source map is missing")
-    })?;
+    let source_bytes = source
+        .read_existing_bounded(portable::MAX_VMF_BYTES as u64)?
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "source map is missing")
+        })?;
     let source_text = String::from_utf8(source_bytes)?;
-    let vmf = Vmf::parse(&source_text)?;
+    let mut vmf = Vmf::parse(&source_text)?;
     let has_instances = instances::requires_source(&vmf);
+    if has_instances && vmf.assets.is_some() {
+        return Err("Portable sharing of external VMF instances is not yet supported".into());
+    }
     let guarded = options.requires_guarded_publication_for(&vmf);
     let lease = guarded
         .then(|| OutputLease::acquire(&path, control))
@@ -167,11 +173,7 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     let source_identity = (guarded && !has_instances)
         .then(|| FileIdentity::capture(&map, control))
         .transpose()?;
-    let reservation = guarded
-        .then(|| {
-            WriteReservation::for_destinations(destination.clone(), pointfile.clone(), control)
-        })
-        .transpose()?;
+    let reservation = WriteReservation::for_destinations(destination, pointfile, control)?;
     let path = lease
         .as_ref()
         .map(|lease| lease.path().to_path_buf())
@@ -199,7 +201,9 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(source) = &source_context {
         source.verify_bytes(source_text.as_bytes())?;
     }
-    let fs = GameFs::from_gameinfo(game)?;
+    let base = Arc::new(GameFs::from_gameinfo(game)?);
+    let inputs = prepare_portable_inputs(&mut vmf, &map, &path, &base, control)?;
+    let fs = base.prepare_map_assets(vmf.assets.as_deref(), || Ok(std::env::temp_dir()))?;
     let context = (options.generate_reflections || options.radar_overview.enabled())
         .then(|| CompileContext::from_output(&path))
         .transpose()?;
@@ -270,31 +274,36 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(identity) = &source_identity {
             identity.verify(control)?;
         }
-        let prepared = output.prepare_write_reserved(reservation.unwrap(), control)?;
+        let prepared = output
+            .prepare_write_reserved(reservation, control)?
+            .ok_or("compilation failed; no BSP written")?;
         let assets =
             compiler::asset_sources::capture_output_asset_source_guard(&output, &fs, control)?;
         lease.verify(control)?;
+        if let Some(inputs) = &inputs {
+            inputs.verify_sources(&base, control)?;
+        }
         let validate = || {
             source.verify()?;
             if let Some(identity) = &source_identity {
                 identity.verify_metadata()?;
             }
             assets.verify_metadata()?;
+            if let Some(inputs) = &inputs {
+                inputs.verify_metadata()?;
+            }
             Ok(())
         };
-        match prepared {
-            Some(prepared) if output.bsp.is_none() && output.leak.is_some() => {
-                let pointfile = pointfile_lease
-                    .as_ref()
-                    .ok_or("Guarded pointfile lease missing")?;
-                pointfile.verify(control)?;
-                prepared.commit_checked_with(pointfile, control, validate)?
-            }
-            Some(prepared) => prepared.commit_checked_with(lease, control, validate)?,
-            None => false,
+        if output.bsp.is_none() && output.leak.is_some() {
+            let pointfile = pointfile_lease
+                .as_ref()
+                .ok_or("Guarded pointfile lease missing")?;
+            pointfile.verify(control)?;
+            prepared.commit_checked_with(pointfile, control, validate)?
+        } else {
+            prepared.commit_checked_with(lease, control, validate)?
         }
     } else {
-        let reservation = WriteReservation::for_destinations(destination, pointfile, control)?;
         match output.prepare_write_reserved(reservation, control)? {
             Some(prepared) => {
                 source.verify()?;
@@ -508,6 +517,153 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         stats.physics_bytes
     );
     Ok(())
+}
+
+fn prepare_portable_inputs(
+    vmf: &mut Vmf,
+    map: &Path,
+    output: &Path,
+    game: &GameFs,
+    control: &Control,
+) -> Result<Option<compiler::asset_sources::AssetSourceGuard>, String> {
+    use source_formats::{
+        bsp::{PakArchive, PakEntry},
+        particle, sound,
+    };
+    let Some(assets) = &vmf.assets else {
+        return Ok(None);
+    };
+    let captured = compiler::asset_sources::BuildMaterialSources::portable();
+    if !assets.base_dependencies().is_empty() {
+        let official = game.css_base_game()?;
+        let limit = source_formats::bsp::PakLimits::default().max_entry_bytes;
+        for path in portable::required_base(assets.base_dependencies()) {
+            control.checkpoint()?;
+            game.validate_case_identity(path)
+                .map_err(|e| format!("{path}: {e}"))?;
+            let winner = captured
+                .read_asset(game, path, limit)
+                .map_err(|e| format!("{path}: {e}"))?
+                .ok_or_else(|| format!("Portable map requires unavailable base content: {path}"))?;
+            let base_bytes = official
+                .read_limited(path, limit)
+                .map_err(|e| format!("{path}: {e}"))?;
+            if base_bytes.as_deref() != Some(winner.bytes()) {
+                return Err(format!(
+                    "Base content {path} is overridden or missing from the CS:S archives. Refresh the portable VMF in HammeRR."
+                ));
+            }
+        }
+    }
+    let entries = assets
+        .entries()
+        .iter()
+        .map(|e| (e.name.as_str(), e))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let entry = |path: &str| entries.get(path).copied();
+    for solid in vmf.solids() {
+        control.checkpoint()?;
+        for side in &solid.sides {
+            let path = portable::asset_path(&source_formats::vmt::material_path(&side.material))
+                .map_err(|e| format!("Brush {} side {}: {e}", solid.id, side.id))?;
+            if entry(&path).is_none() && !assets.base_dependencies().contains(&path) {
+                return Err(format!(
+                    "Brush {} side {} uses unlisted material {path}. Refresh the portable VMF in HammeRR.",
+                    solid.id, side.id
+                ));
+            }
+        }
+    }
+    let read = |path: &str, limit: usize| -> Result<Option<Vec<u8>>, String> {
+        control.checkpoint()?;
+        if let Some(entry) = entry(path) {
+            if entry.data.len() > limit {
+                return Err(format!("{path} exceeds {limit} bytes"));
+            }
+            return Ok(Some(entry.data.clone()));
+        }
+        game.validate_case_identity(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        captured
+            .read_asset(game, path, limit)
+            .map(|asset| asset.map(|a| a.bytes().to_vec()))
+            .map_err(|e| format!("{path}: {e}"))
+    };
+    let mut archive = None;
+    let mut base = assets.base_dependencies().clone();
+    let level = sound::level_script_path(map)?;
+    let mut rebase = |name: fn(&Path) -> Result<String, String>, global: &[String], limit| {
+        let source = name(map)?;
+        let target = name(output)?;
+        if let Some(script) =
+            portable::map_script(&source, &target, global, |path| read(path, limit))?
+        {
+            if entry(&source).is_none() && !base.contains(&source) {
+                return Err(format!(
+                    "Unlisted map script {source}. Refresh the portable VMF in HammeRR before compiling."
+                ));
+            }
+            if source == level {
+                for cue in sound::level_overrides(&source, &script.bytes)? {
+                    control.checkpoint()?;
+                    for wave in &cue.waves {
+                        let path = sound::dependency_path(wave)
+                            .map_err(|e| format!("{source} → {}: {e}", cue.name))?;
+                        if entry(&path).is_none() && !base.contains(&path) {
+                            return Err(format!(
+                                "{source} → {}: unlisted wave {path}. Refresh the portable VMF in HammeRR.",
+                                cue.name
+                            ));
+                        }
+                    }
+                }
+            }
+            if source == target {
+                return Ok(());
+            }
+            let archive = archive.get_or_insert_with(|| PakArchive {
+                entries: assets.entries().to_vec(),
+            });
+            archive.entries.retain(|e| e.name != source);
+            base.remove(&source);
+            if entry(&target).is_none() && !base.contains(&target) {
+                archive.entries.push(PakEntry {
+                    name: target,
+                    data: script.bytes,
+                });
+            }
+        }
+        Ok::<_, String>(())
+    };
+    if entry(particle::PACKED_MANIFEST).is_none() {
+        rebase(
+            particle::map_manifest_path,
+            &[],
+            particle::MAX_MANIFEST_BYTES,
+        )?;
+    }
+    rebase(sound::level_script_path, &[], sound::MAX_SCRIPT_BYTES)?;
+    if vmf
+        .entities
+        .iter()
+        .any(|entity| entity.classname().is_some_and(sound::uses_soundscape))
+    {
+        let manifest = sound::SOUNDSCAPE_MANIFEST;
+        let bytes = read(manifest, sound::MAX_SCRIPT_BYTES)?
+            .ok_or_else(|| format!("Missing {manifest}"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{manifest}: {e}"))?;
+        let global = sound::soundscape_files(text).map_err(|e| format!("{manifest}: {e}"))?;
+        rebase(sound::soundscape_path, &global, sound::MAX_SCRIPT_BYTES)?;
+    }
+    if let Some(archive) = archive {
+        vmf.assets = Some(Arc::new(
+            portable::MapAssets::new(archive, base).map_err(|e| e.to_string())?,
+        ));
+    }
+    captured
+        .source_guard(game, control)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 fn print_lighting_progress(progress: &compiler::lighting::LightingProgress) {

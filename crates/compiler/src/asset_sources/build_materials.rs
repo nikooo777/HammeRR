@@ -187,6 +187,10 @@ pub struct BuildMaterialSources {
 }
 
 impl BuildMaterialSources {
+    pub fn portable() -> Self {
+        Self::bounded(256 * 1024 * 1024, 4096, 16384, 16384)
+    }
+
     pub fn bounded(
         payload_bytes: usize,
         logical_paths: usize,

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use source_formats::{
     bsp::PakArchive,
     file_publication::{BoundDestination, Policy},
-    gamefs::{GameFs, Mount},
+    gamefs::GameFs,
     vmf::{
         Vmf,
         portable::{MAX_VMF_BYTES, MapAssets},
@@ -77,33 +77,7 @@ impl Session {
         game: &Arc<GameFs>,
         assets: Option<&MapAssets>,
     ) -> Result<Arc<GameFs>, String> {
-        let digest = assets.map(MapAssets::digest);
-        let mounted = if game.map_assets_digest() == digest {
-            game.clone()
-        } else {
-            let cache = if assets.is_some() {
-                cache_directory()?
-            } else {
-                PathBuf::new()
-            };
-            Arc::new(
-                game.with_map_assets(assets, &cache)
-                    .map_err(|e| format!("Cannot mount portable map assets: {e}"))?,
-            )
-        };
-        if let Some(assets) = assets {
-            for path in dependencies::required_base(assets.base_dependencies()) {
-                if !mounted
-                    .contains(path)
-                    .map_err(|e| format!("Base content {path}: {e}"))?
-                {
-                    return Err(format!(
-                        "Portable map requires unavailable base content: {path}; mount the required game/content profile"
-                    ));
-                }
-            }
-        }
-        Ok(mounted)
+        game.prepare_map_assets(assets, cache_directory)
     }
 
     fn portable_base_game(&self) -> Result<Arc<GameFs>, String> {
@@ -121,46 +95,9 @@ impl Session {
             })
             .or_else(crate::steam::find_css_gameinfo)
             .ok_or("Base CS:S content is unavailable; select its content profile")?;
-        let mut base = GameFs::from_gameinfo(&path).map_err(|e| e.to_string())?;
-        let root = path
-            .parent()
-            .and_then(Path::parent)
-            .ok_or("Base game path has no install root")?;
-        let directories = [
-            root.join("cstrike"),
-            root.join("hl2"),
-            root.join("platform"),
-        ];
-        base.mounts.retain(|mounted| match &mounted.mount {
-            Mount::Directory(_) => false,
-            Mount::Pak(pak) => {
-                pak.path()
-                    .parent()
-                    .is_some_and(|parent| directories.iter().any(|directory| directory == parent))
-                    && pak
-                        .path()
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| {
-                            [
-                                "cstrike_pak",
-                                "cstrike_english",
-                                "hl2_textures",
-                                "hl2_misc",
-                                "hl2_sound_misc",
-                                "hl2_sound_vo_english",
-                                "platform_misc",
-                            ]
-                            .iter()
-                            .any(|stem| {
-                                name == format!("{stem}.vpk") || name == format!("{stem}_dir.vpk")
-                            })
-                        })
-            }
-        });
-        if base.mounts.is_empty() {
-            return Err("No official base-game VPKs are mounted; portable sharing cannot distinguish custom assets".into());
-        }
+        let base = GameFs::from_gameinfo(&path)
+            .map_err(|e| e.to_string())?
+            .css_base_game()?;
         Ok(Arc::new(base))
     }
 
@@ -184,6 +121,42 @@ impl Session {
         )?;
         vmf.assets = Some(prepared.assets.clone());
         Ok(Some(prepared))
+    }
+
+    fn reserve_export(
+        &self,
+        destination: &Path,
+        options: &Options,
+    ) -> Result<super::MapOutput, String> {
+        let extension = if matches!(options.action, Action::ExportAssets) {
+            "zip"
+        } else {
+            "vmf"
+        };
+        if !destination
+            .extension()
+            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+        {
+            return Err(format!("Choose a .{extension} export destination"));
+        }
+        let bound = BoundDestination::capture(destination, Policy::FollowSource)
+            .map_err(|e| e.to_string())?;
+        if self
+            .file_claims
+            .source
+            .as_ref()
+            .is_some_and(|claim| claim.destination().physical_path() == bound.physical_path())
+        {
+            return Err("Export to a different file; use Save to update the open VMF".into());
+        }
+        if let Some(source) = &options.source_vmf
+            && source.canonicalize().map_err(|e| e.to_string())? == bound.physical_path()
+        {
+            return Err(
+                "Export the source VMF to a different file; original input is preserved".into(),
+            );
+        }
+        self.reserve_map_output(&bound)
     }
 
     pub fn portable_map(&mut self, actor: Actor, options: Options) -> Result<Value, String> {
@@ -216,6 +189,10 @@ impl Session {
             .as_ref()
             .map(|path| Source::capture(path, MAX_VMF_BYTES as u64).map_err(|e| e.to_string()))
             .transpose()?;
+        let export = match options.destination.as_deref() {
+            Some(path) => Some((path, self.reserve_export(path, &options)?)),
+            None => None,
+        };
         let mut vmf = match &input {
             Some(source) => {
                 let bytes = source.clone().read().map_err(|e| e.to_string())?;
@@ -281,39 +258,7 @@ impl Session {
             );
             return Ok(self.portable_map_state());
         }
-        let destination = options
-            .destination
-            .as_ref()
-            .ok_or("Missing export destination")?;
-        let extension = if matches!(options.action, Action::ExportAssets) {
-            "zip"
-        } else {
-            "vmf"
-        };
-        if !destination
-            .extension()
-            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
-        {
-            return Err(format!("Choose a .{extension} export destination"));
-        }
-        let bound = BoundDestination::capture(destination, Policy::FollowSource)
-            .map_err(|e| e.to_string())?;
-        if self
-            .file_claims
-            .source
-            .as_ref()
-            .is_some_and(|claim| claim.destination().physical_path() == bound.physical_path())
-        {
-            return Err("Export to a different file; use Save to update the open VMF".into());
-        }
-        if let Some(source) = &options.source_vmf
-            && source.canonicalize().map_err(|e| e.to_string())? == bound.physical_path()
-        {
-            return Err(
-                "Export the source VMF to a different file; original input is preserved".into(),
-            );
-        }
-        let claim = self.file_claims.source(bound.clone())?;
+        let (destination, mut output) = export.ok_or("Missing export destination")?;
         let assets = vmf.assets.clone();
         let bytes = match options.action {
             Action::ExportAssets => PakArchive {
@@ -335,27 +280,20 @@ impl Session {
         if matches!(options.action, Action::ExportAssets) && bytes.len() > MAX_VMF_BYTES {
             return Err("Portable output exceeds 160 MiB".into());
         }
-        let mut stage = bound.stage().map_err(|e| e.to_string())?;
-        use std::io::Write;
-        stage
-            .file_mut()
-            .write_all(&bytes)
-            .map_err(|e| e.to_string())?;
-        stage.sync_all().map_err(|e| e.to_string())?;
+        output.write(&bytes)?;
         if let Some(prepared) = &prepared {
             prepared.verify()?;
         }
         if let Some(input) = &input {
             input.verify().map_err(|e| e.to_string())?;
         }
-        let receipt = stage.commit().map_err(|e| e.to_string())?;
-        drop(claim);
+        let (_, warning) = output.commit()?;
         self.log(
             actor,
             format!("exported {}", super::file_label(destination)),
         );
         Ok(
-            json!({"path":destination,"files":assets.as_ref().map_or(0,|p|p.entries().len()),"decoded_bytes":assets.as_ref().map_or(0,|p|p.decoded_bytes()),"sha256":assets.as_ref().map(|p|p.digest()),"warning":receipt.warning,"map_data":"preserved; packaging does not repair or validate map geometry"}),
+            json!({"path":destination,"files":assets.as_ref().map_or(0,|p|p.entries().len()),"decoded_bytes":assets.as_ref().map_or(0,|p|p.decoded_bytes()),"sha256":assets.as_ref().map(|p|p.digest()),"warning":warning,"map_data":"preserved; packaging does not repair or validate map geometry"}),
         )
     }
 }

@@ -702,6 +702,27 @@ fn serialize_map(vmf: &Vmf) -> Result<String, String> {
     Ok(text)
 }
 
+struct MapOutput {
+    stage: source_formats::file_publication::StagedFile,
+    claim: crate::path_claims::Claim,
+}
+
+impl MapOutput {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+        self.stage
+            .write_all(bytes)
+            .and_then(|()| self.stage.sync_all())
+            .map_err(|error| error.to_string())
+    }
+
+    fn commit(self) -> Result<(crate::path_claims::Claim, Option<String>), String> {
+        let receipt = self.stage.commit().map_err(|error| error.to_string())?;
+        self.claim.published(receipt.destination);
+        Ok((self.claim, receipt.warning))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PictureSources {
     materials: u64,
@@ -2312,9 +2333,6 @@ impl Session {
             .ok_or("the map has no file name yet; give a path")?;
         let source = self.preview_source();
         let mut vmf = self.document.snapshot_for_save();
-        let package = self.refresh_portable_map(&mut vmf, &path)?;
-        let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
-        let text = serialize_map(&vmf).map_err(|error| format!("Cannot save map: {error}"))?;
         let destination = match &self.file_claims.source {
             Some(claim) if !explicit_destination => claim.destination(),
             _ => source_formats::file_publication::BoundDestination::capture(
@@ -2323,12 +2341,18 @@ impl Session {
             )
             .map_err(|error| format!("{}: {error}", path.display()))?,
         };
-        let (claim, recovery_path, warnings) = self.publish_map_text(destination, &text, || {
-            if let Some(package) = &package {
-                package.verify().map_err(std::io::Error::other)?;
-            }
-            Ok(())
-        })?;
+        let (claim, recovery_path, warnings, game) =
+            self.publish_map_text(destination, |session, output| {
+                let package = session.refresh_portable_map(&mut vmf, &path)?;
+                let game = session.prepare_map_asset_game(&session.game, vmf.assets.as_deref())?;
+                let text =
+                    serialize_map(&vmf).map_err(|error| format!("Cannot save map: {error}"))?;
+                output.write(text.as_bytes())?;
+                if let Some(package) = package {
+                    package.verify()?;
+                }
+                Ok(game)
+            })?;
         self.file_claims.source = Some(claim);
         self.document.set_map_assets(vmf.assets);
         if !Arc::ptr_eq(&self.game, &game) {
@@ -2354,16 +2378,27 @@ impl Session {
         Ok(path)
     }
 
-    fn publish_map_text(
+    fn reserve_map_output(
+        &self,
+        destination: &source_formats::file_publication::BoundDestination,
+    ) -> Result<MapOutput, String> {
+        let claim = self.file_claims.source(destination.clone())?;
+        let stage = destination
+            .stage()
+            .map_err(|error| format!("{}: {error}", destination.authored_path().display()))?;
+        Ok(MapOutput { stage, claim })
+    }
+
+    fn publish_map_text<T>(
         &mut self,
         destination: source_formats::file_publication::BoundDestination,
-        text: &str,
-        verify: impl FnOnce() -> std::io::Result<()>,
+        prepare: impl FnOnce(&Self, &mut MapOutput) -> Result<T, String>,
     ) -> Result<
         (
             crate::path_claims::Claim,
             recovery::PathMetadata,
             Vec<String>,
+            T,
         ),
         String,
     > {
@@ -2372,25 +2407,18 @@ impl Session {
             .verify()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let recovery_path = recovery::PathMetadata::from_destination(&destination)?;
-        let claim = self.file_claims.source(destination.clone())?;
+        let mut output = self.reserve_map_output(&destination)?;
         let backup = self.backup_before_save(&destination, &recovery_path);
-        let publication = (|| {
-            use std::io::Write;
-            let mut stage = destination.stage()?;
-            stage.file_mut().write_all(text.as_bytes())?;
-            stage.sync_all()?;
-            verify()?;
-            stage.commit()
-        })();
-        let receipt = match publication {
-            Ok(receipt) => receipt,
+        let publication = prepare(self, &mut output)
+            .and_then(|prepared| output.commit().map(|receipt| (receipt, prepared)));
+        let ((claim, warning), prepared) = match publication {
+            Ok(result) => result,
             Err(error) => {
                 let _ =
                     self.finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), false);
                 return Err(format!("{}: {error}", path.display()));
             }
         };
-        claim.published(receipt.destination);
         let retention_error = self
             .finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), true)
             .err();
@@ -2399,8 +2427,8 @@ impl Session {
         if let Some(error) = backup_error {
             warnings.push(format!("Previous-file backup failed: {error}"));
         }
-        warnings.extend(receipt.warning);
-        Ok((claim, recovery_path, warnings))
+        warnings.extend(warning);
+        Ok((claim, recovery_path, warnings, prepared))
     }
 
     /// Runs one undoable edit and logs it under `label`.

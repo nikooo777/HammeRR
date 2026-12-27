@@ -97,7 +97,7 @@ pub use postprocess::{
     PostprocessExecution, PostprocessOrder, PostprocessPlan, PostprocessReport, PostprocessStage,
     PostprocessStatus, PostprocessStep,
 };
-pub use publication::{FileIdentity, FileStamp, OutputLease};
+pub use publication::{FileIdentity, FileStamp, OutputLease, OutputLock};
 pub use sky_assets::{SkyAssetManifest, SkyAssetPlan, read_packed_sky, verify_packed_sky};
 pub use terrain_lighting::{
     NativeTerrainNormalInputs, TerrainLightingNormals, TerrainNormalInputs,
@@ -303,6 +303,7 @@ impl Options {
 
     pub fn requires_guarded_publication_for(self, vmf: &Vmf) -> bool {
         self.requires_guarded_publication()
+            || vmf.assets.is_some()
             || vmf.solids().next().is_some()
             || instances::requires_source(vmf)
             || vmf.entities.iter().any(|entity| {
@@ -2397,6 +2398,16 @@ pub fn compile_with_resources_controlled(
         .and_then(|_| control.advance(Stage::Loading))
     {
         Err(Diagnostic::error(message, None, None))
+    } else if vmf
+        .assets
+        .as_ref()
+        .is_some_and(|assets| fs.map_assets_digest() != Some(assets.digest()))
+    {
+        Err(Diagnostic::error(
+            "Mount the VMF's portable assets before compiling",
+            None,
+            None,
+        ))
     } else {
         let bindings = if instances::requires_source(vmf) && options.generate_reflections {
             cubemap_assets::binding::validate_instance_root_bindings(vmf, control)

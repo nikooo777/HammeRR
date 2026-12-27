@@ -41,7 +41,9 @@ Check the mix and triggers in CS:S.
 - Previews cover at most ten seconds. Source files are limited to 16 MiB.
 - The preview uses one wave without game mixing, attenuation, DSP, random selection or looping.
 - The game chooses its own sound-script variant.
-- Soundscapes, sentences, gender placeholders and map-specific script overrides are unsupported.
+- Audition skips soundscapes, sentences, gender placeholders and map-specific
+  script overrides. [Portable VMFs](portable-maps.md#attach-assets) include
+  `maps/<map>_level_sounds.txt` and its waves.
 - Ambiguous scripts reject. Malformed scripts show warnings; catalog read failures show an unavailable state.
 - A `wave` value must be text. A `rndwave` value must be a block of wave entries.
 - Playback observation errors show a failed state with the error. **Stop** remains available.

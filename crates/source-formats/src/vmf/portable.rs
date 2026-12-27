@@ -25,6 +25,65 @@ pub struct MapAssets {
     base: BTreeSet<String>,
 }
 
+pub const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
+
+pub fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    paths.iter().filter(|path| {
+        let Some(stem) = LEGACY_VTX
+            .iter()
+            .find_map(|suffix| path.strip_suffix(suffix))
+        else {
+            return true;
+        };
+        !stem.starts_with("models/")
+            || !paths.contains(&format!("{stem}.mdl"))
+            || !crate::mdl::REQUIRED_MESH
+                .iter()
+                .all(|suffix| paths.contains(&format!("{stem}{suffix}")))
+    })
+}
+
+pub struct MapScript {
+    pub bytes: Vec<u8>,
+    pub copy_to_target: bool,
+}
+
+pub fn map_script(
+    source: &str,
+    target: &str,
+    global: &[String],
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, String>,
+) -> Result<Option<MapScript>, String> {
+    let is_global = |path: &str| global.iter().any(|name| name == path);
+    let bytes = if is_global(source) {
+        None
+    } else {
+        read(source)?
+    };
+    let mut copy_to_target = false;
+    if source != target {
+        if is_global(target) {
+            if bytes.is_some() {
+                return Err(format!(
+                    "A global script already uses {target}. Choose another map name."
+                ));
+            }
+        } else {
+            let existing = read(target)?;
+            if existing.is_some() && existing != bytes {
+                return Err(format!(
+                    "The destination loads a different {target}. Choose another map name."
+                ));
+            }
+            copy_to_target = existing.is_none();
+        }
+    }
+    Ok(bytes.map(|bytes| MapScript {
+        bytes,
+        copy_to_target,
+    }))
+}
+
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }

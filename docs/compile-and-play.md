@@ -553,6 +553,14 @@ Use `--radar-overview auto` to pack an overview, or pass a whole-number Z
 instead. Use `--help` for all settings. CLI, editor and MCP builds use the
 same compiler.
 
+For a [portable VMF](portable-maps.md), the compiler mounts the embedded
+files first. It checks the listed base files against the CS:S archives.
+The CLI stops if a loose file overrides a base file or a brush uses an
+unlisted material. After an external edit, open and save the VMF in
+HammeRR to update the package.
+Use `-o` to rename the BSP and its map scripts together. A script conflict
+stops the build.
+
 <!-- page-nav -->
 
 ---

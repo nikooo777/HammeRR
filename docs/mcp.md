@@ -365,8 +365,9 @@ its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
 Save and Compile refresh dependencies. An attached BSP cannot be an output
 in any open document. Use a distinct `path` for `compile_map` or `start_compile`.
 An alternate BSP name leaves the open map's package unchanged.
-For a renamed map, the package uses the destination name for its
-`scripts/soundscapes_<map>.txt`. A different script at that path blocks export.
+For a renamed map, the package uses the destination name for level sounds,
+soundscapes and map particle manifests. A different script at a destination
+path blocks export. A level sound override must include all its waves.
 See [limits and external-tool steps](portable-maps.md).
 
 ## Start a task

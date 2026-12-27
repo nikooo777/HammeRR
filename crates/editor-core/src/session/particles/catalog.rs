@@ -2,7 +2,6 @@ use source_formats::{gamefs::GameFs, particle};
 use std::{
     collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    path::Path,
     sync::Arc,
 };
 
@@ -95,9 +94,7 @@ pub(in crate::session) fn packed_manifest(vmf: &source_formats::vmf::Vmf) -> boo
     })
 }
 
-pub(in crate::session) fn map_manifest_path(path: &Path) -> Result<String, String> {
-    source_formats::entity_resources::map_script_path(path, "maps/", "_particles")
-}
+pub(in crate::session) use particle::map_manifest_path;
 
 pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog, String> {
     let manifest = match map_manifest {

@@ -16,7 +16,7 @@ use source_formats::{
     model, sound,
     vmf::{
         Entity, Vmf,
-        portable::{MapAssets, asset_path},
+        portable::{LEGACY_VTX, MapAssets, asset_path, required_base},
     },
     vmt::{self, Material},
 };
@@ -25,8 +25,6 @@ use crate::bounded_file::Source;
 
 mod particles;
 mod soundscapes;
-
-const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
 
 fn effect_field(class: &str, key: &str) -> Option<&'static str> {
     match (class, key.to_ascii_lowercase().as_str()) {
@@ -46,22 +44,6 @@ fn effect_field(class: &str, key: &str) -> Option<&'static str> {
         ("logic_choreographed_scene", "scenefile" | "resumescenefile") => Some("scene"),
         _ => None,
     }
-}
-
-pub(super) fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
-    paths.iter().filter(|path| {
-        let Some(stem) = LEGACY_VTX
-            .iter()
-            .find_map(|suffix| path.strip_suffix(suffix))
-        else {
-            return true;
-        };
-        !stem.starts_with("models/")
-            || !paths.contains(&format!("{stem}.mdl"))
-            || !REQUIRED_MESH
-                .iter()
-                .all(|suffix| paths.contains(&format!("{stem}{suffix}")))
-    })
 }
 
 #[derive(Default, Clone)]
@@ -206,6 +188,7 @@ enum Input<'a> {
     },
 }
 
+const MAX_CATALOG_CUES: usize = 32768;
 type Cues = BTreeMap<String, Option<Vec<String>>>;
 type Surfaces = BTreeMap<String, Vec<Node>>;
 
@@ -356,42 +339,27 @@ impl<'a> Collection<'a> {
         };
         let source = script_path(map)?;
         let target = script_path(self.destination.unwrap_or(map))?;
-        let bytes = if global.contains(&source) {
-            None
-        } else {
-            self.read_optional(&source, "map script", limit)?
+        let Some(script) =
+            source_formats::vmf::portable::map_script(&source, &target, global, |path| {
+                self.read_optional(path, "map script", limit)
+            })?
+        else {
+            return Ok(None);
         };
-        if bytes.is_some() {
-            self.path(&source).map_err(|error| error.to_string())?;
-            self.path(&target).map_err(|error| error.to_string())?;
-        }
-        if source != target && global.contains(&target) && bytes.is_some() {
-            return Err(format!(
-                "A global script already uses {target}. Choose another map name."
-            ));
-        }
-        if source != target && !global.contains(&target) {
-            let existing = self.read_optional(&target, "destination map script", limit)?;
-            if existing.is_some() && existing != bytes {
-                return Err(format!(
-                    "The destination loads a different {target}. Choose another map name."
-                ));
-            }
-            if let Some(data) = &bytes
-                && let Input::Package(package) = &mut self.input
-            {
-                package.assets.remove(&source);
-                package.base_paths.remove(&source);
-                if existing.is_none() {
-                    retain_asset(&mut package.assets, target.clone(), data.clone())?;
-                }
+        self.path(&source).map_err(|error| error.to_string())?;
+        self.path(&target).map_err(|error| error.to_string())?;
+        if source != target
+            && let Input::Package(package) = &mut self.input
+        {
+            package.assets.remove(&source);
+            package.base_paths.remove(&source);
+            if script.copy_to_target {
+                retain_asset(&mut package.assets, target.clone(), script.bytes.clone())?;
             }
         }
-        if bytes.is_some() {
-            self.registry_sources.insert(source);
-            self.registry_sources.insert(target.clone());
-        }
-        Ok(bytes.map(|data| (target, data)))
+        self.registry_sources.insert(source);
+        self.registry_sources.insert(target.clone());
+        Ok(Some((target, script.bytes)))
     }
 
     fn script_files(&mut self, value: &str, from: &str) -> Result<(), String> {
@@ -750,6 +718,10 @@ impl<'a> Collection<'a> {
         if let Err(error) = self.prepare_particles(vmf) {
             self.warn(report, error);
         }
+        if let Err(error) = self.prepare_level_sounds() {
+            self.cues = Some(Err(error.clone()));
+            self.warn(report, error);
+        }
         if let Err(error) = self.surface_property("default", "map surface defaults") {
             self.warn(report, error);
         }
@@ -797,13 +769,8 @@ impl<'a> Collection<'a> {
 
     fn enqueue_audio(&mut self, value: &str, from: impl Into<String>) -> Result<(), String> {
         let from = from.into();
-        if value.to_ascii_lowercase().contains("$gender") {
-            return Err(format!(
-                "{from}: dynamic $gender sound paths are unsupported"
-            ));
-        }
-        let relative = sound::audio_path(value).map_err(|e| format!("{from}: {e}"))?;
-        self.enqueue(format!("sound/{relative}"), from)
+        let path = sound::dependency_path(value).map_err(|e| format!("{from}: {e}"))?;
+        self.enqueue(path, from)
     }
 
     fn smoke_material(&mut self, value: &str, from: &str) -> Result<(), String> {
@@ -830,10 +797,31 @@ impl<'a> Collection<'a> {
         ))
     }
 
-    fn load_cues(&mut self) -> Result<Cues, String> {
+    fn prepare_level_sounds(&mut self) -> Result<(), String> {
+        let Some((path, bytes)) =
+            self.map_script(sound::level_script_path, &[], sound::MAX_SCRIPT_BYTES)?
+        else {
+            return Ok(());
+        };
+        let overrides = sound::level_overrides(&path, &bytes)?;
+        let mut cues = self.load_cues(bytes.len())?;
+        for cue in overrides {
+            for wave in &cue.waves {
+                self.enqueue_audio(wave, format!("{path} → sound {}", cue.name))?;
+            }
+            cues.insert(cue.name.to_ascii_lowercase(), Some(cue.waves));
+            if cues.len() > MAX_CATALOG_CUES {
+                return Err(format!("Sound catalog exceeds {MAX_CATALOG_CUES} cues"));
+            }
+        }
+        self.cues = Some(Ok(cues));
+        Ok(())
+    }
+
+    fn load_cues(&mut self, level_bytes: usize) -> Result<Cues, String> {
         let manifest = "scripts/game_sounds_manifest.txt";
         let bytes = self.read(manifest, "map")?;
-        let mut total = bytes.len();
+        let mut total = bytes.len() + level_bytes;
         let base_preloaded = match &mut self.input {
             Input::Package(package) => package.base_preloaded(manifest)?,
             Input::Mounted { .. } => BTreeSet::new(),
@@ -878,8 +866,8 @@ impl<'a> Collection<'a> {
                 } else {
                     cues.insert(key, None);
                 }
-                if cues.len() > 32768 {
-                    return Err("Sound catalog exceeds 32768 cues".into());
+                if cues.len() > MAX_CATALOG_CUES {
+                    return Err(format!("Sound catalog exceeds {MAX_CATALOG_CUES} cues"));
                 }
             }
         }
@@ -891,7 +879,7 @@ impl<'a> Collection<'a> {
             return Ok(());
         }
         if self.cues.is_none() {
-            self.cues = Some(self.load_cues());
+            self.cues = Some(self.load_cues(0));
         }
         let waves = self
             .cues
@@ -1004,20 +992,33 @@ impl<'a> Collection<'a> {
                     if value.trim().is_empty() {
                         return Err(format!("Empty resource declaration: {from} → {key}"));
                     }
+                    let runtime_target = value.to_ascii_lowercase().starts_with("_rt_");
                     match role {
                         DependencyRole::PatchInclude
                         | DependencyRole::CompilerMaterial
                         | DependencyRole::RuntimeMaterial => {
                             self.enqueue(vmt::material_path(value), from)?;
                         }
-                        DependencyRole::CubemapTexture if liquid => {
+                        DependencyRole::CubemapTexture if liquid || !runtime_target => {
                             for hdr in [false, true] {
-                                let path = vmt::cubemap_path(value, hdr)
-                                    .map_err(|error| format!("{from} → {key}: {error}"))?;
-                                self.enqueue(path, from)?;
+                                let Some(path) = vmt::cubemap_path_if_supported(value, hdr)
+                                    .map_err(|error| format!("{from} → {key}: {error}"))?
+                                else {
+                                    if hdr && !liquid {
+                                        continue;
+                                    }
+                                    return Err(format!(
+                                        "{from} → {key}: cubemap name exceeds the 259-byte native path limit"
+                                    ));
+                                };
+                                if !self.queued.contains(&path)
+                                    && (!hdr || liquid || self.exists(&path, from)?)
+                                {
+                                    self.enqueue(path, from)?;
+                                }
                             }
                         }
-                        _ if value.to_ascii_lowercase().starts_with("_rt_") => {}
+                        _ if runtime_target => {}
                         _ => self.enqueue(vmt::texture_path(value), from)?,
                     }
                 }
@@ -1302,12 +1303,7 @@ pub(super) fn collect(
         base: base.clone(),
         roots: Arc::new(roots),
         captures: std::array::from_fn(|_| {
-            compiler::asset_sources::BuildMaterialSources::bounded(
-                256 * 1024 * 1024,
-                4096,
-                16384,
-                16384,
-            )
+            compiler::asset_sources::BuildMaterialSources::portable()
         }),
         assets,
         base_paths: BTreeSet::new(),
@@ -1315,6 +1311,7 @@ pub(super) fn collect(
     };
     let imported = package.assets.keys().cloned().collect::<Vec<_>>();
     let mut c = Collection::new(Input::Package(&mut package), source, destination);
+    c.prepare_level_sounds()?;
     c.surface_property("default", "map surface defaults")?;
     c.world(vmf)?;
     c.prepare_particles(vmf)?;

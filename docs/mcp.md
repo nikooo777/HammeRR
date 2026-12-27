@@ -432,7 +432,9 @@ Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
 `spawn_movement` identifies player clips that can trap a player.
 `spawn_clearance` lists up to four blockers. Checks include the initial
 solidity and pose of brushes, walls, conveyors, breakables,
-buttons, linear movers and rotators. Open doors use `movedir` and `lip`
+buttons, linear movers and rotators. Both `func_movelinear` and
+`momentary_door` block at their placed position unless spawn flag 8 is set.
+Open doors use `movedir` and `lip`
 or the pivot, axis and `distance` for `func_door_rotating`. Direct brush
 children follow the initial motion of a uniquely named root door.
 For `prop_static`, they check the bounding box
@@ -445,6 +447,10 @@ Terrain uses stored collision vertices after compiler LOD snapping.
 `static_prop_unchecked` and `runtime_prop_unchecked` identify rejected
 props. Check the model class, prop data, parent and collision file.
 Reloading models, materials, particles or sounds makes the report stale. Run checks again.
+
+`door_collision_conflict` flags a door with spawn flag 4 and `ignoredebris`
+enabled. Compile also warns. CS:S applies flag 4. Use `get_entity_inspector`
+and `set_entity_properties` to check and change [door and mover settings](physics.md#doors-and-moving-brushes).
 
 `asset_dependency` gives the failed reference and its first source.
 Checks follow mounted files, including break models and ragdolls in PHY

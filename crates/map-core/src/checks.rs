@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::DVec3;
-use source_formats::vmf::{Properties, Side, Solid, Vmf};
+use source_formats::vmf::{Entity, Properties, Side, Solid, Vmf};
 
 use crate::surface::FaceId;
 use crate::{BrushGeometry, DisplacementMesh, ObjectId, Plane};
@@ -141,6 +141,21 @@ fn check_id(report: &mut Report, id: u32, count: usize, kind: IdKind, location: 
             None,
         );
     }
+}
+
+pub fn door_collision_warning(entity: &Entity) -> Option<&'static str> {
+    if !crate::brush::is_door(entity.classname()?) {
+        return None;
+    }
+    let (Ok(Some(flags)), Ok(Some(ignore))) = (
+        entity.properties.unique("spawnflags"),
+        entity.properties.unique("ignoredebris"),
+    ) else {
+        return None;
+    };
+    (flags.trim().parse::<i32>().is_ok_and(|bits| bits & 4 != 0)
+        && ignore.trim().parse::<i32>().is_ok_and(|n| n != 0))
+    .then_some("Non-solid to Player overrides ignoredebris in CS:S. Clear one of the two settings.")
 }
 
 pub fn check_properties(report: &mut Report, properties: &Properties, location: &Location) {
@@ -438,6 +453,18 @@ pub fn check(vmf: &Vmf) -> Report {
             &location,
         );
         check_properties(&mut report, &entity.properties, &location);
+        if let Some(message) = door_collision_warning(entity) {
+            report.add(
+                Severity::Warning,
+                "door_collision_conflict",
+                &Location {
+                    property: Some("ignoredebris".into()),
+                    ..location.clone()
+                },
+                message,
+                None,
+            );
+        }
         if entity.classname().is_none_or(|name| name.trim().is_empty()) {
             report.add(
                 Severity::Error,

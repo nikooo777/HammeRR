@@ -19,6 +19,14 @@ pub fn is_detail(entity: &Entity) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(DETAIL_CLASS))
 }
 
+pub fn is_door(class: &str) -> bool {
+    class.eq_ignore_ascii_case("func_door") || class.eq_ignore_ascii_case("func_door_rotating")
+}
+
+pub fn is_linear_mover(class: &str) -> bool {
+    class.eq_ignore_ascii_case("func_movelinear") || class.eq_ignore_ascii_case("momentary_door")
+}
+
 /// One visible polygon of a brush.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {

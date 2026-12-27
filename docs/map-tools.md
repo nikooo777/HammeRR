@@ -94,8 +94,12 @@ Check the initial state of each brush model.
    **Move Direction (Pitch Yaw Roll)** and **Lip**, or the pivot and
    **Distance** for a rotating door. **Passable** removes the blocker.
    **Non-solid to Player** alone does not clear the spawn check.
-5. Check breakables, buttons, linear movers and rotators at their start
-   positions. Leave space for their motion during play.
+5. Check linear movers (`func_movelinear` and `momentary_door`) at their
+   placed positions. Spawn flag 8 makes them nonsolid.
+6. Check breakables, buttons and rotators. Leave space for their motion.
+
+On a door, **Non-solid to Player** overrides `ignoredebris`.
+Clear one setting. See [Doors and moving brushes](physics.md#doors-and-moving-brushes).
 
 A brush attached directly to a door moves with it. Give the parent
 door a unique name. Check each attachment and longer chain in CS:S.

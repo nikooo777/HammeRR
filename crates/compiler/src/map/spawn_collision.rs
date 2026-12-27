@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use glam::{DAffine3, DMat3, DVec3, Vec3};
 use map_core::BrushGeometry;
+use map_core::brush::{is_door, is_linear_mover};
 use map_core::fog::{self, ParentContext};
 use map_core::query::source_angle_basis;
 use source_formats::entity_resources::ModelUse;
@@ -312,6 +313,7 @@ impl<'a> BrushCollisionScene<'a> {
         entity: &'a Entity,
     ) -> Result<Option<BrushCollisionPose>, String> {
         let field = |name: &str| collision_integer(entity, name);
+        let authored_rotation = || collision_angles(entity).map(source_angle_basis);
         let class = collision_field(entity, "classname")?
             .ok_or("Missing classname")?
             .to_ascii_lowercase();
@@ -324,7 +326,7 @@ impl<'a> BrushCollisionScene<'a> {
                     0 | 2 => {}
                     _ => return Err("Solidity must be 0, 1 or 2".into()),
                 }
-                Some(source_angle_basis(collision_angles(entity)?))
+                Some(authored_rotation()?)
             }
             "func_wall_toggle" if field("spawnflags")? & 1 != 0 => return Ok(None),
             "func_conveyor" if field("spawnflags")? & 2 != 0 => return Ok(None),
@@ -333,23 +335,22 @@ impl<'a> BrushCollisionScene<'a> {
             | "func_conveyor"
             | "func_breakable"
             | "func_breakable_surf" => None,
-            "func_door" | "func_door_rotating" => {
-                let flags = field("spawnflags")?;
-                if flags & 8 != 0 {
+            name if is_door(name) || is_linear_mover(name) => {
+                if field("spawnflags")? & 8 != 0 {
                     return Ok(None);
                 }
-                return door_pose(materials, entity).map(|(pose, _)| Some(pose));
+                if is_door(name) {
+                    return door_pose(materials, entity).map(|(pose, _)| Some(pose));
+                }
+                Some(authored_rotation()?)
             }
-            "func_movelinear" if field("spawnflags")? & 8 != 0 => return Ok(None),
             "func_rotating" if field("spawnflags")? & 64 != 0 => return Ok(None),
             "func_rot_button" | "momentary_rot_button" if field("spawnflags")? & 1 != 0 => {
                 return Ok(None);
             }
-            "func_movelinear"
-            | "func_rotating"
-            | "func_button"
-            | "func_rot_button"
-            | "momentary_rot_button" => Some(source_angle_basis(collision_angles(entity)?)),
+            "func_rotating" | "func_button" | "func_rot_button" | "momentary_rot_button" => {
+                Some(authored_rotation()?)
+            }
             _ => return Ok(None),
         };
         let plan = origin_plan(materials, entity)?;

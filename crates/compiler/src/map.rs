@@ -672,6 +672,13 @@ impl<'a> Map<'a> {
                 ));
                 continue;
             }
+            if let Some(message) = map_core::checks::door_collision_warning(entity) {
+                report.diagnostics.push(Diagnostic::warning(
+                    message,
+                    Some(object),
+                    entity.origin(),
+                ));
+            }
             let water_travel = if let Some(kind) = crate::water_analog::declared(entity) {
                 let Some(travel) = crate::water_analog::admit_source(entity, kind, report) else {
                     continue;

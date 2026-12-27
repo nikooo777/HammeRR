@@ -1,4 +1,5 @@
 use glam::DMat3;
+use map_core::brush::is_linear_mover;
 use map_core::instance_parameters::runtime_brush_class;
 use map_core::query::source_angle_basis;
 use source_formats::bsp::{contents, surf};
@@ -368,7 +369,7 @@ fn preserve_slide(
 ) -> Result<(), String> {
     use crate::map::{collision_number, slide_projection};
 
-    let linear = matches!(class, "func_movelinear" | "momentary_door");
+    let linear = is_linear_mover(class);
     if linear && collision_number(entity, "movedistance")? > 0.0 {
         return Ok(());
     }
@@ -442,7 +443,7 @@ pub(super) fn transform_motion(
         water_analog::WATER_ANALOG_CLASSNAME if entity.properties.get("movedir").is_some() => {
             return rotate_direction(entity, "movedir", rotation);
         }
-        "func_movelinear" | "momentary_door" | "func_door" | "func_button" => {
+        _ if is_linear_mover(class) || matches!(class, "func_door" | "func_button") => {
             let angles = vector(entity, "movedir")?;
             rotate_direction(entity, "movedir", rotation)?;
             if let Some((source, placed)) = bounds

@@ -37,6 +37,24 @@ Base mass is capped at 50,000 kg.
 `func_physbox` **Mass Scale** and **Override Parameters** apply later in the game.
 `phys_convert` **Mass Override** can replace mass after conversion.
 
+## Doors and moving brushes
+
+1. Select a door. Open **Inspector**. Use **Advanced properties** for raw keys.
+2. For a door that reverses at a blockage, set `forceclosed` to `0` and
+   `wait` to zero or more. Set `dmg` to `0` to turn off direct door damage.
+3. To prevent reversal and apply crush damage, set
+   `forceclosed` to `1` and `dmg` to a positive value. For a linear mover,
+   use `BlockDamage` instead of `dmg`.
+4. Use **Check map… → Run checks**. Then check the full travel in CS:S.
+
+Impact can still break a prop when `dmg` is `0`. For a physics prop that
+cannot take damage, CS:S can temporarily turn off collision with the door.
+
+> [!WARNING]
+> `Disable` on a `func_brush` with toggle solidity can leave a crate
+> wedged against a moving door. Leave room for the crate to move.
+> Use `Kill` only if you want to remove the brush permanently.
+
 ## Terrain contact surfaces
 
 Supported terrain uses the compiled surface and its material contact properties.
@@ -56,7 +74,7 @@ Eligible water generates fluid behavior. See [water](water.md) for current, pres
 - Failure diagnostics identify the construction stage, source object and checked bounds.
 - Surface definitions follow mounted manifest order and checked native property limits.
 - Preview model bounds do not establish native collision shapes.
-- Custom density controls and broader moving-body behavior remain unfinished.
+- The compiler derives density from the material. CS:S handles motion and damage.
 
 <!-- page-nav -->
 

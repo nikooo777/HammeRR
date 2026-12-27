@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use map_core::brush::{is_door, is_linear_mover};
 use serde::Serialize;
 use source_formats::fgd::{Class, Property, vector};
 use source_formats::render_color::{self, RenderFx};
@@ -199,16 +200,7 @@ fn dynamic_model(entity: &Entity, class: Option<&Class>) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
 }
 
-const MOVING_CLASSES: [&str; 6] = [
-    "func_door",
-    "func_door_rotating",
-    "func_button",
-    "func_rot_button",
-    "func_movelinear",
-    "func_rotating",
-];
-
-const MOTION_FIELDS: [&str; 13] = [
+const MOTION_FIELDS: &[&str] = &[
     "speed",
     "maxspeed",
     "movedir",
@@ -218,7 +210,6 @@ const MOTION_FIELDS: [&str; 13] = [
     "distance",
     "movedistance",
     "startposition",
-    "dmg",
     "sounds",
     "noise1",
     "noise2",
@@ -244,12 +235,24 @@ fn show_short_list(fields: &mut [Field], class: Option<&Class>) {
     }
 }
 
-fn moves(entity: &Entity) -> bool {
-    entity.classname().is_some_and(|name| {
-        MOVING_CLASSES
-            .iter()
-            .any(|class| class.eq_ignore_ascii_case(name))
-    })
+fn motion_field(classname: &str, key: &str) -> bool {
+    match key {
+        "forceclosed" | "ignoredebris" => return is_door(classname),
+        "dmg" => return is_door(classname) || classname.eq_ignore_ascii_case("func_rotating"),
+        "blockdamage" => return is_linear_mover(classname),
+        _ if !MOTION_FIELDS.contains(&key) => return false,
+        _ => {}
+    }
+    is_door(classname)
+        || is_linear_mover(classname)
+        || [
+            "func_button",
+            "func_rot_button",
+            "momentary_rot_button",
+            "func_rotating",
+        ]
+        .iter()
+        .any(|class| class.eq_ignore_ascii_case(classname))
 }
 
 fn preview_choices<V: ToString, L: Into<String>>(
@@ -415,7 +418,7 @@ fn field(
                 | "model"
                 | "skin"
                 | "teamnum"
-        ) && !(moves(entity) && MOTION_FIELDS.contains(&lower.as_str())),
+        ) && !motion_field(classname, &lower),
         read_only: property.is_some_and(|property| property.read_only),
         stored: stored_value.is_some(),
         choices: Vec::new(),

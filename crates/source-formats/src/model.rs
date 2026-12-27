@@ -36,16 +36,13 @@ pub fn material_candidates<'a>(
     name: &'a str,
     directories: &'a [String],
 ) -> impl Iterator<Item = String> + 'a {
-    directories
-        .iter()
-        .map(move |directory| {
-            if directory.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{directory}/{name}")
-            }
-        })
-        .chain(std::iter::once(name.to_owned()))
+    directories.iter().map(move |directory| {
+        if directory.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{directory}/{name}")
+        }
+    })
 }
 
 pub const MAX_VERTICES: usize = 1_000_000;
@@ -709,6 +706,14 @@ fn material_names(
         material_directories.push(crate::gamefs::asset_relative(
             &reader.string(reader.count(directories.at(index)?, mdl_bytes)?)?,
         )?);
+    }
+    if material_directories
+        .iter()
+        .any(|dir| dir == "materials" || dir.starts_with("materials/"))
+        || (material_directories.iter().any(String::is_empty)
+            && materials.iter().any(|path| path.starts_with("materials/")))
+    {
+        return Err(invalid("MDL material paths must be relative to materials/"));
     }
     Ok((materials, material_directories))
 }

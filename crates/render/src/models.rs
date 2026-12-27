@@ -407,7 +407,7 @@ fn load(
     let tangents = tangents
         .map_err(|error| Cow::Owned(error.chars().take(MAX_MATERIAL_ERROR_CHARS).collect()));
     let materials = if material_bindings {
-        resolve_materials(fs, &model)
+        resolve_materials(fs, path, &model)
     } else {
         Err("Flat editor guide does not request material bindings".into())
     };
@@ -420,9 +420,13 @@ fn load(
     Ok(asset)
 }
 
-fn resolve_materials(fs: &GameFs, model: &Model) -> Result<Vec<String>, String> {
-    resolve_materials_checked(fs, model)
-        .map_err(|error| error.chars().take(MAX_MATERIAL_ERROR_CHARS).collect())
+fn resolve_materials(fs: &GameFs, path: &str, model: &Model) -> Result<Vec<String>, String> {
+    resolve_materials_checked(fs, model).map_err(|error| {
+        format!("{path}: {error}")
+            .chars()
+            .take(MAX_MATERIAL_ERROR_CHARS)
+            .collect()
+    })
 }
 
 fn resolve_materials_checked(fs: &GameFs, model: &Model) -> Result<Vec<String>, String> {
@@ -437,7 +441,7 @@ fn resolve_materials_checked(fs: &GameFs, model: &Model) -> Result<Vec<String>, 
         }
         let candidates =
             source_formats::model::material_candidates(name, &model.material_directories);
-        let mut path = name.to_owned();
+        let mut path = None;
         for candidate in candidates {
             work += 1;
             if work > MAX_MATERIAL_LOOKUPS {
@@ -447,10 +451,13 @@ fn resolve_materials_checked(fs: &GameFs, model: &Model) -> Result<Vec<String>, 
                 .contains(&format!("materials/{candidate}.vmt"))
                 .map_err(|error| format!("Model material {candidate}: {error}"))?
             {
-                path = candidate;
+                path = Some(candidate);
                 break;
             }
         }
+        let path = path.ok_or_else(|| {
+            format!("Material {name} was not found in the model's declared directories")
+        })?;
         resolved.insert(name.to_owned(), path.clone());
         materials.push(path);
     }
@@ -581,7 +588,7 @@ impl Library {
             entry.used = self.serial;
             if material_bindings && !entry.material_bindings {
                 if let Ok(asset) = &entry.result {
-                    let mut materials = resolve_materials(fs, &asset.model);
+                    let mut materials = resolve_materials(fs, &path, &asset.model);
                     let mut bytes = asset.geometry_bytes_with(material_binding_bytes(&materials));
                     if self.bytes - entry.bytes + bytes > MAX_CACHE_BYTES {
                         materials =
@@ -665,7 +672,7 @@ impl Library {
                 continue;
             };
             report.refreshed += 1;
-            let mut materials = resolve_materials(fs, &asset.model);
+            let mut materials = resolve_materials(fs, path, &asset.model);
             let mut bytes = asset.geometry_bytes_with(material_binding_bytes(&materials));
             if self.bytes - entry.bytes + bytes > MAX_CACHE_BYTES {
                 materials = Err("Model material resolution exceeds the cache budget".into());

@@ -7,6 +7,7 @@ use source_formats::model::{self, HardwareCharge, HardwareLimits};
 use source_formats::vmt::MAX_PATCH_DEPTH;
 
 use super::manifest::StaticPropPackedUse;
+use super::material::Surface;
 use super::{
     MAX_LOOKUPS, MAX_MATERIAL_BYTES, MAX_MATERIAL_TOTAL_BYTES, checkpoint, invalid, material,
 };
@@ -108,8 +109,8 @@ pub(super) fn collect_closure(
 ) -> io::Result<BTreeSet<String>> {
     let mut paths = BTreeSet::new();
     let mut attempted = 0usize;
-    let mut materials = BTreeMap::<String, usize>::new();
-    let mut texture_paths = BTreeSet::new();
+    let mut materials = BTreeMap::<String, (usize, Surface)>::new();
+    let mut refract_normals = BTreeMap::new();
     let mut material_bytes = 0usize;
     let mut charged = HardwareCharge::default();
     let hardware_limits = HardwareLimits::default();
@@ -226,79 +227,81 @@ pub(super) fn collect_closure(
                     break;
                 }
             }
-            let (mut material_path, bytes) = winner.ok_or_else(|| {
+            let (mut material_path, mut bytes) = winner.ok_or_else(|| {
                 invalid(format!(
                     "Missing declared static-prop material: {name} in {path}"
                 ))
             })?;
-            let Some(mut bytes) = bytes else {
-                continue;
-            };
             let mut chain = Vec::new();
-            let mut edit_textures = Vec::new();
-            let mut depth = loop {
+            let mut textures = Vec::new();
+            let (mut depth, surface) = loop {
                 checkpoint(control)?;
+                let cached = materials.get(&material_path).copied();
+                if chain.len() + cached.map_or(0, |(depth, _)| depth) > MAX_PATCH_DEPTH {
+                    return Err(invalid(format!(
+                        "Static-prop Patch include depth exceeds {MAX_PATCH_DEPTH}: {material_path}"
+                    )));
+                }
+                if let Some(terminal) = cached {
+                    break terminal;
+                }
+                let bytes = match bytes.take() {
+                    Some(bytes) => bytes,
+                    None => {
+                        let maximum = MAX_MATERIAL_BYTES
+                            .min(limits.max_entry_bytes)
+                            .min(MAX_MATERIAL_TOTAL_BYTES.saturating_sub(material_bytes));
+                        let bytes = required(
+                            &material_path,
+                            maximum,
+                            false,
+                            &mut paths,
+                            &mut attempted,
+                            limits,
+                            control,
+                            read,
+                        )?;
+                        material_bytes += bytes.len();
+                        bytes
+                    }
+                };
                 let dependency = material::dependency(&material_path, &bytes)?;
                 let (include_path, texture) = match dependency {
-                    material::Dependency::Texture(texture_path) => {
-                        chain.push(material_path.clone());
-                        if texture_paths.insert(texture_path.clone()) {
-                            let bytes = required(
-                                &texture_path,
-                                limits.max_entry_bytes,
-                                false,
-                                &mut paths,
-                                &mut attempted,
-                                limits,
-                                control,
-                                read,
-                            )?;
-                            material::texture(&texture_path, bytes, control)?;
-                        }
-                        break 0;
+                    material::Dependency::Texture(texture_path, surface) => {
+                        textures.push(texture_path);
+                        break (0, surface);
                     }
                     material::Dependency::Include(include) => (include, None),
                     material::Dependency::EditedInclude { include, texture } => {
                         (include, Some(texture))
                     }
                 };
-                chain.push(material_path.clone());
+                chain.push(material_path);
                 if let Some(texture) = texture {
-                    edit_textures.push(texture);
+                    textures.push(texture);
                 }
                 if chain.contains(&include_path) {
                     return Err(invalid(format!(
                         "Static-prop Patch include cycle: {include_path}"
                     )));
                 }
-                let included = materials.get(&include_path).copied();
-                let depth = chain.len() + included.unwrap_or(0);
-                if depth > MAX_PATCH_DEPTH {
-                    return Err(invalid(format!(
-                        "Static-prop Patch include depth exceeds {MAX_PATCH_DEPTH}: {include_path}"
-                    )));
-                }
-                if let Some(included) = included {
-                    break included + 1;
-                }
-                let maximum = MAX_MATERIAL_BYTES
-                    .min(limits.max_entry_bytes)
-                    .min(MAX_MATERIAL_TOTAL_BYTES.saturating_sub(material_bytes));
-                bytes = required(
-                    &include_path,
-                    maximum,
-                    false,
-                    &mut paths,
-                    &mut attempted,
-                    limits,
-                    control,
-                    read,
-                )?;
-                material_bytes += bytes.len();
                 material_path = include_path;
             };
-            for texture_path in edit_textures {
-                if texture_paths.insert(texture_path.clone()) {
+            if !chain.is_empty() && surface == Surface::Refract {
+                return Err(invalid(format!(
+                    "Static Refract cannot be a Patch base: {material_path}"
+                )));
+            }
+            if surface != Surface::Solid {
+                model
+                    .header
+                    .require_transparency()
+                    .map_err(|error| invalid(format!("{path}: {name}: {error}")))?;
+            }
+            for texture_path in textures {
+                let valid_normal = if let Some(&normal) = refract_normals.get(&texture_path) {
+                    normal
+                } else {
                     let bytes = required(
                         &texture_path,
                         limits.max_entry_bytes,
@@ -309,12 +312,21 @@ pub(super) fn collect_closure(
                         control,
                         read,
                     )?;
-                    material::texture(&texture_path, bytes, control)?;
+                    let texture = material::texture(&texture_path, bytes, control)?;
+                    let normal = material::refract_normal(&texture);
+                    refract_normals.insert(texture_path.clone(), normal);
+                    normal
+                };
+                if surface == Surface::Refract && !valid_normal {
+                    return Err(invalid(format!(
+                        "Static Refract needs an RGBA or DXT3/5 normal map with alpha: {texture_path}"
+                    )));
                 }
             }
+            materials.insert(material_path, (depth, surface));
             for path in chain.into_iter().rev() {
-                materials.insert(path, depth);
                 depth += 1;
+                materials.insert(path, (depth, surface));
             }
         }
     }
@@ -322,7 +334,11 @@ pub(super) fn collect_closure(
     Ok(paths)
 }
 
-fn reserve_lookup(path: &str, attempted: &mut usize, limits: PakLimits) -> io::Result<()> {
+pub(super) fn reserve_lookup(
+    path: &str,
+    attempted: &mut usize,
+    limits: PakLimits,
+) -> io::Result<()> {
     if path.len() > limits.max_name_bytes || *attempted >= MAX_LOOKUPS {
         return Err(invalid(
             "Static-prop packing exceeds its path or lookup budget",

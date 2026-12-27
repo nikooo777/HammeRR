@@ -3008,8 +3008,10 @@ For a [per-texel prop lightmap](static-props.md#bake-prop-lightmaps), use
 `set: {"generatelightmaps":"1","lightmapresolutionx":"64","lightmapresolutiony":"32"}`.
 Both dimensions must be powers of two from 4 through 512. In `set_compile_settings`,
 enable `bake_static_prop_vertices` with `lighting:"direct_ldr"` or `"direct_ldr_hdr"`.
-Use static lights and a single-LOD model with plain opaque `VertexLitGeneric` materials and
-nonoverlapping, untransformed UVs in [0, 1]. A lightmap component above `2^2.2`
+Use a single-LOD model with plain opaque `VertexLitGeneric` materials and
+nonoverlapping, untransformed UVs in [0, 1]. Only static lights can reach the
+model. Limit switchable lights with `_distance` and keep `styled_model_bounces`
+off for these builds. A lightmap component above `2^2.2`
 in linear RGB stops the build.
 
 For different LDR and HDR images, set `pack_static_prop_assets:true`.
@@ -3017,7 +3019,9 @@ For different LDR and HDR images, set `pack_static_prop_assets:true`.
 `prop_vertex_lighting.limits.prop_lightmaps.independent_ldr_hdr`.
 `compile_map` writes a [pair of records](static-props.md#different-ldr-and-hdr-images)
 only when the encoded images differ. Each record has one PPL and separate LDR
-and HDR vertex colors. Both records refer to one placement.
+and HDR vertex colors. Both records refer to one placement. They retain the
+selected skin and fade settings. The model can have up to 16 materials, 16
+skins and 32 skin slots.
 
 Set `styled_model_bounces:true` in `set_compile_settings` with
 `lighting:"direct_ldr"` or `"direct_ldr_hdr"` and `bounces:1` through `4`.
@@ -3029,7 +3033,8 @@ disable lighting or bounces.
 
 Set `reflect_static_props:true` in `set_compile_settings`, together with
 `bake_static_prop_vertices:true` and `lighting:"direct_ldr"` or `"direct_ldr_hdr"`,
-to use eligible opaque or strict-cutout VHV props as reflected style-0 sources.
+to use opaque, cutout or translucent VHV props as reflected style-0 sources.
+Translucent sources require texture shadows, casting and self-shadows.
 It defaults false. Missing prerequisites reject atomically without enabling
 them; disable the flag in the same request when disabling a prerequisite.
 `static_prop_reflection` reports availability and source limits. Existing recipes,
@@ -3102,6 +3107,7 @@ face pages with `inspect_baked_surfaces`. Pass its `token` to `show`, `hide`,
 selected channel's `face` ordinal; optional `aspect` is finite 0.01–100.
 Set `compiled_static_props:true` and `draw_lod:0` through `7` on Prepare to
 include generated static-prop vertex lighting. Defaults are false and 0.
+Translucent prop sections use base-texture alpha and draw from far to near.
 An unavailable LOD or required input fails preparation without substitution.
 Show also checks combined display capacity for prepared static props. A compiled-mesh
 failure retires the requested layer and preserves its diagnostic in inspection/frame state.
@@ -3411,6 +3417,9 @@ For static prop cutouts, check `get_compile_settings` →
 `prop_vertex_lighting.limits.cutout_material`. The same terminal keys apply
 to `pack_static_prop_assets`. Packing checks every skin. Vertex lighting
 uses the selected skin and preserves all hardware vertices.
+For [refractive glass](static-props.md#refract-glass-in-the-game), set
+`disableshadows` and `disablevertexlighting` to `"1"` on the prop. Enable
+`pack_static_prop_assets` to include the standalone material and normal map.
 
 For static props, `compile_map` checks the MDL and matching VVD even in
 Fullbright. Each open leaf that touches one or more transformed mesh hulls
@@ -3524,6 +3533,10 @@ Diagram changes are session-local and do not edit the map, selection, camera or 
    `changes:[{"action":"set","key":"_hammerr_emission_file","value":"scripts/room.rad"}]`.
 3. Call `commit_property_edit` with the same token, then compile normally.
 
+For a model without `$casttextureshadows`, add
+`forcetextureshadow models/path.mdl` to the file. Use one line per model,
+without a channel prefix. The file can contain only shadow requests.
+
 Use `cancel_property_edit` to discard. To remove the emission file, disable both
 emission policies first or in the same draft. File paths use shared validation;
 compilation checks the mounted file and materials.
@@ -3622,7 +3635,8 @@ pose, including supported assembled placements. Opaque prop materials require
 plain `VertexLitGeneric` or supported `Patch` chains. Texture-alpha masks also admit
 the current static `VertexLitGeneric`/`UnlitGeneric` alpha sampler and supported
 Patch chains, with checked transform, cutout cutoff and nearest mip0 clamp/repeat.
-The original MDL `CAST_TEXTURE_SHADOWS` flag is required for prop texture alpha.
+Request prop texture alpha with the MDL `CAST_TEXTURE_SHADOWS` flag or
+`forcetextureshadow` in the emission file.
 Brush and terrain texture alpha requires `brush_texture_shadows:true` through
 `set_compile_settings`; no prerequisite is enabled automatically. Exact mode checks original model and
 material inputs before gathering light.

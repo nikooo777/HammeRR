@@ -9,7 +9,7 @@ use source_formats::{
 
 use super::{
     BAKED_PROP_RECEIVER, LightingSettings, MAX_CPU_BYTES, MAX_GPU_BYTES, bytes,
-    materials::{Material, MaterialLighting},
+    materials::{Coverage, Material, MaterialLighting},
     sum_bytes,
 };
 use crate::{
@@ -812,7 +812,9 @@ impl Scene {
                     first_index,
                     index_count: section.indices.len() as u32,
                     rope: false,
-                    model_translucent: false,
+                    model_translucent: materials[section.material]
+                        .as_ref()
+                        .is_some_and(|material| material.coverage == Coverage::Translucent),
                 });
             }
             mesh.mins = mesh.mins.min(section.mins);

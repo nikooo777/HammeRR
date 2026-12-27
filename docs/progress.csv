@@ -88,7 +88,7 @@ Q05,External map comparison,100
 C01,Visibility compilation,100
 C02,Lighting compilation,100
 C03,Production collision,75
-C04,Static props,80
+C04,Static props,100
 C05,Displacements,100
 C06,Water and related spatial data,100
 C07,Overlay compilation,100

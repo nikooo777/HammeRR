@@ -262,14 +262,28 @@ struct AdmittedSide {
 
 pub(crate) struct Input<'a> {
     pub(super) budget: Budget<'a>,
-    declarations: BTreeMap<String, Declaration>,
-    sides: BTreeMap<u32, AdmittedSide>,
-    textures: BTreeMap<usize, texture::Texture>,
-    sources: BuildMaterialSources,
-    stats: MaterialEmissionStats,
-    native_enabled: bool,
-    exact_enabled: bool,
-    _allocation: Allocation,
+    declarations: Declarations,
+}
+
+#[derive(Default)]
+struct RadFile {
+    materials: BTreeMap<String, Declaration>,
+    forced_texture_shadows: BTreeSet<String>,
+}
+
+fn texture_shadow_model(name: &str) -> Result<String, String> {
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_prefix("models/").unwrap_or(&name);
+    let name = name.strip_suffix(".mdl").unwrap_or(name);
+    if name.contains(['.', '\\', '"']) || name.split('/').any(str::is_empty) {
+        return Err(
+            "forcetextureshadow requires a relative model path with optional models/ and .mdl"
+                .into(),
+        );
+    }
+    let path = source_formats::mdl::model_path(&format!("models/{name}.mdl"))?;
+    bsp::StaticProps::model_record(&path).map_err(|error| error.to_string())?;
+    Ok(path)
 }
 
 fn material_name(value: &str) -> Result<String, String> {
@@ -309,11 +323,11 @@ fn rgb_to_linear(value: DVec3) -> DVec3 {
     value.map(|value| (value / LIGHTMAP_SCALE).powf(2.2))
 }
 
-fn parse(text: &str, budget: &mut Budget<'_>) -> Result<BTreeMap<String, Declaration>, String> {
+fn parse(text: &str, budget: &mut Budget<'_>) -> Result<RadFile, String> {
     if !text.is_ascii() {
         return Err("Material emission file must be ASCII".into());
     }
-    let mut declarations = BTreeMap::<String, Declaration>::new();
+    let mut file = RadFile::default();
     let mut records = 0;
     for (line, value) in text.lines().enumerate() {
         budget.consume(1 + value.len().div_ceil(64))?;
@@ -345,6 +359,19 @@ fn parse(text: &str, budget: &mut Budget<'_>) -> Result<BTreeMap<String, Declara
                 ),
                 _ => ([true; 2], first),
             };
+            if name == "forcetextureshadow" {
+                if channels != [true; 2] {
+                    return Err("forcetextureshadow applies to both lighting channels".into());
+                }
+                let (Some(model), None) = (values.next(), values.next()) else {
+                    return Err("forcetextureshadow requires one model path".into());
+                };
+                let path = texture_shadow_model(model)?;
+                if !file.forced_texture_shadows.insert(path) {
+                    return Err(format!("Duplicate forcetextureshadow for {model}"));
+                }
+                return Ok(());
+            }
             let (textured, name) = if name == "texture:" {
                 (
                     true,
@@ -368,7 +395,7 @@ fn parse(text: &str, budget: &mut Budget<'_>) -> Result<BTreeMap<String, Declara
             if !radiance.is_finite() {
                 return Err("Material emission radiance overflow".into());
             }
-            let declaration = declarations.entry(name.clone()).or_default();
+            let declaration = file.materials.entry(name.clone()).or_default();
             if declaration.channels.iter().any(Option::is_some) && declaration.textured != textured
             {
                 return Err(format!(
@@ -387,10 +414,10 @@ fn parse(text: &str, budget: &mut Budget<'_>) -> Result<BTreeMap<String, Declara
         })();
         checked.map_err(|error| format!("Emission file line {}: {error}", line + 1))?;
     }
-    for (id, declaration) in declarations.values_mut().enumerate() {
+    for (id, declaration) in file.materials.values_mut().enumerate() {
         declaration.id = id;
     }
-    Ok(declarations)
+    Ok(file)
 }
 
 fn maximum_angle(quality: SkyQuality) -> f64 {
@@ -426,7 +453,7 @@ pub(crate) fn preflight<'a>(
         .ok_or_else(|| format!("Emission file {path} was not found in mounted assets"))?;
     budget.consume(asset.bytes().len().div_ceil(64))?;
     let text = std::str::from_utf8(asset.bytes()).map_err(|_| "Emission file must be ASCII")?;
-    let declarations = parse(text, &mut budget)?;
+    let file = parse(text, &mut budget)?;
     let _material_preparation =
         budget.reserve_bytes(crate::materials::MAX_GEOMETRY_MATERIAL_ALLOCATION_BYTES)?;
     let mut materials = Materials::with_build_sources(fs, Requirements::GeometrySemantics, sources);
@@ -473,7 +500,7 @@ pub(crate) fn preflight<'a>(
             solid,
             owner,
             options,
-            &declarations,
+            &file.materials,
             &mut materials,
             &mut assets,
             &mut checked,
@@ -489,7 +516,7 @@ pub(crate) fn preflight<'a>(
     let stats = MaterialEmissionStats {
         file: path.into(),
         source_sha256: crate::asset_sources::hash(asset.bytes()),
-        declared_materials: declarations.len(),
+        declared_materials: file.materials.len(),
         matched_sides: sides.len(),
         source_faces: 0,
         source_triangles: 0,
@@ -536,7 +563,7 @@ pub(crate) fn preflight<'a>(
     };
     report.diagnostics.push(Diagnostic::info(format!(
         "Material emission: {} declarations match {} original world/detail or stationary Shadows Yes brush-model sides, {} textured materials; {}. {visibility}. {}",
-        declarations.len(), sides.len(), textures.len(), if options.lighting.performs_lighting() { "baking requested" } else { "not baked in Fullbright" },
+        file.materials.len(), sides.len(), textures.len(), if options.lighting.performs_lighting() { "baking requested" } else { "not baked in Fullbright" },
         if native_enabled {
             "Native direct emission is an explicit centroid point approximation with limited native slots and ambient folding; the engine's affected-dynamic-light VHV fallback can add baked static direct again. Indexed ambient omits intrinsic emission and retains reflected emission; baked direct remains enabled. No exact finite-source native response or shader glow"
         } else {
@@ -546,14 +573,16 @@ pub(crate) fn preflight<'a>(
     budget.consume(0)?;
     Ok(Some(Input {
         budget,
-        declarations,
-        sides,
-        textures,
-        sources: sources.clone(),
-        stats,
-        native_enabled,
-        exact_enabled,
-        _allocation: allocation,
+        declarations: Declarations {
+            file,
+            sides,
+            textures,
+            sources: sources.clone(),
+            stats,
+            native_enabled,
+            exact_enabled,
+            _allocation: allocation,
+        },
     }))
 }
 
@@ -666,28 +695,16 @@ fn source_location(instances: &crate::instances::Prepared<'_>, solid: u32, side:
 
 impl<'a> Input<'a> {
     pub(crate) fn stats(&self) -> MaterialEmissionStats {
-        self.stats.clone()
+        self.declarations.stats.clone()
     }
 
     pub(super) fn into_parts(self) -> (Budget<'a>, Declarations) {
-        (
-            self.budget,
-            Declarations {
-                declarations: self.declarations,
-                sides: self.sides,
-                textures: self.textures,
-                sources: self.sources,
-                stats: self.stats,
-                native_enabled: self.native_enabled,
-                exact_enabled: self.exact_enabled,
-                _allocation: self._allocation,
-            },
-        )
+        (self.budget, self.declarations)
     }
 }
 
 pub(super) struct Declarations {
-    declarations: BTreeMap<String, Declaration>,
+    file: RadFile,
     sides: BTreeMap<u32, AdmittedSide>,
     textures: BTreeMap<usize, texture::Texture>,
     sources: BuildMaterialSources,
@@ -698,6 +715,10 @@ pub(super) struct Declarations {
 }
 
 impl Declarations {
+    pub(super) fn forces_texture_shadow(&self, model_path: &str) -> bool {
+        self.file.forced_texture_shadows.contains(model_path)
+    }
+
     pub(super) fn exact_visibility(&self) -> bool {
         self.exact_enabled
     }
@@ -949,7 +970,7 @@ pub(super) fn prepare(
         if !face_sources[index]
             .iter()
             .any(|id| declarations.sides.contains_key(id))
-            && !declarations.declarations.contains_key(&name)
+            && !declarations.file.materials.contains_key(&name)
         {
             continue;
         }
@@ -967,7 +988,8 @@ pub(super) fn prepare(
             }
             let original_name = material_name(&map.materials.get(side.material).name)?;
             let declaration = declarations
-                .declarations
+                .file
+                .materials
                 .get(&original_name)
                 .ok_or("Emission source material changed from its original contributor")?;
             if declarations.sides.get(id).map(|side| side.declaration) != Some(declaration.id)

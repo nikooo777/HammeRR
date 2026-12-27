@@ -660,25 +660,22 @@ fn validate_material(
     source: &Material,
     channel: LightingChannel,
 ) -> Result<usize, String> {
-    let face_alpha = source.coverage != Coverage::Opaque
-        && source.lighting == (MaterialLighting::Lightmap { directional: false });
-    if source.coverage != Coverage::Opaque
+    let alpha = source.coverage != Coverage::Opaque;
+    let vertex = source.lighting == MaterialLighting::Vertex;
+    if (alpha || vertex)
         && (source.kind != Kind::Single
-            || source.diffuse[0].is_none()
             || source.diffuse[1].is_some()
             || source.normals.iter().any(Option::is_some)
-            || source.detail_alpha_mask
-            || !(face_alpha
-                || source.lighting == MaterialLighting::Vertex
-                    && source.coverage == Coverage::AlphaTest))
-        || source.lighting == MaterialLighting::Vertex
-            && (source.kind != Kind::Single
-                || source.diffuse[1].is_some()
-                || source.normals.iter().any(Option::is_some)
-                || source.detail_alpha_mask)
+            || source.detail_alpha_mask)
+        || alpha
+            && (source.diffuse[0].is_none()
+                || !matches!(
+                    source.lighting,
+                    MaterialLighting::Vertex | MaterialLighting::Lightmap { directional: false }
+                ))
         || !source.alpha_test_reference.is_finite()
         || !(0.0..=1.0).contains(&source.alpha_test_reference)
-        || !face_alpha
+        || !source.coverage.nearest_base(source.lighting)
             && source
                 .diffuse
                 .iter()
@@ -813,10 +810,7 @@ fn material_binding(
                 | (u32::from(source.diffuse[1].is_some()) << 1)
                 | (u32::from(source.coverage == Coverage::AlphaTest) * ALPHA_TEST)
                 | (u32::from(source.coverage == Coverage::Translucent) * TRANSLUCENT)
-                | (u32::from(
-                    source.coverage != Coverage::Opaque
-                        && source.lighting != MaterialLighting::Vertex,
-                ) * NEAREST_BASE)
+                | (u32::from(source.coverage.nearest_base(source.lighting)) * NEAREST_BASE)
                 | source.diffuse[0].as_ref().map_or(0, |texture| {
                     (u32::from(texture.clamp[0]) * CLAMP_S)
                         | (u32::from(texture.clamp[1]) * CLAMP_T)

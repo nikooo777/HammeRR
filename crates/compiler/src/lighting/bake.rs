@@ -1425,7 +1425,7 @@ fn bake_inner(
         ),
         options.generate_reflections,
         options.colored_texture_shadows,
-        emission_input.is_some_and(super::emission::Declarations::exact_visibility),
+        emission_input,
         report,
         budget,
     )?;
@@ -1902,8 +1902,13 @@ fn bake_channel(
     let has_texels = prop_vertices
         .as_ref()
         .is_some_and(|prepared| prepared.has_texels());
-    if has_texels && world_lights.iter().any(|light| light.style != 0) {
-        return Err("Per-texel prop lighting requires static lights. Remove switched and animated styles or turn off Bake lightmap on the props.".into());
+    if let Some(prepared) = prop_vertices.as_ref().filter(|p| p.has_texels())
+        && world_lights.iter().any(|light| light.style != 0)
+    {
+        if options.styled_model_bounces {
+            return Err("Prop lightmaps cannot receive switchable model bounces. Use vertex lighting on the affected props or turn off Bounce switchable lights onto models.".into());
+        }
+        prepared.check_style_ranges(&lights, budget)?;
     }
     let prop_context = super::prop_vertices::Context {
         map,

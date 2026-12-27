@@ -4,19 +4,30 @@ use std::io;
 use sha2::{Digest, Sha256};
 use source_formats::bsp::{PakEntry, PakLimits};
 use source_formats::keyvalues::{self, Node};
+use source_formats::mdl::ModelHeader;
 use source_formats::model::{self, HardwareLimits};
 use source_formats::vmt::Material;
 
-use super::{checkpoint, closure::canonical_model_path, invalid, material};
+use super::closure::{canonical_model_path, reserve_lookup};
+use super::{MAX_MATERIAL_TOTAL_BYTES, checkpoint, invalid, material};
 use crate::Control;
 
-pub(crate) fn generate(
+#[derive(Default)]
+pub(super) struct Budget {
+    lookups: usize,
+    material_bytes: usize,
+    generated_entries: usize,
+    generated_bytes: usize,
+}
+
+pub(super) fn generate(
     original: &str,
     physics: bool,
     entries: &BTreeMap<&str, &[u8]>,
     limits: PakLimits,
+    budget: &mut Budget,
     control: &Control,
-) -> io::Result<Vec<PakEntry>> {
+) -> io::Result<(i32, Vec<PakEntry>)> {
     checkpoint(control)?;
     canonical_model_path(original)?;
     let mut digest = Sha256::new_with_prefix(b"hrr_ppl_v1");
@@ -46,36 +57,45 @@ pub(crate) fn generate(
     let phy = physics
         .then(|| source(&format!("{stem}.phy")))
         .transpose()?;
-    let path = material_path(mdl, entries)?;
-    let mut textures = BTreeSet::new();
-    let material = Material::load_with_reader(&path, &mut |name| {
-        let bytes = source(name)?;
-        match material::dependency(name, bytes)? {
-            material::Dependency::Texture(texture)
-            | material::Dependency::EditedInclude { texture, .. } => {
-                textures.insert(texture);
-            }
-            material::Dependency::Include(_) => {}
-        }
-        Ok(Some(bytes.to_vec()))
-    })
-    .map_err(|error| {
-        invalid(format!(
-            "Cannot resolve paired prop material {path}: {error}"
-        ))
-    })?
-    .ok_or_else(|| invalid(format!("Missing paired prop material: {path}")))?;
-    if material.shader != "vertexlitgeneric"
-        || !material.blocks.is_empty()
-        || material.get("$basetexture").is_none()
-        || material
-            .params
-            .iter()
-            .any(|(key, _)| !matches!(key.as_str(), "$basetexture" | "$reflectivity"))
-    {
+    let skins = ModelHeader::parse(mdl)?.skins;
+    let (names, directories) = model::material_resources(mdl)?;
+    if names.len() > model::MAX_PAIRED_SOURCE_MATERIALS || skins > model::MAX_PAIRED_SOURCE_SKINS {
         return Err(invalid(format!(
-            "Paired prop lightmaps require opaque VertexLitGeneric with one untransformed base texture: {path}"
+            "Independent prop lightmaps support at most {} materials and {} skins",
+            model::MAX_PAIRED_SOURCE_MATERIALS,
+            model::MAX_PAIRED_SOURCE_SKINS
         )));
+    }
+    let mut textures = BTreeSet::new();
+    let mut materials = Vec::with_capacity(names.len());
+    for name in names {
+        checkpoint(control)?;
+        let path = material_path(&name, &directories, entries, &mut budget.lookups, limits)?;
+        let material = Material::load_with_reader(&path, &mut |name| {
+            let bytes = source(name)?;
+            budget.material_bytes = budget
+                .material_bytes
+                .checked_add(bytes.len())
+                .filter(|&size| size <= MAX_MATERIAL_TOTAL_BYTES)
+                .ok_or_else(|| invalid("Paired prop material reads exceed the byte budget"))?;
+            match material::dependency(name, bytes)? {
+                material::Dependency::Texture(texture, _)
+                | material::Dependency::EditedInclude { texture, .. } => {
+                    textures.insert(texture);
+                }
+                material::Dependency::Include(_) => {}
+            }
+            Ok(Some(bytes.to_vec()))
+        })
+        .map_err(|error| {
+            invalid(format!(
+                "Cannot resolve paired prop material {path}: {error}"
+            ))
+        })?
+        .ok_or_else(|| invalid(format!("Missing paired prop material: {path}")))?;
+        material::validate_paired(&material)
+            .map_err(|error| invalid(format!("{path}: {error}")))?;
+        materials.push(material);
     }
     for texture in textures {
         source(&texture)?;
@@ -85,8 +105,6 @@ pub(crate) fn generate(
     let model_path = format!("{stem}.mdl");
     let directory = format!("{stem}/");
     let generated = model::paired_lightmap_mdl(mdl, &model_path, &directory)?;
-    let ldr = skin(&material, &directory, "ldr", "hdr?$no_draw")?;
-    let hdr = skin(&material, &directory, "hdr", "ldr?$no_draw")?;
     let vvd_path = format!("{stem}.vvd");
     let vtx_path = format!("{stem}.dx90.vtx");
     model::validate_portable_static(
@@ -111,33 +129,44 @@ pub(crate) fn generate(
             name: vtx_path,
             data: vtx.to_vec(),
         },
-        ldr,
-        hdr,
     ];
+    for (channel, hidden) in [("ldr", "hdr?$no_draw"), ("hdr", "ldr?$no_draw")] {
+        for (index, material) in materials.iter().enumerate() {
+            checkpoint(control)?;
+            let name = model::paired_material_name(channel, index);
+            files.push(skin(material, &directory, &name, hidden)?);
+        }
+    }
     if let Some(data) = phy {
         files.push(PakEntry {
             name: format!("{stem}.phy"),
             data: data.to_vec(),
         });
     }
-    if files.len() > limits.max_entries
-        || files.iter().any(|file| {
-            file.name.len() > limits.max_name_bytes || file.data.len() > limits.max_entry_bytes
-        })
-        || files.iter().map(|file| file.data.len()).sum::<usize>() > limits.max_total_bytes
-    {
-        return Err(invalid("Paired prop lightmap assets exceed PAK limits"));
+    budget.generated_entries += files.len();
+    for file in &files {
+        budget.generated_bytes += file.data.len();
+        if budget.generated_entries > limits.max_entries
+            || budget.generated_bytes > limits.max_total_bytes
+            || file.name.len() > limits.max_name_bytes
+            || file.data.len() > limits.max_entry_bytes
+        {
+            return Err(invalid("Paired prop lightmap assets exceed PAK limits"));
+        }
     }
-    Ok(files)
+    Ok((skins as i32, files))
 }
 
-fn material_path(mdl: &[u8], entries: &BTreeMap<&str, &[u8]>) -> io::Result<String> {
-    let (names, directories) = model::material_resources(mdl)?;
-    let [name] = names.as_slice() else {
-        return Err(invalid("Paired prop lightmaps require one model material"));
-    };
-    for candidate in model::material_candidates(name, &directories) {
+fn material_path(
+    name: &str,
+    directories: &[String],
+    entries: &BTreeMap<&str, &[u8]>,
+    lookups: &mut usize,
+    limits: PakLimits,
+) -> io::Result<String> {
+    for candidate in model::material_candidates(name, directories) {
         let path = material::logical_path(&candidate, "vmt")?;
+        reserve_lookup(&path, lookups, limits)?;
         if entries.contains_key(path.as_str()) {
             return Ok(path);
         }
@@ -145,7 +174,7 @@ fn material_path(mdl: &[u8], entries: &BTreeMap<&str, &[u8]>) -> io::Result<Stri
     Err(invalid(format!("Missing paired prop material: {name}")))
 }
 
-fn skin(material: &Material, directory: &str, channel: &str, hidden: &str) -> io::Result<PakEntry> {
+fn skin(material: &Material, directory: &str, name: &str, hidden: &str) -> io::Result<PakEntry> {
     let mut skin = material.clone();
     skin.params.push((hidden.into(), "1".into()));
     let parameters = skin
@@ -161,7 +190,7 @@ fn skin(material: &Material, directory: &str, channel: &str, hidden: &str) -> io
         ));
     }
     Ok(PakEntry {
-        name: material::logical_path(&format!("{directory}{channel}"), "vmt")?,
+        name: material::logical_path(&format!("{directory}{name}"), "vmt")?,
         data: text.into_bytes(),
     })
 }

@@ -783,7 +783,7 @@ pub(super) fn build(
     mut assets: Assets<'_, '_>,
     generate_reflections: bool,
     colored: bool,
-    exact: bool,
+    declarations: Option<&super::emission::Declarations>,
     report: &mut Report,
     budget: &mut Budget<'_>,
 ) -> Result<Prepared, String> {
@@ -792,6 +792,7 @@ pub(super) fn build(
     let mut stats = Stats::default();
     let mut allocations = Vec::new();
     let start_work = budget.work();
+    let exact = declarations.is_some_and(super::emission::Declarations::exact_visibility);
     let props = bsp.static_props().map_err(|error| error.to_string())?;
     if exact && props.is_none() && !prop_sources.is_empty() {
         return Err("Exact emission prop source ordinals exist without native records".into());
@@ -862,6 +863,8 @@ pub(super) fn build(
                     return Err("Static-prop mesh shadow preparation failed".into());
                 }
             };
+            let texture_shadows = model.header.flags & CAST_TEXTURE_SHADOWS != 0
+                || declarations.is_some_and(|input| input.forces_texture_shadow(path));
             stats.models += 1;
             let mut materials = BTreeMap::new();
             let mut reflective_materials = BTreeSet::new();
@@ -898,6 +901,14 @@ pub(super) fn build(
                             materials.entry(material)
                         {
                             let loaded = assets.material(&model, material, exact, budget)?;
+                            if let Some((name, material)) = &loaded
+                                && material.translucent()
+                            {
+                                model
+                                    .header
+                                    .require_transparency()
+                                    .map_err(|error| format!("{path}: {name}: {error}"))?;
+                            }
                             let exact_material = if exact {
                                 let name = &loaded.as_ref().ok_or_else(|| format!(
                                     "Exact emission prop original material {} was not found", model.materials[material]
@@ -920,7 +931,14 @@ pub(super) fn build(
                             {
                                 reflective_materials.insert(material);
                             }
-                            let cutout = if model.header.flags & CAST_TEXTURE_SHADOWS != 0 {
+                            if let Some((name, material)) = &loaded
+                                && material.shader == "refract"
+                            {
+                                return Err(format!(
+                                    "{path}: {name} refracts the live scene and has no baked shadow coverage. Set Disable Shadows to Yes on this prop."
+                                ));
+                            }
+                            let cutout = if texture_shadows {
                                 let (_, loaded) = loaded.as_ref().ok_or_else(|| format!(
                                     "{path}: requested texture-shadow material {} was not found", model.materials[material]
                                 ))?;
@@ -939,7 +957,7 @@ pub(super) fn build(
                                     })
                                 {
                                     return Err(format!(
-                                        "{path}: exact texture-alpha shadows require the original MDL CAST_TEXTURE_SHADOWS request"
+                                        "{path}: exact texture-alpha shadows require $casttextureshadows or forcetextureshadow in the emission file"
                                     ));
                                 }
                                 match loaded {

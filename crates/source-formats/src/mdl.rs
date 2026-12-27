@@ -78,6 +78,16 @@ impl ModelHeader {
         self.flags & STATIC_PROP_FLAG != 0
     }
 
+    pub fn require_transparency(self) -> io::Result<()> {
+        const FORCE_OPAQUE: u32 = 0x04;
+        if self.flags & FORCE_OPAQUE != 0 {
+            return Err(invalid(
+                "The MDL forces opaque rendering for a transparent material",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn render_bounds(self) -> [[f32; 3]; 2] {
         if self.render_mins == [0.0; 3] && self.render_maxs == [0.0; 3] {
             [self.hull_mins, self.hull_maxs]

@@ -116,7 +116,9 @@ linear color before the shared exposure and display curve.
 
 Static props use the final model pose, selected skin and exact hardware vertex
 colours for each LOD. Colours decode before triangle interpolation.
-Supported `VertexLitGeneric` materials include the compiler's cutout cases.
+Supported `VertexLitGeneric` materials include cutouts and translucent props.
+Translucent sections use nearest mip-0 texture alpha and draw from far to near.
+Intersecting sections can sort differently in CS:S.
 An absent optional base texture uses white; a declared missing texture fails.
 
 Fine shadows need enough model vertices. To omit a prop's own vertex shadows,

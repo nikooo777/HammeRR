@@ -13,7 +13,7 @@ mod normals;
 pub use normals::{validate_directional_inputs, validate_directional_inputs_controlled};
 
 pub const POLICY: &str = "Exact compiled static diffuse closure, PAK first and guarded original assets only when absent; base mip, linear repeat filtering for ordinary materials and mip0 nearest clamp/repeat for supported plain LightmappedGeneric alpha materials. Cutouts use the checked alpha-test reference; fractional base alpha uses ordered alpha blending without depth writes. Terrain paint alpha is not opacity. LDR diffuse sRGB to linear, HDR diffuse linear; static colour, mode-0 detail and unmasked named or channel-specific packed reflections; genuine UnlitGeneric without a lightmap retains final diffuse geometry without fabricated samples. Directional tangent normals use normalized squared positive compiler-basis projections; SSBump RGB directly weights the three directional maps. Style sums use CS:S LDR or integer HDR lightmap conversion before filtering. Exposure and tone mapping stay local to the editor.";
-pub const PROP_POLICY: &str = "Compiler-admitted selected-skin VertexLitGeneric and strict cutout closure; absent optional base texture means white, declared missing textures refuse. Base mip and linear repeat filtering; material alpha uses the checked byte cutoff independently of VHV alpha. Decoded vertex radiance interpolates before diffuse and shared EV, safe Reinhard and one sRGB output; no VHV style decomposition. Double-sided editor inspection retains final triangles in diagnostic views; FACE luxel density and smoothing groups do not apply. Native culling, composed cutout appearance, gamma and adaptation parity are not established.";
+pub const PROP_POLICY: &str = "Selected-skin VertexLitGeneric. Opaque props without a base texture use white. Declared textures are required. Opaque and cutout materials use linear repeat filtering at mip 0. Cutouts use the checked byte cutoff. Translucent props use nearest base alpha at mip 0 with clamp or repeat and blend whole sections back to front without depth writes. VHV alpha does not set opacity. Decoded vertex radiance interpolates before diffuse and shared EV, safe Reinhard and one sRGB output; no VHV style decomposition. Double-sided editor inspection retains final triangles in diagnostic views; FACE luxel density and smoothing groups do not apply. Native culling, composed cutout appearance, gamma and adaptation parity are not established.";
 
 pub type Transform = [[f32; 3]; 2];
 pub(super) fn gpu_bytes<'a>(
@@ -60,6 +60,16 @@ pub enum Coverage {
     Opaque,
     AlphaTest,
     Translucent,
+}
+
+impl Coverage {
+    pub(crate) fn nearest_base(self, lighting: MaterialLighting) -> bool {
+        match self {
+            Self::Opaque => false,
+            Self::AlphaTest => lighting != MaterialLighting::Vertex,
+            Self::Translucent => true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -211,11 +221,18 @@ fn load_static_prop_inner(
     if material.shader != "vertexlitgeneric" || !material.blocks.is_empty() {
         return Err("Compiled prop diffuse requires admitted plain VertexLitGeneric".into());
     }
+    let (coverage, alpha_test_reference) = alpha_coverage(material)?;
     let diffuse = match material.get("$basetexture") {
         Some(texture) => {
-            Some(load_texture(texture, TextureMode::Diffuse, pak, read, control, budget)?.0)
+            let mode = if coverage.nearest_base(MaterialLighting::Vertex) {
+                TextureMode::Alpha
+            } else {
+                TextureMode::Diffuse
+            };
+            Some(load_texture(texture, mode, pak, read, control, budget)?.0)
         }
-        None => None,
+        None if coverage == Coverage::Opaque => None,
+        None => return Err("Compiled prop alpha requires a base texture".into()),
     };
     let transform = transform(material.get("$basetexturetransform"))?;
     control()?;
@@ -230,16 +247,8 @@ fn load_static_prop_inner(
         color: [1.0; 3],
         detail_alpha_mask: false,
         lighting: MaterialLighting::Vertex,
-        coverage: if material.get("$alphatest") == Some("1") {
-            Coverage::AlphaTest
-        } else {
-            Coverage::Opaque
-        },
-        alpha_test_reference: if material.get("$alphatest") == Some("1") {
-            f32::from(material.alpha_test_reference_byte()?) / f32::from(u8::MAX)
-        } else {
-            0.5
-        },
+        coverage,
+        alpha_test_reference,
         nocull: material
             .get("$nocull")
             .and_then(|value| value.trim().parse::<f64>().ok())
@@ -703,21 +712,24 @@ fn alpha_parameters(material: &vmt::Material, kind: Kind) -> Result<(Coverage, f
             return Err(format!("Unsupported static alpha material parameter {key}"));
         }
     }
+    alpha_coverage(material)
+}
+
+fn alpha_coverage(material: &vmt::Material) -> Result<(Coverage, f32), String> {
     let alpha_test = alpha_value(material, "$alphatest", 0.0)?;
     let translucent = alpha_value(material, "$translucent", 0.0)?;
     if alpha_value(material, "$alpha", 1.0)? != 1.0 || alpha_value(material, "$frame", 0.0)? != 0.0
     {
-        return Err("Compiled face alpha requires alpha one and frame zero".into());
+        return Err("Compiled alpha requires alpha one and frame zero".into());
     }
-    match (alpha_test, translucent) {
-        (1.0, 0.0) => {
+    match (alpha_test, translucent, material.get("$alphatestreference")) {
+        (0.0, 0.0, None) if material.shader == "vertexlitgeneric" => Ok((Coverage::Opaque, 0.5)),
+        (1.0, 0.0, _) => {
             let minimum = material.alpha_test_reference_byte()?;
             Ok((Coverage::AlphaTest, f32::from(minimum) / f32::from(u8::MAX)))
         }
-        (0.0, 1.0) if material.get("$alphatestreference").is_none() => {
-            Ok((Coverage::Translucent, 0.5))
-        }
-        _ => Err("Compiled face alpha requires alphatest one or translucent one, without combined modes or a translucent alpha-test reference".into()),
+        (0.0, 1.0, None) => Ok((Coverage::Translucent, 0.5)),
+        _ => Err("Use either cutout or translucent coverage. Only cutouts accept an alpha-test reference".into()),
     }
 }
 

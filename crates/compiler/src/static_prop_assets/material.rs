@@ -37,7 +37,14 @@ pub(super) fn logical_path(name: &str, extension: &str) -> io::Result<String> {
 pub(crate) enum Dependency {
     Include(String),
     EditedInclude { include: String, texture: String },
-    Texture(String),
+    Texture(String, Surface),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Solid,
+    Translucent,
+    Refract,
 }
 
 pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
@@ -48,7 +55,7 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| invalid(format!("Static-prop material is not UTF-8: {path}")))?;
-    let nodes = keyvalues::parse_static_material_bounded(text, 2, 7)
+    let nodes = keyvalues::parse_static_material_bounded(text, 2, 12)
         .map_err(|error| invalid(format!("Unsupported static-prop material {path}: {error}")))?;
     let [root] = nodes.as_slice() else {
         return Err(invalid(format!(
@@ -60,12 +67,18 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
             "Static-prop material requires a shader block: {path}"
         )));
     };
-    let patch = root.key.eq_ignore_ascii_case("Patch");
-    if !patch && !root.key.eq_ignore_ascii_case("VertexLitGeneric") {
-        return Err(invalid(format!(
-            "Unsupported static-prop material {path}: requires VertexLitGeneric or Patch"
-        )));
-    }
+    let shader = root.key.to_ascii_lowercase();
+    let patch = shader == "patch";
+    let key = match shader.as_str() {
+        "patch" => "include",
+        "vertexlitgeneric" => "$basetexture",
+        "refract" => "$normalmap",
+        _ => {
+            return Err(invalid(format!(
+                "Unsupported static-prop shader {shader} in {path}"
+            )));
+        }
+    };
     let (parameter, edit) = match children {
         [parameter] => (parameter, None),
         [first, second] if patch => {
@@ -99,10 +112,8 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
         _ if !patch => (
             children
                 .iter()
-                .find(|node| node.key.eq_ignore_ascii_case("$basetexture"))
-                .ok_or_else(|| {
-                    invalid(format!("Static-prop material needs $basetexture: {path}"))
-                })?,
+                .find(|node| node.key.eq_ignore_ascii_case(key))
+                .ok_or_else(|| invalid(format!("Static-prop material needs {key}: {path}")))?,
             None,
         ),
         _ => {
@@ -111,7 +122,6 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
             )));
         }
     };
-    let key = if patch { "include" } else { "$basetexture" };
     if !parameter.key.eq_ignore_ascii_case(key) {
         return Err(invalid(format!(
             "Unsupported static-prop material {path}: requires one scalar {key}"
@@ -124,7 +134,6 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
     })?;
     let parsed = Material::parse(text)
         .map_err(|error| invalid(format!("Invalid static-prop material {path}: {error}")))?;
-    let shader = if patch { "patch" } else { "vertexlitgeneric" };
     let blocks_agree = match edit {
         Some((section, _)) => parsed.blocks.as_slice() == std::slice::from_ref(section),
         None => parsed.blocks.is_empty(),
@@ -161,35 +170,86 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
             Ok(Dependency::Include(include))
         }
     } else {
-        let cutout = parsed.get("$alphatest") == Some("1");
-        for (key, value) in &parsed.params {
-            match key.as_str() {
-                "$basetexture" => {}
-                "$reflectivity" if !cutout => {
-                    crate::materials::parse_reflectivity(value).map_err(|error| {
-                        invalid(format!("Invalid static-prop material {path}: {error}"))
-                    })?;
-                }
-                "$alphatest" if cutout => {}
-                "$alphatestreference" if cutout => {
-                    parsed.alpha_test_reference_byte().map_err(|error| {
-                        invalid(format!("Invalid static-prop material {path}: {error}"))
-                    })?;
-                }
-                "$nocull" | "$nodecal" if cutout && matches!(value.as_str(), "0" | "1") => {}
-                "$model" if cutout && value == "1" => {}
-                _ => {
-                    return Err(invalid(format!(
-                        "Unsupported static-prop parameter {key} or value in {path}"
-                    )));
-                }
-            }
-        }
-        Ok(Dependency::Texture(logical_path(reference, "vtf")?))
+        validate_terminal(&parsed).map_err(|error| invalid(format!("{path}: {error}")))?;
+        let texture = logical_path(reference, "vtf")?;
+        let surface = if shader == "refract" {
+            Surface::Refract
+        } else if parsed.translucent() {
+            Surface::Translucent
+        } else {
+            Surface::Solid
+        };
+        Ok(Dependency::Texture(texture, surface))
     }
 }
 
-pub(super) fn texture(path: &str, bytes: Vec<u8>, control: &Control) -> io::Result<()> {
+fn validate_terminal(material: &Material) -> io::Result<()> {
+    let refract = material.shader == "refract";
+    let cutout = material.get("$alphatest") == Some("1");
+    if refract {
+        if material.get("$model") != Some("1") || material.get("$refractamount").is_none() {
+            return Err(invalid(
+                "Static Refract needs $model 1 and an explicit $refractamount",
+            ));
+        }
+    } else if material.shader != "vertexlitgeneric" || material.get("$basetexture").is_none() {
+        return Err(invalid(
+            "Static prop needs VertexLitGeneric with a base texture",
+        ));
+    }
+    if !material.blocks.is_empty() {
+        return Err(invalid("Unsupported static-prop material block"));
+    }
+    for (key, value) in &material.params {
+        match key.as_str() {
+            "$model" if value == "1" => {}
+            "%keywords" => {}
+            "$nocull" | "$nodecal" if matches!(value.as_str(), "0" | "1") => {}
+            "$surfaceprop" => source_formats::model::validate_static_surface(value)?,
+            "$normalmap" if refract => {}
+            "$refractamount"
+                if refract
+                    && value
+                        .parse::<f32>()
+                        .is_ok_and(|v| v != 0.0 && v.abs() <= 1.0) => {}
+            "$refracttint" if refract => {
+                crate::materials::parse_unit_rgb(key, value).map_err(invalid)?;
+            }
+            "$bluramount" if refract && matches!(value.as_str(), "0" | "1") => {}
+            "$basetexture" if !refract => {}
+            "$reflectivity" if !refract => {
+                crate::materials::parse_reflectivity(value).map_err(invalid)?;
+            }
+            "$alphatest" if !refract && cutout => {}
+            "$alphatestreference" if !refract && cutout => {
+                material.alpha_test_reference_byte().map_err(invalid)?;
+            }
+            "$translucent" if !refract && !cutout && value == "1" => {}
+            _ => {
+                return Err(invalid(format!(
+                    "Unsupported static-prop parameter {key} or value {value:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_paired(material: &Material) -> io::Result<()> {
+    validate_terminal(material)?;
+    if material.shader != "vertexlitgeneric"
+        || material.alpha_test()
+        || material.translucent()
+        || material.get("$nocull") == Some("1")
+    {
+        return Err(invalid(
+            "Paired prop lightmaps need single-sided opaque VertexLitGeneric materials",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn texture(path: &str, bytes: Vec<u8>, control: &Control) -> io::Result<Vtf> {
     checkpoint(control)?;
     let parsed = Vtf::parse(bytes.clone())
         .map_err(|error| invalid(format!("Unsupported static-prop VTF {path}: {error}")))?;
@@ -256,5 +316,20 @@ pub(super) fn texture(path: &str, bytes: Vec<u8>, control: &Control) -> io::Resu
             ))
         })?;
     }
-    Ok(())
+    Ok(parsed)
+}
+
+pub(super) fn refract_normal(texture: &Vtf) -> bool {
+    const NORMAL: u32 = 0x80;
+    texture.flags & NORMAL != 0
+        && texture.has_alpha()
+        && matches!(
+            texture.format,
+            ImageFormat::Rgba8888
+                | ImageFormat::Abgr8888
+                | ImageFormat::Argb8888
+                | ImageFormat::Bgra8888
+                | ImageFormat::Dxt3
+                | ImageFormat::Dxt5
+        )
 }

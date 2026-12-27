@@ -5,6 +5,7 @@ use source_formats::{gamefs::GameFs, model::Model, vmt::Material, vtf::Vtf};
 
 use super::super::asset_tracking::Tracker;
 use super::super::bake::{Allocation, Budget};
+use super::super::props::alpha;
 use crate::materials::metrics::{HeaderProvider, ReflectivityProvider};
 use crate::static_prop_assets::{MaterialDependency, material_dependency};
 
@@ -15,42 +16,50 @@ pub(super) struct Assets<'fs, 'tracking> {
     inner: super::super::props::Assets<'fs, 'tracking>,
 }
 
+pub(super) enum SourceAlpha {
+    Binary(Option<Arc<alpha::Material>>),
+    FractionalCaster,
+}
+
 pub(super) struct SourceMaterial {
     pub(super) name: String,
     pub(super) base: String,
     pub(super) reflectivity: DVec3,
-    pub(super) alpha: Option<Arc<super::super::props::alpha::Material>>,
+    pub(super) alpha: SourceAlpha,
     pub(super) two_sided: bool,
     _allocation: Allocation,
 }
 
 #[derive(Default)]
-struct CutoutProof {
+struct AlphaProof {
     terminal: bool,
     failure: Option<io::Error>,
 }
 
-impl CutoutProof {
+impl AlphaProof {
     fn observe_source(&mut self, path: &str, bytes: &[u8]) {
         if self.failure.is_some() {
             return;
         }
         match material_dependency(path, bytes) {
-            Ok(MaterialDependency::Texture(_)) => self.terminal = true,
+            Ok(MaterialDependency::Texture(..)) => self.terminal = true,
             Ok(_) => {}
             Err(error) => self.failure = Some(error),
         }
     }
 
     fn validate(self, material: &Material) -> Result<(), String> {
-        if material.get("$alphatest") != Some("1") {
-            return validate_material(material);
+        if material.shader != "vertexlitgeneric" || !material.blocks.is_empty() {
+            return Err("Baked prop vertices require plain VertexLitGeneric without conditional blocks or proxies".into());
+        }
+        if !material.alpha_test() && !material.translucent() {
+            return validate_opaque_parameters(material);
         }
         if let Some(error) = self.failure {
-            return Err(format!("Baked prop cutout material: {error}"));
+            return Err(format!("Baked prop alpha material: {error}"));
         }
         if !self.terminal {
-            return Err("Baked prop cutout material has no checked plain terminal".into());
+            return Err("Baked prop alpha material has no checked plain terminal".into());
         }
         Ok(())
     }
@@ -67,14 +76,14 @@ fn load_material_observed(
     path: &str,
     read: &mut MaterialReader<'_>,
 ) -> Result<Option<Material>, String> {
-    let mut cutout = CutoutProof::default();
+    let mut alpha = AlphaProof::default();
     let material = Material::load_with_reader(path, &mut |path| {
         if !path.starts_with("materials/") || !path.ends_with(".vmt") {
             return Err(io::Error::other(
                 "Static-prop material includes must name materials/*.vmt",
             ));
         }
-        let data = read(path, cutout.failure.is_none())?;
+        let data = read(path, alpha.failure.is_none())?;
         if let Some(data) = &data {
             if data.len() > MAX_MATERIAL_BYTES {
                 return Err(io::Error::other(
@@ -96,13 +105,13 @@ fn load_material_observed(
                     "Baked prop materials require plain Patch include/insert/replace semantics",
                 ));
             }
-            cutout.observe_source(path, data);
+            alpha.observe_source(path, data);
         }
         Ok(data)
     })
     .map_err(|error| format!("Static-prop vertex material {path}: {error}"))?;
     if let Some(material) = &material {
-        cutout
+        alpha
             .validate(material)
             .map_err(|error| format!("{path}: {error}"))?;
     }
@@ -166,6 +175,12 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
                 Ok(data)
             })?;
             if let Some(material) = material {
+                if material.translucent() {
+                    model
+                        .header
+                        .require_transparency()
+                        .map_err(|error| format!("{path}: {error}"))?;
+                }
                 return Ok((path, material));
             }
         }
@@ -227,7 +242,11 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
                 "Reflected prop source {name} needs reflectivity between zero and one"
             ));
         }
-        let alpha = super::super::props::alpha::prepare(&material, &mut self.inner, budget, false)?;
+        let alpha = if material.translucent() {
+            SourceAlpha::FractionalCaster
+        } else {
+            SourceAlpha::Binary(alpha::prepare(&material, &mut self.inner, budget, false)?)
+        };
         let two_sided = material
             .get("$nocull")
             .is_some_and(|value| value.trim().parse::<f64>() == Ok(1.0));
@@ -250,7 +269,7 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
 }
 
 fn texel_base(material: &Material) -> Result<HeaderProvider, String> {
-    validate_material(material)?;
+    validate_opaque_parameters(material)?;
     if material.get("$basetexturetransform").is_some() {
         return Err("Prop lightmaps require untransformed primary UVs".into());
     }
@@ -268,10 +287,7 @@ fn texel_base(material: &Material) -> Result<HeaderProvider, String> {
     Ok(base)
 }
 
-pub(super) fn validate_material(material: &Material) -> Result<(), String> {
-    if material.shader != "vertexlitgeneric" || !material.blocks.is_empty() {
-        return Err("Baked prop vertices require plain VertexLitGeneric without conditional blocks or proxies".into());
-    }
+fn validate_opaque_parameters(material: &Material) -> Result<(), String> {
     for (key, value) in &material.params {
         match key.as_str() {
             "$basetexture"
@@ -285,6 +301,7 @@ pub(super) fn validate_material(material: &Material) -> Result<(), String> {
                 crate::materials::parse_reflectivity(value)?;
             }
             "$alpha" if value.trim().parse::<f64>().ok() == Some(1.0) => {}
+            "$nodecal" if matches!(value.as_str(), "0" | "1") => {}
             "$nocull" if matches!(value.trim().parse::<f64>().ok(), Some(0.0 | 1.0)) => {}
             "$translucent" | "$alphatest" | "$additive" | "$selfillum" | "$vertexalpha"
             | "$vertexcolor" | "$halflambert" | "$phong" | "$rimlight"

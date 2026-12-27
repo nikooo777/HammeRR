@@ -1523,11 +1523,6 @@ impl SurfaceIndex {
         }
         let prop_color = if let Some((sources, triangle)) = prop {
             pending_work(pending, PROP_COLOR_WORK)?;
-            if !coverage.clear() && !coverage.opaque() {
-                return Err(
-                    "Reflected prop sources require opaque or binary-cutout coverage".into(),
-                );
-            }
             let color = sources
                 .colors(triangle)
                 .into_iter()
@@ -1641,6 +1636,11 @@ impl SurfaceIndex {
                 }
                 let hit = self.crossing(surface, fraction, weights, end - start, &pending)?;
                 if (hit.sheet || prop_sheet == Some(true)) && !hit.coverage.clear() {
+                    if prop_sheet == Some(true) && !hit.coverage.opaque() {
+                        return Err(
+                            "Fractional prop reflection requires its physical caster".into()
+                        );
+                    }
                     first = Some(hit);
                 }
                 Ok(Visit::Continue(

@@ -92,7 +92,7 @@ fn expand(
     let mut generated = Vec::new();
     let mut models = BTreeMap::new();
     let mut previous = None;
-    let mut bytes = 0usize;
+    let mut budget = paired::Budget::default();
     for pair in pairs {
         checkpoint(control)?;
         let ordinal = pair.ordinal as usize;
@@ -102,26 +102,25 @@ fn expand(
         previous = Some(ordinal);
         let prop = &props.props[ordinal];
         if prop.model != pair.model
-            || prop.skin != 0
-            || prop.flags & (1 | 32 | 64) != 0
-            || prop.fade_max != 0.0
+            || prop.flags & 64 != 0
             || prop.dx_levels != [0; 2]
             || prop.leaf_count == 0
             || prop.leaf_count > AREA_LEAVES
         {
             return Err(invalid(format!(
-                "Prop {ordinal} needs different LDR and HDR lightmaps. Use skin 0, no fade, unrestricted DX levels and 1 to {AREA_LEAVES} leaves."
+                "Prop {ordinal} needs different LDR and HDR lightmaps. Enable vertex lighting, use unrestricted DX levels and keep the prop in 1 to {AREA_LEAVES} leaves."
             )));
         }
-        let model = match models.get(&pair.model) {
+        let (model, skins) = match models.get(&pair.model) {
             Some(&model) => model,
             None => {
                 let path = props.model_name(usize::from(pair.model))?;
-                let files = paired::generate(
+                let (skins, files) = paired::generate(
                     path,
                     physics.contains(&pair.model),
                     entries,
                     limits,
+                    &mut budget,
                     control,
                 )
                 .map_err(|error| {
@@ -135,23 +134,27 @@ fn expand(
                         "Independent prop lightmaps exceed the model dictionary limit",
                     ));
                 }
-                for file in &files {
-                    bytes = bytes
-                        .checked_add(file.data.len())
-                        .filter(|&size| size <= limits.max_total_bytes)
-                        .ok_or_else(|| invalid("Paired prop models exceed the PAK byte limit"))?;
-                }
                 props
                     .models
                     .push(StaticProps::model_record(&files[0].name)?);
                 generated.extend(files);
-                models.insert(pair.model, model as u16);
-                model as u16
+                let generated_model = (model as u16, skins);
+                models.insert(pair.model, generated_model);
+                generated_model
             }
         };
+        if !(0..skins).contains(&prop.skin) {
+            return Err(invalid(format!(
+                "Prop {ordinal} skin {} exceeds the original model families",
+                prop.skin
+            )));
+        }
         props.props[ordinal].model = model;
         let mut hdr = props.props[ordinal].clone();
-        hdr.skin = 1;
+        hdr.skin = hdr
+            .skin
+            .checked_add(skins)
+            .ok_or_else(|| invalid("Paired prop skin overflow"))?;
         hdr.solid = 0;
         props.props.push(hdr);
     }

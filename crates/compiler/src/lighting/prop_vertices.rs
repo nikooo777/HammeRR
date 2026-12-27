@@ -10,7 +10,7 @@ use source_formats::{
     vmf::{Entity, Vmf},
 };
 
-use super::bake::{Allocation, Budget};
+use super::bake::{Allocation, Budget, Emitter};
 use super::culling::Candidates;
 use super::receivers;
 use crate::map::{MAX_COMPILE_COORD, Map};
@@ -66,6 +66,57 @@ pub(super) struct Prepared {
 impl Prepared {
     pub(super) fn has_texels(&self) -> bool {
         self.stats.texel_props != 0
+    }
+
+    pub(super) fn check_style_ranges(
+        &self,
+        lights: &[Emitter],
+        budget: &mut Budget<'_>,
+    ) -> Result<(), String> {
+        for receiver in &self.receivers {
+            if receiver.metadata.texel_size.is_none() {
+                continue;
+            }
+            let model = &self.models[receiver.model].model;
+            budget.consume(model.body_groups.len() + 32)?;
+            let [min, max] = model
+                .bounds_for_body(0)
+                .ok_or("Missing prop lightmap receiver bounds")?
+                .map(|p| DVec3::from_array(p.map(f64::from)));
+            let inverse = receiver
+                .prop
+                .transform()
+                .map_err(|e| e.to_string())?
+                .inverse();
+            for light in lights {
+                budget.consume(1)?;
+                let Emitter::Point(light) = light else {
+                    continue;
+                };
+                if light.style == 0 {
+                    continue;
+                }
+                budget.consume(32)?;
+                let native = light.world_light();
+                let outside = |origin, radius| {
+                    let center = inverse.transform_point3(origin);
+                    radius > 0.0
+                        && center.distance_squared(center.clamp(min, max)) > radius * radius
+                };
+                if !outside(light.origin, light.falloff.radius)
+                    || !outside(
+                        DVec3::from_array(native.origin.map(f64::from)),
+                        f64::from(native.radius),
+                    )
+                {
+                    return Err(format!(
+                        "Prop entity:{} needs static lighting for its lightmap. Style {} from light entity:{} can reach the model bounds. Limit its maximum distance or turn off Bake lightmap on the prop.",
+                        receiver.source, light.style, light.source_id
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

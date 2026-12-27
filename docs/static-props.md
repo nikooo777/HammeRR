@@ -43,9 +43,8 @@ and compiled pose, including supported referenced props. Materials require plain
 opaque **VertexLitGeneric** or supported **Patch** chains. Supported static
 cutout or translucent **VertexLitGeneric** and **UnlitGeneric** materials also qualify,
 using their prepared scalar/RGB coverage, checked transforms, nearest mip0
-clamp/repeat and cutout alpha reference. Their original model
-must request texture shadows with `$casttextureshadows`; exact mode reports an
-error if that prerequisite is absent. It never turns settings or model flags on.
+clamp/repeat and cutout alpha reference. Request [texture shadows](prop-shadows.md)
+in the model or the emission file. Exact mode stops if the request is missing.
 The actual two-sided mesh triangles cast the shadow. Independent primitive
 crossings add byte coverage with saturation per channel; gamma 2.2 RGB conversion
 and strict segment endpoints stay unchanged. Exact mode checks the original model
@@ -82,6 +81,18 @@ with at most one `$basetexture` `insert` or `replace` block per Patch. Packing r
 every original material and declared texture, including overridden textures.
 Deeper edits win within the same edit type; replacements apply after all inserts.
 
+### Refract glass in the game
+
+1. Use a model with a standalone `Refract` material. Set `$model 1`, a
+   `$normalmap` with alpha and a nonzero `$refractamount` from −1 to 1.
+2. Set **Disable Shadows** and **Disable Vertex lighting** to **Yes**.
+3. Pack the prop, compile and choose **Run map**. Check the view through the glass.
+
+CS:S distorts the current scene behind the model. This effect has no baked
+shadow or diffuse lighting sample. Use a normal VTF with RGBA, DXT3 or DXT5
+data. Optional `$refracttint` uses `[R G B]` from 0 to 1. Set `$bluramount`
+to 0 or 1. Refract cannot be a Patch base.
+
 ## Bake vertex lighting
 
 Bake a static style-0 base while supported point/spot switching and patterns
@@ -104,7 +115,7 @@ preview and the stored vertex colors stay static.
 
 Vertex lighting requires a stricter model/material subset than ordinary prop placement.
 Unsupported model or material effects stop the build.
-Cutout receivers accept the same base texture edits and material keys as packing.
+Cutout and translucent receivers use the same base texture edits and material keys as packing.
 Every hardware vertex keeps its lighting colors; receiver textures are read only
 when shadow casting, packing or enabled reflected sources need them.
 Use [baked prop inspection](baked-prop-vertices.md) to read the emitted samples.
@@ -126,10 +137,12 @@ spaced vertices. Each requested placement gets its own lightmap and full mip cha
 6. Choose **Run map** to see the lightmaps in CS:S. The editor previews
    vertex colors (VHV) only.
 
-Use static lights and an opaque, single-sided `VertexLitGeneric` model with
+Use an opaque, single-sided `VertexLitGeneric` model with
 one level of detail. Use nonoverlapping UVs in [0, 1] without texture transforms.
-Switchable lights, patterns or a lightmap component above `2^2.2` (about 4.59
-in linear RGB) stop the build.
+Only static lights can reach the model. For a switchable light or pattern, set
+`_distance` so its range ends before the model bounds. Otherwise use vertex
+lighting. Switchable model bounces and lightmap values above `2^2.2` (about
+4.59 in linear RGB) stop the build.
 
 ### Different LDR and HDR images
 
@@ -138,8 +151,10 @@ images, HammeRR writes one record. For different images, it packs two skins
 in the same BSP. The game draws the skin for the active lighting mode.
 The placement has one collision owner and contributes to baked lighting once.
 
-- Use one body part, one variant, one skin and one material with a single
-  base texture. Use skin 0. Disable fading and DX level restrictions.
+- Use one body part and one variant. The model can have up to 16 materials,
+  16 skins and 32 skin slots. Each material needs one base texture.
+  Choose any valid **Skin**. Keep DX levels unrestricted. Both records use
+  the same fade settings.
 - Each pair needs one extra compiled prop record. Repeated placements share
   the generated model. Each placement must touch 1 to 128 leaves.
 - Allow up to 1,024 baked records. For paired builds, the sum of BSP leaves
@@ -162,10 +177,11 @@ details sample final output. LDR and HDR remain independent.
 
 The option defaults off and requires both prerequisites. Turn it off before
 disabling vertex lighting or choosing **Fullbright**; invalid changes keep the
-previous settings. Eligible sources may have **Disable Shadows** enabled, and
-receiver self-shadow choices remain effective.
+previous settings.
 
-Only admitted opaque or strict binary-cutout vertex-lighting materials qualify.
+Opaque and cutout props can reflect light with shadows off. For translucent
+props, enable [texture shadows](prop-shadows.md) and keep shadows and self-shadows on.
+Each crossing reflects only the light its texture blocks. The rest passes through.
 Missing source reflectivity, required textures or unsupported material effects
 stop the build. A prop with **Disable Vertex lighting** enabled is not a source.
 Props reflect only style 0. Intrinsic prop emission, arbitrary model shaders
@@ -202,10 +218,12 @@ Inspect **Instance contents…** before building. Child source files must remain
 - Static props retain unit scale, white tint and normal render-mode restrictions.
 - At least one mesh hull must touch an open world leaf.
 - Packing does not change vertex lighting or shadow settings.
-- Packed chains must end at `VertexLitGeneric` with one lowercase `$basetexture` path.
-  Opaque materials can add `$reflectivity`. Cutouts require `$alphatest 1`.
-- Cutouts can add `$nocull` or `$nodecal` (0 or 1), `$model 1` and
-  `$alphatestreference` (0 to 1). Zero or no reference uses 0.7.
+- Packed Patch chains must end at `VertexLitGeneric` with one lowercase
+  `$basetexture` path. Use `$alphatest 1` for cutouts or `$translucent 1`
+  for blending. Blended and refractive models cannot force opaque rendering.
+- Optional keys include `$reflectivity`, a supported stock `$surfaceprop`,
+  `%keywords`, `$nocull` or `$nodecal` (0 or 1) and `$model 1`.
+- Cutouts accept `$alphatestreference` (0 to 1). Zero or no reference uses 0.7.
   The cutoff is the integer part of the reference times 255. The default is 178.
 - Other packing parameters and proxies remain unsupported.
 - Cutout vertex lighting is experimental.

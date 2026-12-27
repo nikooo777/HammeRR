@@ -385,68 +385,48 @@ fn parameters(material: &vmt::Material, brush: bool) -> Result<Option<Parameters
             material.shader
         ));
     }
-    for (key, _) in &material.params {
-        if fractional
-            && !matches!(
-                key.as_str(),
-                "$basetexture"
-                    | "$basetexturetransform"
-                    | "$translucent"
-                    | "$alphatest"
-                    | "$alpha"
-                    | "$additive"
-                    | "$vertexalpha"
-                    | "$distancealpha"
-                    | "$selfillum"
-                    | "$basealphaenvmapmask"
-                    | "$seamless_scale"
-                    | "$frame"
-                    | "$model"
-                    | "$surfaceprop"
-                    | "$surfaceprop2"
-                    | "%keywords"
-                    | "%tooltexture"
-            )
-        {
-            return Err(format!(
-                "unsupported $translucent texture-shadow parameter {key}"
-            ));
-        }
-        if !matches!(
-            key.as_str(),
+    for (key, value) in &material.params {
+        match key.as_str() {
             "$basetexture"
-                | "$basetexturetransform"
-                | "$alphatest"
-                | "$alphatestreference"
-                | "$alpha"
-                | "$translucent"
-                | "$additive"
-                | "$vertexalpha"
-                | "$distancealpha"
-                | "$selfillum"
-                | "$seamless_scale"
-                | "$frame"
-                | "$model"
-                | "$nocull"
-                | "$surfaceprop"
-                | "$surfaceprop2"
-                | "$color"
-                | "$color2"
-                | "$halflambert"
-                | "$bumpmap"
-                | "$envmap"
-                | "$envmapmask"
-                | "$envmaptint"
-                | "$basealphaenvmapmask"
-                | "$normalmapalphaenvmapmask"
-                | "$nodecal"
-                | "$nofog"
-                | "%keywords"
-                | "%tooltexture"
-        ) {
-            return Err(format!(
-                "unsupported alpha-test texture-shadow parameter {key}"
-            ));
+            | "$basetexturetransform"
+            | "$alphatest"
+            | "$alpha"
+            | "$translucent"
+            | "$additive"
+            | "$vertexalpha"
+            | "$distancealpha"
+            | "$selfillum"
+            | "$seamless_scale"
+            | "$frame"
+            | "$model"
+            | "$surfaceprop"
+            | "$surfaceprop2"
+            | "$basealphaenvmapmask"
+            | "%keywords"
+            | "%tooltexture" => {}
+            "$reflectivity" => {
+                crate::materials::parse_reflectivity(value)?;
+            }
+            "$nocull" | "$nodecal" if !fractional || matches!(value.as_str(), "0" | "1") => {}
+            "$alphatestreference"
+            | "$color"
+            | "$color2"
+            | "$halflambert"
+            | "$bumpmap"
+            | "$envmap"
+            | "$envmapmask"
+            | "$envmaptint"
+            | "$normalmapalphaenvmapmask"
+            | "$nofog"
+                if !fractional => {}
+            _ => {
+                let mode = if fractional {
+                    "$translucent"
+                } else {
+                    "alpha-test"
+                };
+                return Err(format!("unsupported {mode} texture-shadow parameter {key}"));
+            }
         }
     }
     if scalar(material, "$frame", 0.0)? != 0.0 {

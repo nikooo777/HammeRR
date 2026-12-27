@@ -22,8 +22,9 @@ pub use hardware::{
 };
 pub use physics_rig::{MAX_PHY_BYTES, PhysicsJoint, PhysicsPart, PhysicsRig};
 pub use portable::{
-    paired_lightmap_mdl, validate_fixed_static_geometry, validate_portable_physics,
-    validate_portable_static,
+    MAX_PAIRED_SKIN_SLOTS, MAX_PAIRED_SOURCE_MATERIALS, MAX_PAIRED_SOURCE_SKINS,
+    paired_lightmap_mdl, paired_material_name, validate_fixed_static_geometry,
+    validate_portable_physics, validate_portable_static, validate_static_surface,
 };
 pub use rigid_animation::{
     AnimationSampler, MAX_RIGID_ANIMATION_FRAMES, PoseParameter, RigidAnimation, RigidBone,

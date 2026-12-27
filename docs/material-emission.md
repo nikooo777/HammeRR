@@ -39,7 +39,9 @@ ldr: lights/panel 255 192 128 255
 hdr: lights/panel 128 192 255 510
 ```
 
-An unprefixed record supplies both channels. Blank lines and whole-line `//`
+Use [`forcetextureshadow`](prop-shadows.md) to request texture shadows for a
+static model. This record applies to both channels and adds no light.
+An unprefixed emission record supplies both channels. Blank lines and whole-line `//`
 comments are accepted. Duplicate material/channel assignments reject.
 
 ## Preview surface glow
@@ -208,7 +210,7 @@ Eligible static props cast from actual triangles in body 0 and LOD 0, with
 the selected skin at the compiled pose. Opaque materials require plain
 **VertexLitGeneric** or supported **Patch** chains. Texture alpha uses supported
 static **VertexLitGeneric** or **UnlitGeneric** materials and Patch chains;
-the original model must request texture shadows with `$casttextureshadows`.
+request texture shadows in the model or emission file.
 Supported referenced props use their assembled pose. See [prop shadow controls](static-props.md#cast-exact-emission-shadows).
 
 To use textured brush or terrain casters:

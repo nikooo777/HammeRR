@@ -1,6 +1,7 @@
 use std::ffi::CStr;
 use std::io;
 
+use super::rigid_animation::LOOPING;
 use crate::keyvalues::{self, Node};
 
 use super::{
@@ -9,6 +10,9 @@ use super::{
 
 const HEADER_BYTES: usize = 408;
 const MAX_PATH_BYTES: usize = 259;
+pub const MAX_PAIRED_SKIN_SLOTS: usize = 32;
+pub const MAX_PAIRED_SOURCE_MATERIALS: usize = MAX_PAIRED_SKIN_SLOTS / 2;
+pub const MAX_PAIRED_SOURCE_SKINS: usize = MAX_PAIRED_SKIN_SLOTS / 2;
 const MAX_METADATA_BYTES: usize = 4096;
 const MAX_METADATA_NODES: usize = 8;
 const MAX_PHYSICS_TEXT_BYTES: usize = 64 * 1024;
@@ -149,7 +153,7 @@ fn validate_static(
     if surface != 0 {
         let surface = string(&reader, surface)?;
         if profile == StaticProfile::Portable {
-            surface_property(surface)?;
+            validate_static_surface(surface)?;
         }
     }
     metadata(&reader, &mut budget, profile)?;
@@ -157,6 +161,14 @@ fn validate_static(
     bones(&reader, &mut budget, profile)?;
     super::vvd::validate_tangents(vvd, &mut budget)?;
     Model::parse_inner(mdl, vvd, vtx, &mut budget, None, None).map(|parsed| parsed.model)
+}
+
+pub fn paired_material_name(channel: &str, index: usize) -> String {
+    if index == 0 {
+        channel.to_owned()
+    } else {
+        format!("{channel}{index}")
+    }
 }
 
 /// Adds LDR and HDR skins to a validated portable static MDL, retaining its companion checksum.
@@ -170,33 +182,49 @@ pub fn paired_lightmap_mdl(
     if !header.is_static_prop() || reader.int(400)? != 0 {
         return Err(invalid("paired lightmaps require a portable static MDL"));
     }
-    let original = reader.table(0, 204, 208, TEXTURE_BYTES, super::MAX_MATERIALS)?;
-    if original.len != 1
-        || header.skins != 1
-        || reader.int(220)? != 1
-        || reader.short(reader.count(228, mdl.len())?)? != 0
-    {
+    let materials = reader
+        .table(0, 204, 208, TEXTURE_BYTES, super::MAX_MATERIALS)?
+        .len;
+    let slots = reader.count(220, super::MAX_MATERIALS)?;
+    if materials == 0 || slots == 0 {
         return Err(invalid(
-            "paired lightmaps require one MDL material and one skin referencing only slot zero",
+            "paired lightmaps require materials and a skin table",
         ));
     }
+    if materials > MAX_PAIRED_SOURCE_MATERIALS
+        || header.skins > MAX_PAIRED_SOURCE_SKINS
+        || slots > MAX_PAIRED_SKIN_SLOTS
+    {
+        return Err(invalid(&format!(
+            "paired lightmaps support up to {MAX_PAIRED_SOURCE_MATERIALS} source materials, {MAX_PAIRED_SOURCE_SKINS} skin families and {MAX_PAIRED_SKIN_SLOTS} skin slots"
+        )));
+    }
+    let original = reader.bytes(reader.count(228, mdl.len())?, header.skins * slots * 2)?;
     let name = internal_name(model_path)?;
     if name.len() >= 64 {
         return Err(invalid("paired MDL internal name exceeds 63 bytes"));
     }
     material_directory(material_dir)?;
-    if !material_dir.ends_with('/') || material_dir.len() > MAX_PATH_BYTES - 3 {
+    let names: Vec<_> = ["ldr", "hdr"]
+        .into_iter()
+        .flat_map(|channel| (0..materials).map(move |index| paired_material_name(channel, index)))
+        .collect();
+    if !material_dir.ends_with('/')
+        || names
+            .iter()
+            .any(|file| material_dir.len() + file.len() > MAX_PATH_BYTES)
+    {
         return Err(invalid(
-            "paired MDL material directory must end in / and leave room for ldr and hdr",
+            "paired MDL material directory must end in / and leave room for the generated names",
         ));
     }
 
-    let ldr = mdl.len().next_multiple_of(4);
-    let hdr = ldr + TEXTURE_BYTES;
-    let directories = hdr + TEXTURE_BYTES;
+    let textures = mdl.len().next_multiple_of(4);
+    let directories = textures + names.len() * TEXTURE_BYTES;
     let skins = directories + 4;
-    let names = skins + 4;
-    let directory = names + 8;
+    let hdr = skins + original.len();
+    let strings = hdr + original.len();
+    let directory = strings + names.iter().map(|file| file.len() + 1).sum::<usize>();
     let length = (directory + material_dir.len() + 1).next_multiple_of(4);
     if length > crate::mdl::MAX_MODEL_BYTES {
         return Err(invalid("paired MDL exceeds the model size limit"));
@@ -208,20 +236,36 @@ pub fn paired_lightmap_mdl(
     result[12..12 + name.len()].copy_from_slice(name.as_bytes());
     for (offset, value) in [
         (76, length),
-        (204, 2),
-        (208, ldr),
+        (204, names.len()),
+        (208, textures),
         (212, 1),
         (216, directories),
-        (224, 2),
+        (224, header.skins * 2),
         (228, skins),
         (directories, directory),
-        (ldr, names - ldr),
-        (hdr, names + 4 - hdr),
     ] {
         result[offset..offset + 4].copy_from_slice(&(value as i32).to_le_bytes());
     }
-    result[skins + 2..skins + 4].copy_from_slice(&1i16.to_le_bytes());
-    result[names..directory].copy_from_slice(b"ldr\0hdr\0");
+    result[skins..hdr].copy_from_slice(original);
+    for (slot, dest) in original
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(result[hdr..strings].as_chunks_mut::<2>().0)
+    {
+        let index = u16::from_le_bytes(*slot);
+        if usize::from(index) >= materials {
+            return Err(invalid("MDL skin references an unavailable material"));
+        }
+        *dest = (index + materials as u16).to_le_bytes();
+    }
+    let mut cursor = strings;
+    for (index, file) in names.iter().enumerate() {
+        let record = textures + index * TEXTURE_BYTES;
+        result[record..record + 4].copy_from_slice(&((cursor - record) as i32).to_le_bytes());
+        result[cursor..cursor + file.len()].copy_from_slice(file.as_bytes());
+        cursor += file.len() + 1;
+    }
     result[directory..directory + material_dir.len()].copy_from_slice(material_dir.as_bytes());
     Ok(result)
 }
@@ -294,13 +338,19 @@ fn canonical_path(path: &str, empty: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn surface_property(value: &str) -> io::Result<()> {
-    if !matches!(value, "default" | "metalvent" | "foliage" | "wood_solid") {
-        return Err(invalid(
-            "portable static models require the standard default, metalvent, foliage or wood_solid surface property",
-        ));
+pub fn validate_static_surface(value: &str) -> io::Result<()> {
+    match value.to_ascii_lowercase().as_str() {
+        "default" | "solidmetal" | "metal_box" | "metal" | "metalgrate" | "metalvent"
+        | "metalpanel" | "dirt" | "grass" | "tile" | "wood" | "wood_lowdensity" | "wood_box"
+        | "wood_crate" | "wood_plank" | "wood_solid" | "wood_furniture" | "wood_panel"
+        | "glass" | "concrete" | "rock" | "porcelain" | "brick" | "concrete_block"
+        | "chainlink" | "chain" | "carpet" | "plaster" | "cardboard" | "plastic_barrel"
+        | "plastic_box" | "plastic" | "rubber" | "glassbottle" | "pottery" | "metal_barrel"
+        | "paper" | "ceiling_tile" | "foliage" => Ok(()),
+        _ => Err(invalid(&format!(
+            "unsupported static model surface property {value:?}"
+        ))),
     }
-    Ok(())
 }
 
 fn metadata(
@@ -367,7 +417,8 @@ fn animations(reader: &Reader<'_>, budget: &mut Budget<'_>) -> io::Result<()> {
                 "portable local rest animation must reference its MDL header",
             ));
         }
-        if !matches!(reader.int(base + 12)?, 0 | ALL_ZEROS)
+        let flags = reader.int(base + 12)? & !LOOPING;
+        if !matches!(flags, 0 | ALL_ZEROS)
             || reader.int(base + 16)? != 1
             || reader.float(base + 8)? <= 0.0
         {
@@ -392,7 +443,7 @@ fn animations(reader: &Reader<'_>, budget: &mut Budget<'_>) -> io::Result<()> {
                     "portable static models require a terminal empty local rest animation",
                 ));
             }
-        } else if reader.int(base + 12)? != ALL_ZEROS {
+        } else if flags != ALL_ZEROS {
             return Err(invalid("portable static rest animation data is missing"));
         }
         string(reader, reader.relative(base, 4)?)?;
@@ -411,7 +462,7 @@ fn animations(reader: &Reader<'_>, budget: &mut Budget<'_>) -> io::Result<()> {
                 "portable rest sequence must reference its MDL header",
             ));
         }
-        if reader.int(base + 12)? != 0
+        if reader.int(base + 12)? & !LOOPING != 0
             || reader.int(base + 56)? != 1
             || reader.int(base + 68)? != 1
             || reader.int(base + 72)? != 1
@@ -479,7 +530,7 @@ fn bones(reader: &Reader<'_>, budget: &mut Budget<'_>, profile: StaticProfile) -
         if reader.int(base + 176)? != 0 {
             let surface = string(reader, reader.relative(base, 176)?)?;
             if profile == StaticProfile::Portable {
-                surface_property(surface)?;
+                validate_static_surface(surface)?;
             }
         }
         let mut current = index;
@@ -585,7 +636,7 @@ fn validate_physics_solid(children: &[Node], expected: usize) -> io::Result<()> 
                 if value.len() <= 128
                     && value.is_ascii()
                     && !value.bytes().any(|byte| byte < b' ' || byte == 127) => {}
-            "surfaceprop" => surface_property(value)?,
+            "surfaceprop" => validate_static_surface(value)?,
             "mass" | "damping" | "rotdamping" | "inertia" | "volume" => nonnegative(value)?,
             _ => return Err(invalid("portable PHY solid contains an unsupported scalar")),
         }

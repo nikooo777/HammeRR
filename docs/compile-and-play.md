@@ -250,7 +250,8 @@ Use **50 percent falloff distance** and **0 percent falloff distance** for contr
 Named lights can use supported switching and built-in patterns. Custom or unsupported appearances reject.
 These point/spot styles can coexist with **Bake static-prop vertex lighting**.
 The VHV base stores style 0. The game adds direct light as the style changes.
-[Per-texel prop lightmaps](static-props.md#bake-prop-lightmaps) require static lights.
+[Per-texel prop lightmaps](static-props.md#bake-prop-lightmaps) require static
+lighting inside the model bounds. Keep switchable lights outside that range.
 Enable **Pack static prop assets** for different LDR and HDR images.
 Each face supports four styles, including Normal. If this limit is exceeded,
 the build error identifies the source side, sample position and light groups.

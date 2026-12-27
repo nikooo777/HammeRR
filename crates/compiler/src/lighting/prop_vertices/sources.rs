@@ -5,9 +5,9 @@ use std::sync::Arc;
 use glam::{DVec2, DVec3};
 use source_formats::vhv::Bgra8;
 
-use super::assets::SourceMaterial;
+use super::assets::{SourceAlpha, SourceMaterial};
 use super::{Allocation, BoundReceiver, Budget, ModelData};
-use crate::lighting::props::{PropPose, PropPrimitive, PropTriangle};
+use crate::lighting::props::{NO_SHADOW, PropPose, PropPrimitive, PropTriangle};
 use crate::lighting::shadows::{ShadowIndex, ShadowObject};
 use crate::{Diagnostic, Report};
 
@@ -215,6 +215,15 @@ pub(super) fn prepare(
                 let material = materials
                     .get(&(receiver.model, selected))
                     .ok_or("Reflected prop source has no checked selected material")?;
+                let casts = receiver.prop.flags & NO_SHADOW == 0;
+                if matches!(material.alpha, SourceAlpha::FractionalCaster)
+                    && (!casts || receiver.prop.flags & super::NO_SELF_SHADOW != 0)
+                {
+                    return Err(format!(
+                        "{}: translucent prop reflection requires casting and self shadows",
+                        material.name
+                    ));
+                }
                 for indices in part.indices.as_chunks::<3>().0 {
                     budget.consume(
                         48 + levels
@@ -229,34 +238,15 @@ pub(super) fn prepare(
                         .binary_search_by_key(&primitive, |entry| entry.0)
                         .ok()
                         .map(|index| lookup[index].1);
-                    let mut triangle = if receiver.prop.flags & crate::lighting::props::NO_SHADOW
-                        == 0
-                    {
-                        if let Some(slot) = found {
-                            shadows.objects()[slot].clone()
-                        } else {
-                            let points = pose.points(
-                                indices.map(|index| data.model.vertices[index as usize].position),
-                            )?;
-                            if (points[1] - points[0])
-                                .cross(points[2] - points[0])
-                                .length_squared()
-                                == 0.0
-                            {
-                                continue;
-                            }
-                            return Err(
-                                "Reflected casting prop primitive has no actual shadow triangle"
-                                    .into(),
-                            );
-                        }
-                    } else {
-                        if found.is_some() {
+                    let mut triangle = if let Some(slot) = found {
+                        if !casts {
                             return Err(
                                 "Reflected noncasting prop unexpectedly has a shadow primitive"
                                     .into(),
                             );
                         }
+                        shadows.objects()[slot].clone()
+                    } else {
                         let points = pose.points(
                             indices.map(|index| data.model.vertices[index as usize].position),
                         )?;
@@ -267,14 +257,34 @@ pub(super) fn prepare(
                         {
                             continue;
                         }
+                        if casts {
+                            return Err(
+                                "Reflected casting prop primitive has no actual shadow triangle"
+                                    .into(),
+                            );
+                        }
                         PropTriangle::new(points, primitive).map_err(|error| {
                             format!("{} ({}): {error}", material.name, material.base)
                         })?
                     };
-                    let coordinates = indices.map(|index| {
-                        DVec2::from_array(data.model.vertices[index as usize].uv.map(f64::from))
-                    });
-                    triangle.set_alpha(material.alpha.clone(), coordinates);
+                    match &material.alpha {
+                        SourceAlpha::Binary(alpha) => {
+                            let coordinates = indices.map(|index| {
+                                DVec2::from_array(
+                                    data.model.vertices[index as usize].uv.map(f64::from),
+                                )
+                            });
+                            triangle.set_alpha(alpha.clone(), coordinates);
+                        }
+                        SourceAlpha::FractionalCaster => {
+                            if !triangle.fractional() {
+                                return Err(format!(
+                                    "{}: translucent prop reflection requires $casttextureshadows or forcetextureshadow in the emission file",
+                                    material.name
+                                ));
+                            }
+                        }
+                    }
                     let vertices = indices.map(|index| {
                         used.originals
                             .binary_search(&index)

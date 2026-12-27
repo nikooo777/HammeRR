@@ -938,6 +938,7 @@ struct ScenePipelines {
     baked_translucent_surface_pipeline: SurfacePipeline,
     unlit_surface_pipeline: SurfacePipeline,
     vertex_surface_pipeline: SurfacePipeline,
+    vertex_translucent_surface_pipeline: SurfacePipeline,
     sky_pipeline: SurfacePipeline,
     translucent_particle_pipeline: wgpu::RenderPipeline,
     additive_particle_pipeline: wgpu::RenderPipeline,
@@ -1406,14 +1407,19 @@ impl Renderer {
                 false,
                 format,
             );
-            let vertex_surface_pipeline = baked_pipeline(
-                "compiled prop vertex surfaces",
-                "fs_baked_vertex",
-                &unlit_layout,
-                None,
-                false,
-                format,
-            );
+            let vertex_pipeline = |label, translucent| {
+                baked_pipeline(
+                    label,
+                    "fs_baked_vertex",
+                    &unlit_layout,
+                    None,
+                    translucent,
+                    format,
+                )
+            };
+            let vertex_surface_pipeline = vertex_pipeline("compiled prop vertex surfaces", false);
+            let vertex_translucent_surface_pipeline =
+                vertex_pipeline("translucent compiled prop vertex surfaces", true);
 
             let translucent_particle_pipeline = icon_pipeline(
                 "Oriented translucent particles",
@@ -1473,6 +1479,7 @@ impl Renderer {
                 baked_translucent_surface_pipeline,
                 unlit_surface_pipeline,
                 vertex_surface_pipeline,
+                vertex_translucent_surface_pipeline,
                 sky_pipeline,
                 translucent_particle_pipeline,
                 additive_particle_pipeline,
@@ -3373,6 +3380,9 @@ impl Renderer {
                             &pipelines.baked_translucent_surface_pipeline
                         }
                         MaterialLighting::Lightmap { .. } => &pipelines.baked_surface_pipeline,
+                        MaterialLighting::Vertex if draw.batch.model_translucent => {
+                            &pipelines.vertex_translucent_surface_pipeline
+                        }
                         MaterialLighting::Vertex => &pipelines.vertex_surface_pipeline,
                     };
                     pass.set_pipeline(pipeline.select(has_sky_depth));

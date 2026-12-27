@@ -1022,6 +1022,7 @@ enum PreparationPurpose<'a> {
     /// Perhaps with another text for one file.
     Entities(Option<(&'a str, &'a str)>),
     Preview(PreviewMaterials<'a>, Option<(&'a str, &'a str)>),
+    Checks(PreviewMaterials<'a>),
     Collapse(Option<(&'a GameFs, bool)>),
     Compile(&'a GameFs, bool),
 }
@@ -1035,7 +1036,9 @@ impl<'a> PreparationPurpose<'a> {
         match self {
             Self::Compile(fs, shadows) => Some((fs, shadows)),
             Self::Collapse(materials) => materials,
-            Self::Preview(materials, _) => Some((materials.game, materials.brush_texture_shadows)),
+            Self::Preview(materials, _) | Self::Checks(materials) => {
+                Some((materials.game, materials.brush_texture_shadows))
+            }
             Self::Reference | Self::Entities(_) => None,
         }
     }
@@ -1043,12 +1046,16 @@ impl<'a> PreparationPurpose<'a> {
     fn changed_file(self) -> Option<(&'a str, &'a str)> {
         match self {
             Self::Preview(_, changed) | Self::Entities(changed) => changed,
-            Self::Reference | Self::Collapse(_) | Self::Compile(..) => None,
+            Self::Reference | Self::Checks(_) | Self::Collapse(_) | Self::Compile(..) => None,
         }
     }
 
+    fn tracks_materials(self) -> bool {
+        matches!(self, Self::Preview(..) | Self::Checks(_))
+    }
+
     fn material_sources(self) -> crate::asset_sources::BuildMaterialSources {
-        if !matches!(self, Self::Preview(..)) {
+        if !self.tracks_materials() {
             return crate::asset_sources::BuildMaterialSources::default();
         }
         crate::asset_sources::BuildMaterialSources::bounded_with_trace(
@@ -1334,6 +1341,22 @@ pub fn resolve_for_preview<'a>(
         control,
         report,
         PreparationPurpose::Preview(materials, None),
+    )
+}
+
+pub fn resolve_for_checks<'a>(
+    vmf: &'a Vmf,
+    source: Option<&SourceContext>,
+    materials: PreviewMaterials<'_>,
+    control: &Control,
+    report: &mut Report,
+) -> Result<PreparedInstances<'a>, Diagnostic> {
+    resolve_purpose(
+        vmf,
+        source,
+        control,
+        report,
+        PreparationPurpose::Checks(materials),
     )
 }
 
@@ -1752,7 +1775,7 @@ fn prepare_purpose_roots<'a>(
         None,
         None,
     ));
-    let materials = if matches!(purpose, PreparationPurpose::Preview(..)) {
+    let materials = if purpose.tracks_materials() {
         prepared
             .material_sources
             .take()

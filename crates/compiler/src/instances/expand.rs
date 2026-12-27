@@ -1148,13 +1148,20 @@ impl<'a> Expansion<'a> {
             )));
         }
         let portal = brush_models::portal_class(original).is_some();
-        let rotation = if classname == "func_areaportalwindow" {
-            crate::brush_model_pose::initial_window_rotation(&original.properties.0)
-        } else {
-            crate::brush_model_pose::initial_rotation(classname, &original.properties.0)
-        }
+        let rotation =
+            brush_models::initial_rotation(original, classname).map_err(EditError::Invalid)?;
+        let placement = brush_models::Placement::new(
+            original,
+            classname,
+            graph,
+            transforms,
+            rotation.is_some(),
+        )
         .map_err(EditError::Invalid)?;
-        let lower_pose = self.purpose.materials().is_some() && rotation.is_some();
+        let native_pose = placement.native && self.purpose.materials().is_some();
+        let preview_pose = native_pose && matches!(self.purpose, PreparationPurpose::Preview(..));
+        let lower_pose = self.purpose.materials().is_some() && rotation.is_some() && !native_pose;
+        let bake_pose = lower_pose || preview_pose;
         self.objects = self.objects.saturating_add(1 + shape.brushes);
         self.sides = self.sides.saturating_add(shape.sides);
         let property_bytes = runtime::field_bytes(original);
@@ -1168,10 +1175,10 @@ impl<'a> Expansion<'a> {
                     1
                 })
             })
-            .and_then(|poses| poses.checked_add(2 * usize::from(lower_pose)))
+            .and_then(|poses| poses.checked_add(2 * usize::from(bake_pose)))
             .and_then(|poses| shape.geometry_work.checked_mul(poses))
             .and_then(|geometry| {
-                let geometry = if lower_pose {
+                let geometry = if bake_pose {
                     geometry.checked_add(shape.sides.checked_mul(8)?)?
                 } else {
                     geometry
@@ -1329,24 +1336,48 @@ impl<'a> Expansion<'a> {
             let bounds =
                 brush_models::check_pose(&entity, self.control).map_err(EditError::Invalid)?;
             if let Some(rotation) = rotation {
-                brush_models::lower_initial_pose(&mut entity, rotation, self.control)
-                    .map_err(EditError::Invalid)?;
+                if native_pose {
+                    bounds
+                        .check_rotation(rotation)
+                        .map_err(EditError::Invalid)?;
+                } else {
+                    brush_models::lower_initial_pose(&mut entity, rotation, self.control)
+                        .map_err(EditError::Invalid)?;
+                }
             }
             Some(bounds)
         } else {
             None
         };
         let mut placed_bounds = source_bounds;
+        let mut placed_rotation = rotation.unwrap_or(glam::DMat3::IDENTITY);
         let generated = entity.id;
         let id = tx.add_entity(entity)?;
         for transform in transforms.iter().rev() {
             self.control.checkpoint().map_err(EditError::Invalid)?;
-            edit::transform(tx, &[id], *transform)?;
+            if native_pose {
+                let (movement, pivot) = placement.body_transform(
+                    tx.entity_mut(generated)?,
+                    *transform,
+                    &mut placed_rotation,
+                )?;
+                edit::transform(tx, &[id], movement)?;
+                tx.entity_mut(generated)?
+                    .properties
+                    .set("origin", source_formats::vmf::format_vec3(pivot));
+            } else {
+                edit::transform(tx, &[id], *transform)?;
+            }
             let entity = tx.entity_mut(generated)?;
             if origins.is_some() {
-                placed_bounds = Some(
-                    brush_models::check_pose(entity, self.control).map_err(EditError::Invalid)?,
-                );
+                let bounds =
+                    brush_models::check_pose(entity, self.control).map_err(EditError::Invalid)?;
+                if native_pose {
+                    bounds
+                        .check_rotation(placed_rotation)
+                        .map_err(EditError::Invalid)?;
+                }
+                placed_bounds = Some(bounds);
             } else {
                 brush_models::check_source(entity, self.control).map_err(EditError::Invalid)?;
             }
@@ -1354,10 +1385,26 @@ impl<'a> Expansion<'a> {
         brush_models::transform_motion(
             tx.entity_mut(generated)?,
             classname,
-            transforms,
+            &placement,
             source_bounds.zip(placed_bounds),
         )
         .map_err(EditError::Invalid)?;
+        if native_pose {
+            let entity = tx.entity_mut(generated)?;
+            if let Some(rotation) = placement
+                .resolved_rotation(classname, entity)
+                .map_err(EditError::Invalid)?
+            {
+                if preview_pose {
+                    brush_models::lower_initial_pose(entity, rotation, self.control)
+                        .map_err(EditError::Invalid)?;
+                } else if let Some(bounds) = placed_bounds {
+                    bounds
+                        .check_rotation(rotation)
+                        .map_err(EditError::Invalid)?;
+                }
+            }
+        }
         let mut retained_ids = BTreeSet::new();
         for (position, solid) in retained_origins {
             self.control.checkpoint().map_err(EditError::Invalid)?;

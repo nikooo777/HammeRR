@@ -1,13 +1,13 @@
 mod travel;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 pub(crate) use travel::{Travel, check_inputs};
 
 use glam::DVec3;
 use source_formats::bsp::{contents, surf};
 use source_formats::vmf::Entity;
 
-use crate::brush_model_pose::{Pose, component, initial_offset, initial_rotation};
+use crate::brush_model_pose::{ModelPoses, Pose, component, initial_offset};
 use crate::emit::Model;
 use crate::map::{MAX_COMPILE_COORD, Map, MapSide};
 use crate::{Control, Diagnostic, PhysicsMode, Report};
@@ -340,7 +340,8 @@ fn boundary_contact(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
 pub(crate) fn brush_bounds(
     map: &Map,
     brush: &crate::map::MapBrush,
-    poses: &mut BTreeMap<usize, Pose>,
+    poses: &mut ModelPoses<'_>,
+    control: &Control,
 ) -> Result<(DVec3, DVec3), String> {
     if let Some(water) = map.water_analogs.get(&brush.entity) {
         return Ok(water.bounds);
@@ -348,19 +349,7 @@ pub(crate) fn brush_bounds(
     if brush.entity == 0 {
         return stationary_bounds(DVec3::ZERO, brush.mins, brush.maxs);
     }
-    let pose = match poses.entry(brush.entity) {
-        std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            let entity = &map.entities[brush.entity];
-            let rotation = initial_rotation(&entity.classname, &entity.properties)?;
-            let offset = if rotation.is_some() {
-                initial_offset(&entity.properties)?
-            } else {
-                entity.origin.unwrap_or(DVec3::ZERO)
-            };
-            *entry.insert(Pose { offset, rotation })
-        }
-    };
+    let pose = poses.pose(brush.entity, &mut |_| control.checkpoint())?;
     conservative_bounds(pose, brush.mins, brush.maxs)
 }
 
@@ -380,10 +369,10 @@ pub(crate) fn admit_world(
         .copied()
         .collect::<BTreeSet<_>>();
     let mut brushes = Vec::with_capacity(map.brushes.len());
-    let mut poses = BTreeMap::<usize, Pose>::new();
+    let mut poses = ModelPoses::for_map(map, &mut |_| control.checkpoint())?;
     for other in &map.brushes {
         control.checkpoint()?;
-        brushes.push(brush_bounds(map, other, &mut poses).map_err(|message| {
+        brushes.push(brush_bounds(map, other, &mut poses,control).map_err(|message| {
             format!(
                 "Cannot establish bounds for solid:{} (entity:{}) beside a water box: {message}",
                 other.id, map.entities[other.entity].id

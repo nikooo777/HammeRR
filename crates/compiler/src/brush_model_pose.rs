@@ -1,5 +1,6 @@
+use crate::map::{Map, SpawnFrame, resets_angles, spawn_frame, spawn_parent_class};
 use glam::{DMat3, DMat4, DVec3};
-use map_core::Plane;
+use map_core::{Plane, fog, query::source_angle_basis};
 use source_formats::bsp::{Bsp, MAX_LIGHTING_FACES, Model, lump};
 use source_formats::keyvalues::{FlatBlock, FlatBlockLimits, parse_flat_blocks_controlled};
 
@@ -59,7 +60,9 @@ pub fn initial_brush_model_transforms_controlled(
     let entities = read_entities(bsp, check).map_err(|error| error.to_string())?;
     let mut transforms = vec![None; models.len()];
     transforms[0] = Some(DMat4::IDENTITY);
-    for properties in entities {
+    let mut bindings = vec![None; models.len()];
+    let mut bounds = vec![None; entities.len()];
+    for (index, properties) in entities.iter().enumerate() {
         check().map_err(|error| error.to_string())?;
         let fields = properties
             .iter()
@@ -86,29 +89,26 @@ pub fn initial_brush_model_transforms_controlled(
         if ordinal == 0 || ordinal >= models.len() {
             return Err("Compiled brush model binding is out of range".into());
         }
-        if transforms[ordinal].is_some() {
+        if bindings[ordinal].replace(index).is_some() {
             return Err("Compiled brush model is bound to more than one entity".into());
         }
-        let mut classname = None;
-        for (key, value) in &properties {
-            let base = pose_key(key)?;
-            if base.eq_ignore_ascii_case("classname") {
-                if base.len() != key.len() || classname.is_some() {
-                    return Err("Compiled brush model has ambiguous classname fields".into());
-                }
-                classname = Some(value.as_str());
-            }
-        }
-        let classname = classname.ok_or("Compiled brush model classname is missing")?;
-        let pose = Pose {
-            offset: initial_offset(&properties)?,
-            rotation: initial_rotation(classname, &properties)?,
-        };
         let model = &models[ordinal];
-        pose.bounds(
+        bounds[index] = Some([
             DVec3::from_array(model.mins.map(f64::from)),
             DVec3::from_array(model.maxs.map(f64::from)),
-        )?;
+        ]);
+    }
+    let mut poses = ModelPoses::new(
+        entities
+            .iter()
+            .zip(bounds)
+            .map(|(fields, bounds)| (fields.as_slice(), bounds)),
+        &mut |_| check().map_err(|e| e.to_string()),
+    )?;
+    for (ordinal, binding) in bindings.into_iter().enumerate().skip(1) {
+        check().map_err(|error| error.to_string())?;
+        let Some(index) = binding else { continue };
+        let pose = poses.pose(index, &mut |_| check().map_err(|e| e.to_string()))?;
         let mut transform = pose.rotation.map_or(DMat4::IDENTITY, DMat4::from_mat3);
         transform.w_axis = pose.offset.extend(1.0);
         transforms[ordinal] = Some(transform);
@@ -333,29 +333,61 @@ fn initial_rotation_for(
     properties: &[(String, String)],
     allowed_class: &str,
 ) -> Result<Option<DMat3>, String> {
-    let (context, purpose, subject) = if allowed_class == "func_areaportalwindow" {
-        (
-            "nonzero initial func_areaportalwindow angles",
-            "initial func_areaportalwindow poses",
-            "controller",
-        )
+    let (context, subject) = if allowed_class == "func_areaportalwindow" {
+        ("nonzero initial func_areaportalwindow angles", "controller")
     } else {
-        (
-            "nonzero initial lighting angles",
-            "initial brush-model lighting",
-            "model",
-        )
+        ("nonzero initial lighting angles", "model")
     };
+    let angles = authored_angles(properties)?;
+    if angles == DVec3::ZERO {
+        return Ok(None);
+    }
+    if !classname.eq_ignore_ascii_case(allowed_class)
+        && (allowed_class != "func_brush" || !retains_angles(classname))
+    {
+        return Err(format!("{context} are unsupported on {classname}"));
+    }
+    let class = single_field(properties, "classname")?.ok_or("Missing pose classname")?;
+    if !class.eq_ignore_ascii_case(classname) {
+        return Err(format!(
+            "{context} require one unambiguous {classname} class"
+        ));
+    }
+    if allowed_class == "func_areaportalwindow" {
+        require_unparented_for(properties, context, subject)?;
+    }
+    initial_offset_for(properties, context)?;
+    Ok(Some(source_angle_basis(angles)))
+}
+
+pub(crate) fn retains_angles(classname: &str) -> bool {
+    spawn_parent_class(classname) == Some(true) && !resets_angles(classname)
+}
+
+pub(crate) fn point_frame_angles(
+    class: &str,
+    fields: &[(String, String)],
+) -> Result<DVec3, String> {
+    if source_formats::entity_resources::ModelUse::prop(&class.to_ascii_lowercase()).is_none() {
+        return authored_angles(fields);
+    }
+    let angles = match (
+        single_field(fields, "angles")?,
+        single_field(fields, "angle")?,
+    ) {
+        (Some(_), Some(_)) => return Err("Use only one angle or angles field".into()),
+        (Some(raw), None) => source_formats::vmf::parse_vec3(raw)
+            .ok_or("angles must contain finite Pitch Yaw Roll")?,
+        (None, Some(raw)) => map_core::query::legacy_point_angles(raw, 0.0)?,
+        (None, None) => DVec3::ZERO,
+    };
+    Ok(angles.as_vec3().as_dvec3())
+}
+
+pub(crate) fn authored_angles(properties: &[(String, String)]) -> Result<DVec3, String> {
     let mut field = None;
-    let mut class_seen = false;
-    let mut class_ambiguous = false;
     for (key, value) in properties {
         let base = pose_key(key)?;
-        if base.eq_ignore_ascii_case("classname") {
-            class_ambiguous |=
-                class_seen || key != "classname" || !value.eq_ignore_ascii_case(classname);
-            class_seen = true;
-        }
         let count = if base.eq_ignore_ascii_case("angles") {
             3
         } else if base.eq_ignore_ascii_case("angle") {
@@ -372,7 +404,7 @@ fn initial_rotation_for(
         field = Some((count, value));
     }
     let Some((count, raw)) = field else {
-        return Ok(None);
+        return Ok(DVec3::ZERO);
     };
     if raw.len() > MAX_INITIAL_POSE_BYTES || !raw.is_ascii() {
         return Err("angle fields require at most 128 ASCII bytes".into());
@@ -390,30 +422,207 @@ fn initial_rotation_for(
         return Err("angle field has the wrong component count".into());
     }
     if values == [0.0; 3] {
-        return Ok(None);
+        return Ok(DVec3::ZERO);
     }
     if raw.len() > MAX_NATIVE_POSE_BYTES {
         return Err("nonzero angle fields require at most 127 ASCII payload bytes".into());
     }
     if count != 3 {
-        return Err(format!(
-            "nonzero legacy scalar angle is unsupported for {purpose}"
-        ));
+        return Err("Nonzero legacy scalar angle is unsupported for an initial pose".into());
     }
-    if !classname.eq_ignore_ascii_case(allowed_class) || !class_seen || class_ambiguous {
-        return Err(format!(
-            "{context} require one unambiguous {allowed_class} class"
-        ));
+    Ok(DVec3::from_array(values))
+}
+
+pub(crate) fn single_field<'a>(
+    fields: &'a [(String, String)],
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    let mut value = None;
+    for (name, raw) in fields {
+        let base = pose_key(name)?;
+        if base.eq_ignore_ascii_case(key) && (name != base || value.replace(raw.as_str()).is_some())
+        {
+            return Err(format!("Ambiguous initial pose {key}"));
+        }
     }
-    require_unparented_for(properties, context, subject)?;
-    let _ = initial_offset_for(properties, context)?;
-    let [pitch, yaw, roll] = values.map(f64::to_radians);
-    let (sp, cp) = pitch.sin_cos();
-    let (sy, cy) = yaw.sin_cos();
-    let (sr, cr) = roll.sin_cos();
-    Ok(Some(DMat3::from_cols(
-        DVec3::new(cp * cy, cp * sy, -sp),
-        DVec3::new(sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, sr * cp),
-        DVec3::new(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp),
-    )))
+    Ok(value)
+}
+
+struct Source<'a> {
+    fields: &'a [(String, String)],
+    bounds: Option<[DVec3; 2]>,
+    frame: Option<(SpawnFrame, usize)>,
+    valid_parent: bool,
+}
+
+pub(crate) struct ModelPoses<'a> {
+    sources: Vec<Source<'a>>,
+    names: Vec<(&'a str, usize)>,
+    name_budget: usize,
+}
+
+impl<'a> ModelPoses<'a> {
+    pub(crate) fn for_map(
+        map: &'a Map<'_>,
+        charge: &mut dyn FnMut(usize) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        for entity in &map.entities {
+            charge(1 + entity.brushes.len())?;
+        }
+        Self::new(
+            map.entities.iter().enumerate().map(|(index, entity)| {
+                let bounds = (index != 0 && !entity.brushes.is_empty())
+                    .then(|| map.model_bounds(index).into());
+                (entity.properties.as_slice(), bounds)
+            }),
+            charge,
+        )
+    }
+
+    fn new(
+        input: impl Iterator<Item = (&'a [(String, String)], Option<[DVec3; 2]>)>,
+        charge: &mut dyn FnMut(usize) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut names = Vec::new();
+        let mut sources = Vec::new();
+        for (index, (fields, bounds)) in input.enumerate() {
+            charge(1 + fields.len())?;
+            for (key, value) in fields {
+                charge(key.len())?;
+                if pose_key(key)?.eq_ignore_ascii_case("targetname") {
+                    names.push((value.as_str(), index));
+                }
+            }
+            sources.push(Source {
+                fields,
+                bounds,
+                frame: None,
+                valid_parent: false,
+            });
+        }
+        Ok(Self {
+            sources,
+            names,
+            name_budget: fog::MAX_NAME_MATCH_BYTES,
+        })
+    }
+
+    fn parent(
+        &mut self,
+        name: &str,
+        charge: &mut dyn FnMut(usize) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        fog::validate_parent_target(name, "parentname")?;
+        let mut found = None;
+        for &(stored, index) in &self.names {
+            charge(stored.len() + name.len() + 1)?;
+            if map_core::connections::bounded_event_name_matches(
+                stored,
+                name,
+                &mut self.name_budget,
+            )? && found.replace(index).is_some()
+            {
+                return Err(format!("Multiple targets for parentname {name:?}"));
+            }
+        }
+        let index = found.ok_or_else(|| format!("Missing parent {name:?}"))?;
+        if index == 0 {
+            return Err("parentname cannot refer to worldspawn".into());
+        }
+        Ok(index)
+    }
+
+    fn frame(
+        &mut self,
+        index: usize,
+        path: &mut Vec<usize>,
+        charge: &mut dyn FnMut(usize) -> Result<(), String>,
+    ) -> Result<(SpawnFrame, usize), String> {
+        let source = &self.sources[index];
+        if path.len() + source.frame.map_or(0, |(_, depth)| depth) > fog::MAX_PARENT_DEPTH {
+            return Err(format!(
+                "Brush hierarchy exceeds {} parents",
+                fog::MAX_PARENT_DEPTH
+            ));
+        }
+        if path.contains(&index) {
+            return Err("Cycle in brush parent hierarchy".into());
+        }
+        let fields = source.fields;
+        let bounds = source.bounds;
+        if let Some(cached) = source.frame {
+            if !path.is_empty() && !source.valid_parent {
+                return Err("Ambiguous or unsupported parent entity".into());
+            }
+            return Ok(cached);
+        }
+        for (key, value) in fields {
+            charge((key.len() + value.len() + 1) * 3)?;
+        }
+        let class = single_field(fields, "classname")?.ok_or("Missing pose classname")?;
+        let valid_parent = spawn_parent_class(class) == Some(bounds.is_some())
+            && matches!(single_field(fields, "targetname"), Ok(Some(_)));
+        if !path.is_empty() && !valid_parent {
+            return Err(format!(
+                "Ambiguous targetname or unsupported parent class or geometry for {class}"
+            ));
+        }
+        self.sources[index].valid_parent = valid_parent;
+        let angles = if bounds.is_some() {
+            authored_angles(fields)?
+        } else {
+            point_frame_angles(class, fields)?
+        };
+        let binding = fog::fixed_parent_fields(fields)?;
+        if bounds.is_some()
+            && (angles != DVec3::ZERO || binding.is_some())
+            && spawn_parent_class(class) != Some(true)
+        {
+            return Err(format!(
+                "Unsupported initial rotation or parenting for {class}"
+            ));
+        }
+        let (parent, depth) = if let Some(name) = binding {
+            let target = self.parent(name, charge)?;
+            path.push(index);
+            let (parent, depth) = self.frame(target, path, charge)?;
+            path.pop();
+            (Some(parent), depth + 1)
+        } else {
+            (None, 0)
+        };
+        let frame = spawn_frame(
+            class,
+            fields,
+            initial_offset(fields)?,
+            angles,
+            parent,
+            || bounds.ok_or_else(|| format!("{class} has no brush bounds")),
+        )?;
+        if let Some([mins, maxs]) = bounds {
+            charge(16)?;
+            Pose::from(frame).raw_and_stored_bounds(mins, maxs)?;
+        }
+        self.sources[index].frame = Some((frame, depth));
+        Ok((frame, depth))
+    }
+
+    pub(crate) fn pose(
+        &mut self,
+        index: usize,
+        charge: &mut dyn FnMut(usize) -> Result<(), String>,
+    ) -> Result<Pose, String> {
+        self.frame(index, &mut Vec::new(), charge)
+            .map(|(frame, _)| Pose::from(frame))
+    }
+}
+
+impl From<SpawnFrame> for Pose {
+    fn from(frame: SpawnFrame) -> Self {
+        let initial = frame.initial;
+        Self {
+            offset: initial.translation,
+            rotation: (initial.matrix3 != DMat3::IDENTITY).then_some(initial.matrix3),
+        }
+    }
 }

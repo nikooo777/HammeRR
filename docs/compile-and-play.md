@@ -428,10 +428,19 @@ Supported brush entities retain runtime geometry and lightmaps.
 Use an `origin` material brush to author a local pivot where supported.
 The compiler consumes that helper instead of displaying or colliding with it.
 
-Initial brush-model rotation uses the authored Source orientation and pivot.
-Supported doors, rotating doors, platforms and removable restraints retain their checked runtime settings.
-Use ordinary [connections](entities.md#connections) to drive inputs such as `StartForward`, `Stop`, `SetPosition` and `Kill`.
-Unsupported model classes, parenting or initial poses fail explicitly.
+1. Give each parent a unique name. Set the child's `parentname` to that name.
+2. Set the door's **Spawn Position** or the platform's start settings.
+3. Run [Check map](map-tools.md#spawn-clearance). Check the chain at round start in CS:S.
+4. Use [connections](entities.md#connections) to start or stop motion.
+
+The compiler moves children with their parents from the authored pose to the
+initial pose. It uses that pose for lighting, reflection selection and compiled
+surface display. The brush and pivot stay local to the model during play.
+
+Use up to 16 parent links. Supported parents include doors, rotators, buttons,
+platforms, triggers, `info_target` and rigid props. Use a fixed parent origin.
+Bone attachments, parented physics bodies and path-driven motion are outside
+this calculation. A bake does not follow later movement.
 
 ## Terrain (displacements)
 

@@ -34,8 +34,11 @@ pub use origins::{NodrawBrushModel, nodraw_brush_model, nodraw_brush_model_origi
 mod spawn_collision;
 pub use spawn_collision::{
     BrushCollisionPose, BrushCollisionScene, RuntimePropPose, initial_prop_collision_pose,
+    round_parent_warnings,
 };
-pub(crate) use spawn_collision::{collision_number, slide_projection};
+pub(crate) use spawn_collision::{
+    SpawnFrame, collision_number, resets_angles, slide_projection, spawn_frame, spawn_parent_class,
+};
 
 #[path = "cubemaps.rs"]
 mod cubemaps;
@@ -594,12 +597,14 @@ impl<'a> Map<'a> {
                 .push(Diagnostic::error(error.to_string(), None, None));
             return Ok(map);
         }
-        let ordering = map_core::instance_order::read(vmf)?;
-        let origin_custody = ordering
-            .iter()
-            .flat_map(|ordering| &ordering.origin_custody)
-            .map(|custody| (custody.entity, custody))
-            .collect::<HashMap<_, _>>();
+        let saved_origins = origins::SavedOrigins::read(vmf)?;
+        round_parent_warnings(vmf, |entity, message| {
+            report.diagnostics.push(Diagnostic::warning(
+                message,
+                Some(format!("entity:{}", entity.id)),
+                entity.origin(),
+            ))
+        });
         map.add_world(vmf);
 
         let mut hidden = 0;
@@ -688,11 +693,7 @@ impl<'a> Map<'a> {
                 None
             };
             let mut origins = map.prepare_origins(entity, report, control)?;
-            if let Some(custody) = origin_custody.get(&entity.id) {
-                let pivot = crate::instances::validate_origin_custody(entity, &origins, custody)
-                    .map_err(|error| format!("Brush model entity {}: {error}", entity.id))?;
-                origins.position = Some(origins::native_position(pivot)?);
-            }
+            saved_origins.apply(entity, &mut origins)?;
             let index = map.entities.len();
             let mut properties: Vec<(String, String)> = entity
                 .properties

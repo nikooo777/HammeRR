@@ -56,7 +56,9 @@ Use **Prefix** for local wildcard outputs. A postfix cannot isolate them.
 
 Doors and buttons retain their slide distance. A rotated copy can have a
 different `lip` or an explicit `movedistance`. Keep vertical lifts upright.
-If a rotation cannot preserve a native axis or travel, use a quarter turn.
+For two-way rotating doors, keep the yaw axis upright. Use a one-way
+door for an axis change. The compiler checks the pivot, parent frame and
+travel before it accepts a rotated placement.
 
 ### Scripts
 

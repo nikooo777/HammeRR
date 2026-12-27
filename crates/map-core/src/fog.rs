@@ -13,7 +13,8 @@ pub use context::{CSS_OFFICIAL_MAP_CATALOG, INITIAL_RADIAL_CONTEXTS, InitialRadi
 pub use inputs::{Input, InputChoice, input_choices};
 pub use parents::{
     MAX_NAME_MATCH_BYTES, MAX_PARENT_DEPTH, MAX_PARENT_ENTITIES, ParentContext,
-    fixed_parent_binding, parse_controller_in, requires_parent_context,
+    fixed_parent_binding, fixed_parent_fields, parse_controller_in, requires_parent_context,
+    validate_parent_target,
 };
 pub use passes::{
     MAX_PASS_EVENTS, PASS_HISTORY_POLICY, PassFrame, PassHistory, PassWriter, RenderPass,

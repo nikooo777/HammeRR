@@ -144,6 +144,8 @@ pub(super) fn admit(entity: &Entity, catalog: &Catalog) -> Result<(), String> {
 pub(super) struct Graph<'a> {
     definitions: &'a Catalog,
     by_name: BTreeMap<String, BTreeSet<&'a str>>,
+    parents: BTreeSet<String>,
+    fixed_frames: BTreeSet<String>,
     classes: BTreeSet<&'a str>,
 }
 
@@ -155,6 +157,9 @@ impl<'a> Graph<'a> {
         control: &Control,
     ) -> Result<Self, String> {
         let mut classes = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        let mut fixed_frames = BTreeSet::new();
+        let mut dependents = BTreeMap::<_, Vec<_>>::new();
         let mut by_name = BTreeMap::<_, BTreeSet<_>>::new();
         for entity in scene.entities.iter().filter(|e| !e.hidden) {
             names::charge(work, 1, control)?;
@@ -162,23 +167,89 @@ impl<'a> Graph<'a> {
                 continue;
             };
             classes.insert(class);
+            let mut parent_name = None;
+            if let Some(raw) = entity
+                .properties
+                .get("parentname")
+                .filter(|s| !s.is_empty())
+            {
+                names::charge(work, raw.len(), control)?;
+                let name = parent(raw)?.0.to_ascii_lowercase();
+                parents.insert(name.clone());
+                parent_name = Some(name);
+            }
             if let Some(name) = entity
                 .properties
                 .get("targetname")
                 .filter(|n| !n.is_empty())
             {
                 names::charge(work, name.len(), control)?;
+                if crate::map::resets_angles(class) || brush_models::two_way_door(entity)? {
+                    if let Some(parent) = parent_name {
+                        dependents
+                            .entry(parent)
+                            .or_default()
+                            .push(name.to_ascii_lowercase());
+                    } else {
+                        fixed_frames.insert(name.to_ascii_lowercase());
+                    }
+                }
                 by_name
                     .entry(name.to_ascii_lowercase())
                     .or_default()
                     .insert(class);
             }
         }
+        let mut pending = fixed_frames.iter().cloned().collect::<Vec<_>>();
+        while let Some(name) = pending.pop() {
+            control.checkpoint()?;
+            if let Some(children) = dependents.remove(&name) {
+                names::charge(work, children.len(), control)?;
+                for child in children {
+                    if fixed_frames.insert(child.clone()) {
+                        pending.push(child);
+                    }
+                }
+            }
+        }
         Ok(Self {
             definitions,
             classes,
+            parents,
+            fixed_frames,
             by_name,
         })
+    }
+
+    pub fn is_parent(&self, entity: &Entity) -> bool {
+        entity
+            .properties
+            .get("targetname")
+            .is_some_and(|name| self.parents.contains(&name.to_ascii_lowercase()))
+    }
+
+    pub fn parent_rotates(&self, raw: &str) -> Result<bool, String> {
+        let name = parent(raw)?.0.to_ascii_lowercase();
+        let Some(class) = self
+            .by_name
+            .get(&name)
+            .filter(|classes| classes.len() == 1)
+            .and_then(|classes| classes.first())
+            .copied()
+        else {
+            return Err(format!(
+                "Rotated child movement requires one parent named {name:?} in the same instance"
+            ));
+        };
+        if map_core::instance_parameters::runtime_brush_class(class).is_some()
+            && !crate::brush_model_pose::retains_angles(class)
+            && !crate::map::resets_angles(class)
+        {
+            return Err(format!(
+                "Rotated child movement requires a parent with a known orientation. Parent {name:?} is a {class}"
+            ));
+        }
+        Ok(!self.fixed_frames.contains(&name))
     }
 
     fn by_class(&self, value: &str) -> bool {

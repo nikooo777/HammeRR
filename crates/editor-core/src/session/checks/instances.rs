@@ -37,7 +37,20 @@ fn prepare(session: &Session) -> Result<PreparedInstances<'_>, compiler::Diagnos
         .transpose()
         .map_err(error)?;
     let mut report = compiler::Report::default();
-    let prepared = instances::resolve(vmf, source.as_ref(), &control, &mut report)?;
+    let prepared = if session.game_error.is_none() {
+        instances::resolve_for_checks(
+            vmf,
+            source.as_ref(),
+            instances::PreviewMaterials {
+                game: &session.game,
+                brush_texture_shadows: session.compile_options().brush_texture_shadows,
+            },
+            &control,
+            &mut report,
+        )?
+    } else {
+        instances::resolve(vmf, source.as_ref(), &control, &mut report)?
+    };
     if let Some(problem) = report
         .diagnostics
         .into_iter()

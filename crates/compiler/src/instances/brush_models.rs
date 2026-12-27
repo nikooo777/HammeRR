@@ -8,6 +8,7 @@ use source_formats::vmf::format_vec3;
 
 use super::*;
 use crate::asset_sources::BuildMaterialSources;
+use crate::brush_model_pose::{self, Pose};
 use crate::materials::{MaterialInfo, Materials, Requirements};
 use crate::water_analog::{self, WaterBox};
 
@@ -96,6 +97,17 @@ pub(crate) fn shape(entity: &Entity) -> Result<Option<Shape>, String> {
     Ok(Some(shape))
 }
 
+pub(super) fn initial_rotation(entity: &Entity, class: &str) -> Result<Option<DMat3>, String> {
+    if class == "func_areaportalwindow" {
+        brush_model_pose::initial_window_rotation(&entity.properties.0)
+    } else if crate::map::resets_angles(class) {
+        brush_model_pose::authored_angles(&entity.properties.0)?;
+        Ok(None)
+    } else {
+        brush_model_pose::initial_rotation(class, &entity.properties.0)
+    }
+}
+
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
     let classname = classname(entity).ok_or("Unsupported child brush-model class")?;
     if let Some(kind) = WaterBox::for_class(classname) {
@@ -153,8 +165,8 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
         }
         crate::brush_model_pose::require_unparented(&entity.properties.0)?;
     }
+    initial_rotation(entity, classname)?;
     if classname == "func_areaportalwindow" {
-        crate::brush_model_pose::initial_window_rotation(&entity.properties.0)?;
         let mut report = Report::default();
         crate::areas::windows::normalize(&mut entity.properties.0.clone(), entity.id, &mut report);
         if let Some(error) = report.diagnostics.into_iter().next() {
@@ -168,8 +180,6 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
                 ));
             }
         }
-    } else {
-        crate::brush_model_pose::initial_rotation(classname, &entity.properties.0)?;
     }
     if crate::brush_shadow_casters::request(entity)? {
         stationary_fields(entity)?;
@@ -358,6 +368,208 @@ impl ModelBounds {
     fn button_moves(self, direction: glam::Vec3, travel: f32) -> bool {
         (self.pivot + direction * travel - self.pivot).length() >= 1.0
     }
+
+    pub(super) fn check_rotation(self, rotation: DMat3) -> Result<(), String> {
+        Pose {
+            offset: self.pivot.as_dvec3(),
+            rotation: Some(rotation),
+        }
+        .raw_and_stored_bounds(self.local[0], self.local[1])?;
+        Ok(())
+    }
+}
+
+fn helper_rotation(transform: &map_core::edit::Transform) -> DMat3 {
+    let r = transform.rotation.map(|degree| degree.rem_euclid(360.0));
+    source_angle_basis(DVec3::new(r.y, r.z, r.x))
+}
+
+const DOOR_ONE_WAY: u32 = 16;
+const DOOR_ROLL: u32 = 64;
+const DOOR_PITCH: u32 = 128;
+
+fn spawnflags(entity: &Entity, class: &str) -> Result<u32, String> {
+    entity
+        .properties
+        .get("spawnflags")
+        .unwrap_or("0")
+        .trim()
+        .parse()
+        .map_err(|_| format!("Child {class} needs nonnegative integer spawnflags"))
+}
+
+pub(super) fn two_way_door(entity: &Entity) -> Result<bool, String> {
+    Ok(entity.classname() == Some("func_door_rotating")
+        && spawnflags(entity, "func_door_rotating")? & (DOOR_ONE_WAY | DOOR_ROLL | DOOR_PITCH) == 0)
+}
+
+pub(super) struct Placement {
+    pub native: bool,
+    turn_body: bool,
+    rotation: DMat3,
+    original: DVec3,
+    local_motion: bool,
+}
+
+impl Placement {
+    pub(super) fn new(
+        entity: &Entity,
+        class: &str,
+        graph: &runtime::Graph<'_>,
+        transforms: &[map_core::edit::Transform],
+        posed: bool,
+    ) -> Result<Self, String> {
+        let rotation = transforms.iter().map(helper_rotation).product::<DMat3>();
+        let rotated = !rotation.abs_diff_eq(DMat3::IDENTITY, AXIS_ROUNDOFF);
+        let parent = entity
+            .properties
+            .get("parentname")
+            .filter(|s| !s.is_empty());
+        let parented = parent.is_some();
+        let resets = crate::map::resets_angles(class);
+        let directional = matches!(class, "trigger_impact" | "trigger_wind");
+        let rotor = matches!(
+            class,
+            "func_door_rotating" | "func_rot_button" | "momentary_rot_button" | "func_rotating"
+        );
+        let mut local_motion = parented;
+        if let Some(name) = parent
+            && rotated
+        {
+            if directional {
+                return Err(format!(
+                    "Child {class} applies its local direction in world space. Use an unrotated placement or remove its parent"
+                ));
+            }
+            if resets
+                || rotor
+                || is_linear_mover(class)
+                || matches!(class, "func_door" | "func_button")
+            {
+                local_motion = graph.parent_rotates(name)?;
+            }
+        }
+        let axis_flags = if class == "func_rotating" {
+            4 | 8
+        } else {
+            DOOR_ROLL | DOOR_PITCH
+        };
+        let turns_axis = rotor
+            && oblique(rotation)
+            && (!rotation.z_axis.abs_diff_eq(DVec3::Z, AXIS_ROUNDOFF)
+                || spawnflags(entity, class)? & axis_flags != 0);
+        let native = (resets && local_motion)
+            || (brush_model_pose::retains_angles(class)
+                && (parented
+                    || graph.is_parent(entity)
+                    || directional
+                    || (posed && class != "func_brush")
+                    || turns_axis));
+        if rotated && resets && !native && graph.is_parent(entity) {
+            let authored =
+                source_angle_basis(brush_model_pose::authored_angles(&entity.properties.0)?);
+            if !(rotation * authored).abs_diff_eq(authored * rotation, AXIS_ROUNDOFF) {
+                return Err(format!(
+                    "Child {class} resets its angles before its children spawn. Use zero parent angles or a placement around the same axis"
+                ));
+            }
+        }
+        let original = if native {
+            brush_model_pose::authored_angles(&entity.properties.0)?
+        } else {
+            DVec3::ZERO
+        };
+        let two_way = two_way_door(entity)?;
+        if rotated
+            && two_way
+            && (!rotation.z_axis.abs_diff_eq(DVec3::Z, AXIS_ROUNDOFF)
+                || (!local_motion && (original.x != 0.0 || original.z != 0.0)))
+        {
+            return Err("A two-way child door requires an upright yaw placement and a preserved swing in both directions. Use One-way (spawnflags 16) for a fixed swing".into());
+        }
+        Ok(Self {
+            native,
+            // CS:S reverses the full destination angle of a two-way yaw door.
+            turn_body: two_way && !local_motion,
+            rotation,
+            original,
+            local_motion,
+        })
+    }
+
+    pub(super) fn body_transform(
+        &self,
+        entity: &Entity,
+        mut transform: map_core::edit::Transform,
+        orientation: &mut DMat3,
+    ) -> Result<(map_core::edit::Transform, DVec3), map_core::EditError> {
+        let pivot = origin(entity).map_err(map_core::EditError::Invalid)?;
+        let target = map_core::transform::transform_point(pivot, transform)?;
+        let native = crate::map::origins::native_position;
+        transform.pivot = native(pivot).map_err(map_core::EditError::Invalid)?;
+        transform.translation =
+            native(target).map_err(map_core::EditError::Invalid)? - transform.pivot;
+        if !self.turn_body {
+            *orientation = helper_rotation(&transform) * *orientation;
+            transform.rotation = DVec3::ZERO;
+        }
+        Ok((transform, target))
+    }
+
+    pub(super) fn resolved_rotation(
+        &self,
+        class: &str,
+        entity: &Entity,
+    ) -> Result<Option<DMat3>, String> {
+        if crate::map::resets_angles(class) {
+            return Ok((!self.rotation.abs_diff_eq(DMat3::IDENTITY, AXIS_ROUNDOFF))
+                .then_some(self.rotation));
+        }
+        brush_model_pose::initial_rotation(class, &entity.properties.0)
+    }
+
+    fn orient(&self, entity: &mut Entity, class: &str) -> Result<DVec3, String> {
+        if !self.native
+            || self.turn_body
+            || self.rotation.abs_diff_eq(DMat3::IDENTITY, AXIS_ROUNDOFF)
+        {
+            return Ok(self.original);
+        }
+        let angles = if self.rotation.z_axis.abs_diff_eq(DVec3::Z, AXIS_ROUNDOFF) {
+            let yaw = map_core::transform::angles_from_frame(self.rotation)
+                .map_err(|error| error.to_string())?
+                .y;
+            let mut angles = self.original;
+            angles.y = (angles.y + yaw) % 360.0;
+            if class == "trigger_wind" {
+                let direction = (self.original.y.trunc() + yaw).rem_euclid(360.0);
+                angles.y = [angles.y, angles.y - 360.0f64.copysign(angles.y)].into_iter()
+                    .find(|angle| f64::from(*angle as f32).trunc().rem_euclid(360.0) == direction)
+                    .ok_or("Child trigger_wind uses integer yaw. Use a placement that preserves the wind direction")?;
+            }
+            angles
+        } else {
+            if class == "trigger_wind" {
+                return Err(
+                    "Child trigger_wind requires an upright placement for horizontal wind".into(),
+                );
+            }
+            map_core::transform::angles_from_frame(
+                self.rotation * source_angle_basis(self.original),
+            )
+            .map_err(|error| error.to_string())?
+        };
+        entity.properties.remove("angle");
+        entity.properties.set("angles", format_vec3(angles));
+        Ok(angles)
+    }
+}
+
+fn oblique(rotation: DMat3) -> bool {
+    rotation
+        .to_cols_array()
+        .into_iter()
+        .any(|v| (v - v.round()).abs() > AXIS_ROUNDOFF)
 }
 
 fn preserve_slide(
@@ -424,34 +636,37 @@ fn rotate_direction(entity: &mut Entity, key: &str, rotation: DMat3) -> Result<(
 pub(super) fn transform_motion(
     entity: &mut Entity,
     class: &str,
-    transforms: &[map_core::edit::Transform],
+    placement: &Placement,
     bounds: Option<(ModelBounds, ModelBounds)>,
 ) -> Result<(), String> {
-    let mut rotation = DMat3::IDENTITY;
-    for transform in transforms {
-        let r = transform.rotation.map(|degree| degree.rem_euclid(360.0));
-        rotation *= source_angle_basis(DVec3::new(r.y, r.z, r.x));
-    }
-    let flags = entity
-        .properties
-        .get("spawnflags")
-        .unwrap_or("0")
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| format!("Child {class} needs nonnegative integer spawnflags"))?;
+    let rotation = placement.rotation;
+    let orientation = placement.orient(entity, class)?;
+    let flags = spawnflags(entity, class)?;
     match class {
         water_analog::WATER_ANALOG_CLASSNAME if entity.properties.get("movedir").is_some() => {
             return rotate_direction(entity, "movedir", rotation);
         }
         _ if is_linear_mover(class) || matches!(class, "func_door" | "func_button") => {
             let angles = vector(entity, "movedir")?;
+            if is_linear_mover(class)
+                && entity
+                    .properties
+                    .get("parentname")
+                    .is_some_and(|name| !name.is_empty())
+                && bounds.is_some_and(|(source, placed)| source.pivot != placed.pivot)
+            {
+                return Err(format!(
+                    "Parented child {class} constructs local travel endpoints from its world origin. Keep its pivot fixed or use an unparented mover"
+                ));
+            }
+            if placement.local_motion {
+                return rotate_direction(entity, "movedir", DMat3::IDENTITY);
+            }
             rotate_direction(entity, "movedir", rotation)?;
             if let Some((source, placed)) = bounds
                 && !(class == "func_button" && flags & 1 != 0)
-                && rotation
-                    .to_cols_array()
-                    .into_iter()
-                    .any(|v| (v - v.round()).abs() > AXIS_ROUNDOFF)
+                && (oblique(rotation)
+                    || (placement.native && !rotation.abs_diff_eq(DMat3::IDENTITY, AXIS_ROUNDOFF)))
             {
                 preserve_slide(entity, class, angles, source, placed)?;
             }
@@ -473,7 +688,7 @@ pub(super) fn transform_motion(
     if rotation.abs_diff_eq(DMat3::IDENTITY, AXIS_ROUNDOFF) {
         return Ok(());
     }
-    if matches!(class, "env_embers" | "trigger_impact" | "trigger_wind") {
+    if class == "env_embers" {
         return Err(format!(
             "Child {class} uses brush angles for direction. Use an unrotated placement"
         ));
@@ -489,8 +704,8 @@ pub(super) fn transform_motion(
     }
     let (x, y, reverse) = match class {
         "func_rotating" => (4, 8, None),
-        "func_door_rotating" | "func_rot_button" => (64, 128, None),
-        "momentary_rot_button" => (64, 128, Some("distance")),
+        "func_door_rotating" | "func_rot_button" => (DOOR_ROLL, DOOR_PITCH, None),
+        "momentary_rot_button" => (DOOR_ROLL, DOOR_PITCH, Some("distance")),
         "func_platrot" | "func_trackautochange" | "func_trackchange" => (64, 128, Some("rotation")),
         "func_tracktrain" | "func_tanktrain" if flags & 16 == 0 => {
             return Err(format!(
@@ -499,23 +714,38 @@ pub(super) fn transform_motion(
         }
         _ => return Ok(()),
     };
-    let axis = if flags & x != 0 {
-        rotation.x_axis
-    } else if flags & y != 0 {
-        rotation.y_axis
-    } else {
-        rotation.z_axis
+    if (placement.local_motion && placement.native) || placement.turn_body {
+        return Ok(());
+    }
+    let axes = |angles: DVec3| {
+        [
+            (source_angle_basis(angles).x_axis, x),
+            (source_angle_basis(DVec3::Y * angles.y).y_axis, y),
+            (DVec3::Z, 0),
+        ]
     };
+    let index = if flags & x != 0 {
+        0
+    } else if flags & y != 0 {
+        1
+    } else {
+        2
+    };
+    let axis = rotation * axes(placement.original)[index].0;
+    let mut placed = axes(orientation);
+    placed.swap(0, index);
     let mut mapped = flags & !(x | y);
-    let Some((unit, bit)) = [(DVec3::X, x), (DVec3::Y, y), (DVec3::Z, 0)]
-        .into_iter()
-        .find(|(unit, _)| axis.abs().abs_diff_eq(*unit, AXIS_ROUNDOFF))
-    else {
+    let Some((unit, bit)) = placed.into_iter().find(|(unit, _)| {
+        axis.abs_diff_eq(*unit, AXIS_ROUNDOFF) || axis.abs_diff_eq(-*unit, AXIS_ROUNDOFF)
+    }) else {
         return Err(format!(
-            "Child {class} rotation axis must stay parallel to X, Y or Z after placement"
+            "Child {class} cannot encode the placed rotation axis as native roll, pitch or yaw"
         ));
     };
     mapped |= bit;
+    if class == "func_door_rotating" && bit == 0 && index != 2 {
+        mapped |= DOOR_ONE_WAY;
+    }
     if axis.dot(unit) < 0.0 {
         if let Some(key) = reverse {
             if let Some(raw) = entity.properties.get(key) {
@@ -680,6 +910,7 @@ pub(super) fn lower_initial_pose(
             .map_err(|error| format!("Child brush model solid {}: {error}", solid.id))?;
     }
     entity.properties.set("origin", format_vec3(offset));
+    entity.properties.remove("angle");
     entity.properties.set("angles", "0 0 0");
     check_pose(entity, control).map(|_| ())
 }

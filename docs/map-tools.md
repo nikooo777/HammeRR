@@ -96,13 +96,18 @@ Check the initial state of each brush model.
    **Non-solid to Player** alone does not clear the spawn check.
 5. Check linear movers (`func_movelinear` and `momentary_door`) at their
    placed positions. Spawn flag 8 makes them nonsolid.
-6. Check breakables, buttons and rotators. Leave space for their motion.
+6. Check breakables, buttons, rotators, physics boxes and platforms.
+   Leave space for their motion. An unnamed `func_plat` starts at the bottom.
 
 On a door, **Non-solid to Player** overrides `ignoredebris`.
 Clear one setting. See [Doors and moving brushes](physics.md#doors-and-moving-brushes).
 
-A brush attached directly to a door moves with it. Give the parent
-door a unique name. Check each attachment and longer chain in CS:S.
+The check follows [parent chains](compile-and-play.md#brush-entities-and-pivots)
+to the initial position. Give each parent a unique name.
+
+> [!WARNING]
+> CS:S can remove a child such as `func_brush` when it recreates the parent
+> door at round start. Remove the link or use a child that also respawns.
 
 For joined terrain, the check uses collision triangles after the compiler
 aligns the grids. A face with player collision off can still affect its
@@ -119,7 +124,8 @@ Check the prop class and the starting position.
    pieces stay clear. A missing physics file stops this check.
 
 The override classes skip the model class restriction. The check covers
-unparented props with one physics body. It reports unsupported poses.
+props with one physics body. Dynamic props can follow a parent.
+Keep physics props unparented. Unsupported poses give a diagnostic.
 Check actual player placement, moving objects and ground support in CS:S.
 
 ### CS:S objectives

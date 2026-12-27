@@ -29,7 +29,25 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, solid walls, brushes, conveyors, breakables, doors, buttons, linear movers, rotators, LOD-snapped terrain and static, dynamic and physics props. Player clips affect movement only. Allows 0.01 units of surface contact. Includes direct brush children of doors. Other runtime entities, other parents, removed triangles, ground support and later motion are outside this check.";
+pub(super) const SCOPE: &str = "Checks 32 × 32 × 72 standing hulls at visible, unparented team spawns, including resolved instances. Covers world and detail brushes, solid walls, brushes, conveyors, breakables, doors, buttons, linear movers, rotators, platforms, track switches, physics boxes, LOD-snapped terrain and static, dynamic and physics props. Brushes and dynamic props follow up to 16 uniquely named parents. Player clips affect movement only. Allows 0.01 units of surface contact. Other classes, attachments, runtime paths, parented physics objects, removed triangles, ground support and later motion are outside this check.";
+
+pub(super) struct Geometry<'a> {
+    pub game: &'a GameFs,
+    pub materials: Materials<'a>,
+    pub brushes: BrushCollisionScene<'a>,
+    pub colliders: Vec<super::props::Collider>,
+}
+
+impl<'a> Geometry<'a> {
+    pub fn new(scene: &'a Scene<'_>, game: &'a GameFs) -> Self {
+        Self {
+            game,
+            materials: Materials::for_geometry(game),
+            brushes: BrushCollisionScene::new(scene.vmf()),
+            colliders: Vec::new(),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Blockers {
@@ -84,12 +102,7 @@ fn ambiguous(id: u32, counts: &BTreeMap<u32, usize>) -> bool {
     id == 0 || counts.get(&id) != Some(&1)
 }
 
-pub(super) fn check(
-    scene: &Scene<'_>,
-    game: Option<&GameFs>,
-    colliders: &[super::props::Collider],
-    report: &mut Report,
-) {
+pub(super) fn check(scene: &Scene<'_>, geometry: Option<Geometry<'_>>, report: &mut Report) {
     let vmf = scene.vmf();
     let counts = scene.counts;
     let mut spawns = Vec::new();
@@ -126,10 +139,7 @@ pub(super) fn check(
         }
         if entity.properties.get_all("classname").count() != 1
             || !entity.solids.is_empty()
-            || entity
-                .properties
-                .get_all("parentname")
-                .any(|name| !name.trim().is_empty())
+            || !matches!(map_core::fog::fixed_parent_binding(entity), Ok(None))
         {
             report.add(
                 Severity::Warning,
@@ -180,8 +190,17 @@ pub(super) fn check(
     if spawns.is_empty() {
         return;
     }
+    let colliders = geometry
+        .as_ref()
+        .map_or(&[][..], |g| g.colliders.as_slice());
     check_boxes(&mut spawns, colliders, report);
-    let Some(game) = game else {
+    let Some(Geometry {
+        game,
+        mut materials,
+        mut brushes,
+        ..
+    }) = geometry
+    else {
         report.add(
             Severity::Warning,
             "spawn_clearance_unchecked",
@@ -191,7 +210,6 @@ pub(super) fn check(
         );
         return;
     };
-    let mut materials = Materials::for_geometry(game);
     if let Err(error) = terrain::check(scene, game, &mut spawns) {
         report.add(
             Severity::Warning,
@@ -216,7 +234,6 @@ pub(super) fn check(
             report,
         );
     }
-    let mut brushes = BrushCollisionScene::new(vmf);
     for entity in vmf
         .entities
         .iter()
@@ -413,6 +430,22 @@ fn inspect_brush(
                 geometry.mins = geometry.mins.min(*point);
                 geometry.maxs = geometry.maxs.max(*point);
             }
+        }
+        if !geometry.mins.is_finite()
+            || !geometry.maxs.is_finite()
+            || geometry.mins.abs().max(geometry.maxs.abs()).max_element() > SOURCE_COORDINATE_LIMIT
+        {
+            report.add(
+                Severity::Warning,
+                "spawn_clearance_unchecked",
+                &location,
+                format!(
+                    "The initial position of brush {} exceeds Source coordinate limits.",
+                    location.path
+                ),
+                None,
+            );
+            return;
         }
     }
     if !spawns

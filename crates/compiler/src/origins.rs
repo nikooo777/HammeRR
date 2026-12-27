@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use map_core::instance_order::OriginCustody;
 use source_formats::bsp::surf;
 use source_formats::vmf::{Entity, Solid};
 
@@ -8,6 +9,29 @@ use super::*;
 pub(crate) struct OriginPlan {
     pub position: Option<DVec3>,
     pub volumes: BTreeSet<u32>,
+}
+
+pub(super) struct SavedOrigins(HashMap<u32, OriginCustody>);
+
+impl SavedOrigins {
+    pub(super) fn read(vmf: &Vmf) -> Result<Self, String> {
+        Ok(Self(
+            map_core::instance_order::read(vmf)?
+                .into_iter()
+                .flat_map(|ordering| ordering.origin_custody)
+                .map(|custody| (custody.entity, custody))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn apply(&self, entity: &Entity, plan: &mut OriginPlan) -> Result<(), String> {
+        if let Some(custody) = self.0.get(&entity.id) {
+            let pivot = crate::instances::validate_origin_custody(entity, plan, custody)
+                .map_err(|error| format!("Brush model entity {}: {error}", entity.id))?;
+            plan.position = Some(native_position(pivot)?);
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn native_position(point: DVec3) -> Result<DVec3, String> {

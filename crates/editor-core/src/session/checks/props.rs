@@ -13,7 +13,7 @@ use source_formats::mdl::{self, ModelHeader};
 use source_formats::model::{CollisionContents, ConvexHull};
 use source_formats::vmf::Entity;
 
-use super::spawns::PLAYER_BLOCKING_CONTENTS;
+use super::spawns::{Geometry, PLAYER_BLOCKING_CONTENTS};
 
 mod data;
 
@@ -49,7 +49,6 @@ pub(super) struct Checks {
     static_count: usize,
     bytes: usize,
     count: usize,
-    pub colliders: Vec<Collider>,
 }
 
 fn read(game: &GameFs, path: &str, limit: usize, bytes: &mut usize) -> Result<Vec<u8>, String> {
@@ -133,7 +132,7 @@ fn collision(
 impl Checks {
     pub(super) fn inspect(
         &mut self,
-        game: &GameFs,
+        geometry: &mut Geometry<'_>,
         entity: &Entity,
         location: &Location,
         poses: &[StaticPropPose],
@@ -156,7 +155,7 @@ impl Checks {
             }
             return;
         }
-        if let Err(reason) = self.check(game, entity, location, poses, usage, &class) {
+        if let Err(reason) = self.check(geometry, entity, location, poses, usage, &class) {
             report.add(
                 Severity::Warning,
                 code,
@@ -172,13 +171,14 @@ impl Checks {
 
     fn check(
         &mut self,
-        game: &GameFs,
+        geometry: &mut Geometry<'_>,
         entity: &Entity,
         location: &Location,
         poses: &[StaticPropPose],
         usage: ModelUse,
         class: &str,
     ) -> Result<(), String> {
+        let game = geometry.game;
         let path = static_props::model_path(entity)?;
         if usage == ModelUse::Static {
             self.static_count += 1;
@@ -225,7 +225,10 @@ impl Checks {
                     .validate(game, usage, data, &mut self.bytes)
                     .map_err(|e| format!("{path}: {e}"))?;
             }
-            let Some(prop) = compiler::map::initial_prop_collision_pose(entity)? else {
+            let Some(prop) = geometry
+                .brushes
+                .prop_pose(&mut geometry.materials, entity)?
+            else {
                 return Ok(());
             };
             if prop.check_followers
@@ -272,7 +275,13 @@ impl Checks {
         };
         let center = pose.transform_point3((min + max) * 0.5);
         let half = pose.matrix3.abs() * ((max - min) * 0.5);
-        self.colliders.push(Collider {
+        if !(center - half).is_finite()
+            || !(center + half).is_finite()
+            || (center.abs() + half).max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT
+        {
+            return Err("Prop collision exceeds Source coordinate limits".into());
+        }
+        geometry.colliders.push(Collider {
             path: format!(
                 "{class} {}",
                 if location.object == Some(map_core::ObjectId::Entity(entity.id)) {

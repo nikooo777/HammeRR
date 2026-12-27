@@ -6,12 +6,13 @@ use source_formats::vmf::{Entity, Side};
 use source_formats::vmt::material_path;
 
 use super::super::portable_maps::Collection;
-use super::{Session, instances::Scene, props};
+use super::{Session, instances::Scene, props, spawns};
 
 pub(super) struct Checks<'a> {
     session: &'a Session,
     collection: Collection<'a>,
     props: props::Checks,
+    geometry: spawns::Geometry<'a>,
     models: BTreeSet<String>,
     materials: BTreeSet<String>,
     material_errors: BTreeMap<String, Option<String>>,
@@ -20,6 +21,7 @@ pub(super) struct Checks<'a> {
 impl<'a> Checks<'a> {
     pub fn new(
         session: &'a Session,
+        scene: &'a Scene<'_>,
         materials: BTreeSet<String>,
         models: BTreeSet<String>,
         report: &mut Report,
@@ -30,6 +32,7 @@ impl<'a> Checks<'a> {
             session,
             collection,
             props: props::Checks::default(),
+            geometry: spawns::Geometry::new(scene, &session.game),
             models,
             materials,
             material_errors: BTreeMap::new(),
@@ -102,7 +105,7 @@ impl<'a> Checks<'a> {
         );
         if !missing_model && !entity.hidden {
             self.props
-                .inspect(&self.session.game, entity, location, poses, result);
+                .inspect(&mut self.geometry, entity, location, poses, result);
         }
     }
 
@@ -140,8 +143,8 @@ impl<'a> Checks<'a> {
         }
     }
 
-    pub fn finish(self, report: &mut Report) -> Vec<props::Collider> {
+    pub fn finish(self, report: &mut Report) -> spawns::Geometry<'a> {
         self.collection.finish_checks(report);
-        self.props.colliders
+        self.geometry
     }
 }

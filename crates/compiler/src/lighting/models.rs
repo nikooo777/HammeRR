@@ -3,7 +3,7 @@ use std::ops::Range;
 use glam::DVec3;
 use source_formats::bsp::Model;
 
-use crate::brush_model_pose::{MAX_INITIAL_POSE_BYTES, Pose, initial_offset, initial_rotation};
+use crate::brush_model_pose::{ModelPoses, Pose};
 use crate::map::Map;
 use crate::{Diagnostic, Report};
 
@@ -24,6 +24,7 @@ pub(super) fn admit_initial_poses(
     if scopes.len() != receivers.len() {
         return Err("Initial lighting pose scopes do not match receivers".into());
     }
+    let mut poses = ModelPoses::for_map(map, &mut |work| budget.consume(work))?;
     for (scope, &receiver) in scopes.iter_mut().zip(receivers) {
         budget.consume(1)?;
         if scope.entity == 0 {
@@ -36,42 +37,16 @@ pub(super) fn admit_initial_poses(
         if !receiver && !reflected_source {
             continue;
         }
-        for (key, value) in &entity.properties {
-            budget.consume(key.len().max(1))?;
-            budget.consume(value.len().min(MAX_INITIAL_POSE_BYTES))?;
-        }
-        let rotation = initial_rotation(&entity.classname, &entity.properties);
-        let checked = match rotation {
-            Ok(Some(rotation)) => match initial_offset(&entity.properties) {
-                Ok(offset) => {
-                    let pose = Pose {
-                        offset,
-                        rotation: Some(rotation),
-                    };
-                    let mut bounds = (DVec3::MAX, DVec3::MIN);
-                    for &index in &entity.brushes {
-                        budget.consume(1)?;
-                        let brush = &map.brushes[index];
-                        bounds = (bounds.0.min(brush.mins), bounds.1.max(brush.maxs));
-                    }
-                    budget.consume(16)?;
-                    pose.raw_and_stored_bounds(bounds.0, bounds.1).map(|_| pose)
-                }
-                Err(error) => Err(error),
-            },
-            Ok(None) => Ok(scope.pose),
-            Err(error) => Err(error),
-        };
-        match checked {
+        match poses.pose(scope.entity, &mut |work| budget.consume(work)) {
             Ok(pose) => {
                 scope.pose = pose;
                 scope.reflected_source = reflected_source;
             }
             Err(error) => report.diagnostics.push(Diagnostic::error(
-                    format!("Unsupported authored initial brush-model lighting pose: {error}; use one bounded angles triple on an unparented func_brush, zero angles, or Fullbright"),
-                    Some(format!("entity:{}", entity.id)),
-                    Some(scope.pose.offset),
-                )),
+                format!("Unsupported authored initial brush-model lighting pose: {error}"),
+                Some(format!("entity:{}", entity.id)),
+                Some(scope.pose.offset),
+            )),
         }
     }
     Ok(())

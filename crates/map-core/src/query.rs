@@ -457,6 +457,19 @@ pub(crate) fn vertical_angle(angle: f64) -> Option<f64> {
     }
 }
 
+pub fn legacy_point_angles(value: &str, pitch: f64) -> Result<DVec3, String> {
+    let angle = value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or("angle must be a finite number")?;
+    Ok(match vertical_angle(angle) {
+        Some(pitch) => DVec3::new(pitch, 0.0, 0.0),
+        None => DVec3::new(pitch, angle, 0.0),
+    })
+}
+
 pub fn checked_point_entity_angles(entity: &Entity) -> Result<DVec3, String> {
     let raw = entity.properties.unique("angles")?;
     let angles = if entity.classname().is_some_and(crate::light::is_dynamic) {
@@ -476,16 +489,7 @@ pub fn checked_point_entity_angles(entity: &Entity) -> Result<DVec3, String> {
     if let Some(value) = entity.properties.unique("angle")?
         && raw.is_none()
     {
-        let angle = value
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or("angle must be a finite number")?;
-        return Ok(match vertical_angle(angle) {
-            Some(pitch) => DVec3::new(pitch, 0.0, 0.0),
-            None => DVec3::new(angles.x, angle, 0.0),
-        });
+        return legacy_point_angles(value, angles.x);
     }
     Ok(angles)
 }

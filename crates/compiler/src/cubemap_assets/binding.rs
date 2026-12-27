@@ -8,11 +8,9 @@ use source_formats::vmf::{Entity, Vmf};
 use super::material::{Graph, ensure_default_unmounted, material_name, sample_texture};
 use super::*;
 use crate::asset_sources::BuildMaterialSources;
-use crate::brush_model_pose::{Pose, initial_offset, initial_rotation};
+use crate::brush_model_pose::ModelPoses;
 use crate::map::Map;
 use crate::{Control, Diagnostic, Report};
-
-const POSE_PROPERTY_SCANS: usize = 3;
 
 pub(crate) fn manual_side_ids(entity: &Entity) -> impl Iterator<Item = Result<u32, String>> + '_ {
     entity
@@ -376,8 +374,10 @@ pub(crate) fn prepare<'a>(
     let mut assignments = Vec::new();
     let mut replacements = BTreeMap::new();
     let mut alias_materials = BTreeMap::new();
-    let mut model_poses: BTreeMap<usize, Pose> = BTreeMap::new();
     let mut pose_work = 0;
+    let mut charge = |n| consume_pose_work(control, &mut pose_work, n);
+    let mut model_poses = ModelPoses::for_map(map, &mut charge)?;
+    let mut pending = Vec::new();
     for side in sides.values() {
         control.checkpoint()?;
         let center = side.local_center + map.entities[side.entity].origin.unwrap_or(DVec3::ZERO);
@@ -401,23 +401,13 @@ pub(crate) fn prepare<'a>(
             let (center, normal) = if side.entity == 0 {
                 (center, normal)
             } else {
-                let pose = if let Some(pose) = model_poses.get(&side.entity) {
-                    *pose
-                } else {
-                    let pose = checked_pose(map, side.entity, control, &mut pose_work)
+                let pose = model_poses.pose(side.entity,&mut charge)
                         .map_err(|error| format!(
                             "entity:{}: side:{}: Unsupported initial pose for automatic cubemap assignment: {error}",
                             map.entities[side.entity].id, side.id,
                         ))?;
-                    model_poses.insert(side.entity, pose);
-                    pose
-                };
-                if pose.rotation.is_some() {
-                    consume_pose_work(control, &mut pose_work, 2)?;
-                    (pose.point(side.local_center), pose.normal(normal))
-                } else {
-                    (center, normal)
-                }
+                charge(2)?;
+                (pose.point(side.local_center), pose.normal(normal))
             };
             if !center.is_finite() || !normal.is_finite() {
                 return Err(format!(
@@ -438,6 +428,10 @@ pub(crate) fn prepare<'a>(
         if alias == material {
             continue;
         }
+        pending.push((side, material_index, alias, sample));
+    }
+    for (side, material_index, alias, sample) in pending {
+        control.checkpoint()?;
         let texinfo = alias_texinfo(
             map,
             side.texinfo,
@@ -543,40 +537,6 @@ fn consume_pose_work(control: &Control, work: &mut usize, amount: usize) -> Resu
         return Err("Cubemap initial-pose work budget exceeded".into());
     }
     Ok(())
-}
-
-fn checked_pose(
-    map: &Map<'_>,
-    entity: usize,
-    control: &Control,
-    work: &mut usize,
-) -> Result<Pose, String> {
-    let source = &map.entities[entity];
-    for (key, value) in &source.properties {
-        let amount = key
-            .len()
-            .max(1)
-            .checked_add(value.len())
-            .and_then(|amount| amount.checked_mul(POSE_PROPERTY_SCANS))
-            .ok_or("Cubemap initial-pose work count overflow")?;
-        consume_pose_work(control, work, amount)?;
-    }
-    let rotation = initial_rotation(&source.classname, &source.properties)?;
-    let pose = Pose {
-        offset: if rotation.is_some() {
-            initial_offset(&source.properties)?
-        } else {
-            source.origin.unwrap_or(DVec3::ZERO)
-        },
-        rotation,
-    };
-    if rotation.is_some() {
-        consume_pose_work(control, work, source.brushes.len())?;
-        let bounds = map.model_bounds(entity);
-        consume_pose_work(control, work, 16)?;
-        pose.raw_and_stored_bounds(bounds.0, bounds.1)?;
-    }
-    Ok(pose)
 }
 
 fn nearest(center: DVec3, normal: DVec3, samples: &[CubemapSampleAsset]) -> usize {

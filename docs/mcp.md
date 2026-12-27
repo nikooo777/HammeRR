@@ -427,6 +427,9 @@ At most 64 details are returned; `preview_issues_omitted` counts the rest.
 ## Check the map
 
 Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
+Spawn checks follow supported parent chains through saved instances. A
+`round_parent` warning identifies a child that CS:S can remove at round start.
+Check its `parentname` before you compile.
 `spawn_origin` flags a missing, invalid or all-zero position.
 `spawn_overlap` identifies spawns that share standing space.
 `spawn_movement` identifies player clips that can trap a player.

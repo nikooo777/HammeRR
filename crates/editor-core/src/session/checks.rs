@@ -70,6 +70,7 @@ pub struct MapReport {
     particle_generation: u64,
     map_version: Option<String>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
+    instance_texture_shadows: Option<bool>,
     /// If the links were checked although not all instances could be read.
     shown_instances: Option<u64>,
     source_path: Option<std::path::PathBuf>,
@@ -136,6 +137,9 @@ impl Session {
                     .instance_dependencies
                     .as_ref()
                     .is_some_and(|guard| guard.verify_metadata().is_err())
+                || report
+                    .instance_texture_shadows
+                    .is_some_and(|enabled| enabled != self.compile_options().brush_texture_shadows)
                 || report
                     .shown_instances
                     .is_some_and(|serial| serial != self.instances_serial_now())
@@ -215,6 +219,24 @@ impl Session {
             *face_counts.entry(side.id).or_default() += 1;
         }
         let scene = instances::Scene::new(self, &counts, &mut result);
+        compiler::map::round_parent_warnings(scene.vmf(), |entity, message| {
+            let mut location = scene
+                .child_entity(entity)
+                .unwrap_or_else(|| checks::Location {
+                    object: Some(ObjectId::Entity(entity.id)),
+                    path: format!("entity:{}", entity.id),
+                    position: entity.origin(),
+                    ..Default::default()
+                });
+            location.property = Some("parentname".into());
+            result.add(
+                checks::Severity::Warning,
+                "round_parent",
+                &location,
+                message,
+                None,
+            );
+        });
         let shows_instances = !scene.complete() && !scene.is_too_large;
         let shown_instances = shows_instances.then(|| {
             self.map_now();
@@ -294,7 +316,7 @@ impl Session {
             }
         }
         let mut assets =
-            asset_checks.then(|| assets::Checks::new(self, materials, models, &mut result));
+            asset_checks.then(|| assets::Checks::new(self, &scene, materials, models, &mut result));
         let mut objectives = objectives::Objectives::default();
         let entity_location = |index: usize| {
             let entity = &vmf.entities[index];
@@ -515,12 +537,10 @@ impl Session {
                 }
             }
         }
-        let colliders = if let Some(mut assets) = assets {
+        let geometry = assets.map(|mut assets| {
             assets.children(&scene, &mut result);
             assets.finish(&mut result)
-        } else {
-            Vec::new()
-        };
+        });
         for issue in render::scene::terrain_issues(vmf) {
             if result.issues.iter().any(|existing| {
                 existing.location.face == Some(issue.face)
@@ -556,14 +576,11 @@ impl Session {
         }
         if scene.complete() {
             check_source_counts(scene.vmf(), &mut result);
-            spawns::check(
-                &scene,
-                asset_checks.then_some(&self.game),
-                &colliders,
-                &mut result,
-            );
+            spawns::check(&scene, geometry, &mut result);
         }
         let instance_dependencies = scene.dependencies(&mut result);
+        let instance_texture_shadows = (scene.required && self.game_error.is_none())
+            .then(|| self.compile_options().brush_texture_shadows);
         result.issues.sort_by_key(|issue| issue.severity);
         self.checks.serial += 1;
         let token = self.checks.serial;
@@ -585,6 +602,7 @@ impl Session {
                 .get("mapversion")
                 .map(str::to_owned),
             instance_dependencies,
+            instance_texture_shadows,
             shown_instances,
             source_path: self.path.clone(),
             elapsed_ms: start.elapsed().as_millis(),

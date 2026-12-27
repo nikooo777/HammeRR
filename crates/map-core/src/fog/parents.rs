@@ -63,20 +63,50 @@ pub fn requires_parent_context(entity: &Entity) -> Result<bool, String> {
 }
 
 pub fn fixed_parent_binding(entity: &Entity) -> Result<Option<&str>, String> {
-    if entity.properties.iter().any(|(key, _)| {
-        key.split_once('#').is_some_and(|(base, _)| {
-            base.eq_ignore_ascii_case("parentname") || base.eq_ignore_ascii_case("parentattachment")
-        })
-    }) {
-        return Err("Fixed parent bindings require unsuffixed parent properties".into());
+    fixed_parent_fields(&entity.properties.0)
+}
+
+pub fn fixed_parent_fields(fields: &[(String, String)]) -> Result<Option<&str>, String> {
+    let mut parent = None;
+    let mut attachment = None;
+    for (key, value) in fields {
+        let base = key
+            .split_once('#')
+            .map_or(key.as_str(), |(base, _)| base)
+            .trim_end_matches(' ');
+        let slot = if base.eq_ignore_ascii_case("parentname") {
+            &mut parent
+        } else if base.eq_ignore_ascii_case("parentattachment") {
+            &mut attachment
+        } else {
+            continue;
+        };
+        if key != base || slot.replace(value.as_str()).is_some() {
+            return Err(format!(
+                "Fixed parent bindings require one unaliased {base}"
+            ));
+        }
     }
-    if property(entity, "parentattachment")?.is_some_and(|value| !value.is_empty() && value != "0")
-    {
+    if attachment.is_some_and(|value| !matches!(value.trim(), "" | "0")) {
         return Err(
             "Fixed parent bindings do not support separate parentattachment metadata".into(),
         );
     }
-    Ok(identifier(entity, "parentname")?.filter(|name| !name.is_empty()))
+    if let Some(name) = parent {
+        validate_identifier(name, "parentname")?;
+    }
+    Ok(parent.filter(|name| !name.is_empty()))
+}
+
+pub fn validate_parent_target(name: &str, key: &str) -> Result<(), String> {
+    validate_identifier(name, key)?;
+    if name.contains(',') {
+        return Err(format!("{key} does not support model attachments"));
+    }
+    if name.is_empty() || name.contains(['*', '?', '!']) {
+        return Err(format!("{key} requires one exact authored targetname"));
+    }
+    Ok(())
 }
 
 fn validate_pose_properties(entity: &Entity) -> Result<(), String> {
@@ -172,7 +202,10 @@ impl<'a> ParentContext<'a> {
                 let (base, candidate) = key
                     .split_once('#')
                     .map_or((key, target), |(base, _)| (base, Target::Ambiguous));
-                if !base.eq_ignore_ascii_case("targetname") {
+                if !base
+                    .trim_end_matches(' ')
+                    .eq_ignore_ascii_case("targetname")
+                {
                     continue;
                 }
                 count += 1;
@@ -183,7 +216,14 @@ impl<'a> ParentContext<'a> {
                     .checked_add(name.len())
                     .filter(|bytes| *bytes <= MAX_TOTAL_NAME_BYTES)
                     .ok_or("Fixed parent name storage exceeds 16 MiB")?;
-                names.push((name, candidate));
+                names.push((
+                    name,
+                    if base.ends_with(' ') {
+                        Target::Ambiguous
+                    } else {
+                        candidate
+                    },
+                ));
             }
         }
         Ok(Self { names, ids })
@@ -317,13 +357,7 @@ impl<'a> ParentContext<'a> {
         key: &str,
         remaining: &mut usize,
     ) -> Result<&'a Entity, String> {
-        validate_identifier(name, key)?;
-        if name.contains(',') {
-            return Err(format!("{key} does not support model attachments"));
-        }
-        if name.is_empty() || name.contains(['*', '?', '!']) {
-            return Err(format!("{key} requires one exact authored targetname"));
-        }
+        validate_parent_target(name, key)?;
         let mut matched = None;
         for &(stored, candidate) in &self.names {
             if crate::connections::bounded_event_name_matches(stored, name, remaining)?

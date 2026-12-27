@@ -65,11 +65,13 @@ impl RegionSummary {
             .copied()
             .zip(self.scope.shell())
             .collect::<BTreeMap<_, _>>();
-        let mut poses = BTreeMap::new();
+        let mut poses =
+            crate::brush_model_pose::ModelPoses::for_map(map, &mut |_| control.checkpoint())?;
         for brush in &map.brushes {
             control.checkpoint()?;
             if brush.contents & crate::water::LIQUID_CONTENTS != 0 && !brush.liquid_pool() {
-                let (low, high) = crate::water_analog::brush_bounds(map, brush, &mut poses)?;
+                let (low, high) =
+                    crate::water_analog::brush_bounds(map, brush, &mut poses, control)?;
                 if !self.scope.covers(low, high) {
                     return Err(format!(
                         "Include the entire detail or brush-model liquid on solid:{} in the region",

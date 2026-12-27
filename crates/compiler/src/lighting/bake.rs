@@ -1101,6 +1101,7 @@ pub(crate) struct Settings<'a> {
     pub options: crate::Options,
     pub model_entities: &'a [usize],
     pub prop_sources: &'a [usize],
+    pub packed_props: Option<&'a mut crate::static_prop_assets::StaticPropAssetPlan>,
     pub prop_material_sources: Option<super::asset_tracking::SourceReads>,
     pub prop_asset_sources: Option<&'a crate::asset_sources::BuildMaterialSources>,
     pub brush_material_sources: Option<&'a crate::asset_sources::BuildMaterialSources>,
@@ -1434,6 +1435,7 @@ fn bake_inner(
             super::prop_vertices::Settings {
                 vmf: settings.vmf,
                 prop_sources: settings.prop_sources,
+                packed: settings.packed_props.is_some(),
                 fs: settings.fs,
                 reflect_static_props: options.reflect_static_props,
                 prop_shadows: &prop_shadows,
@@ -1621,8 +1623,22 @@ fn bake_inner(
     if !report.has_errors()
         && let Some(prepared) = prop_vertices
     {
-        let (plan, prop_stats) =
-            super::prop_vertices::finish(prepared, bsp, dual, settings.fs, control, budget)?;
+        let (plan, prop_stats) = super::prop_vertices::finish(
+            prepared,
+            bsp,
+            dual,
+            settings.fs,
+            settings.packed_props,
+            control,
+            budget,
+        )?;
+        let pairs = plan.manifest().pairs().count();
+        if pairs != 0 {
+            report.diagnostics.push(Diagnostic::info(
+                format!("Independent LDR/HDR prop lightmaps added {pairs} native render record(s). Each placement keeps one collision owner."),
+                None, None,
+            ));
+        }
         report.diagnostics.push(Diagnostic::info(format!(
             "Baked static-prop vertex colors for {} props, {} models, {} hardware sections and {} vertices in {} channel(s)",
             prop_stats.props, prop_stats.models, prop_stats.meshes, prop_stats.vertices,

@@ -39,10 +39,11 @@ impl StaticPropAssetSourceSnapshot {
 #[derive(Debug)]
 pub struct StaticPropAssetPlan {
     pub(super) roots: Roots,
-    entries: Vec<PakEntry>,
+    pub(super) entries: Vec<PakEntry>,
+    pub(super) pairs: Vec<super::placement::LightmapPair>,
     sources: Vec<StaticPropAssetSourceSnapshot>,
     guard: AssetSourceGuard,
-    combined_pak_bytes: usize,
+    pub(super) combined_pak_bytes: usize,
     pub(super) limits: PakLimits,
 }
 
@@ -73,6 +74,12 @@ impl StaticPropAssetPlan {
 
     pub fn combined_pak_bytes(&self) -> usize {
         self.combined_pak_bytes
+    }
+
+    pub(crate) fn generated_paths(&self) -> impl Iterator<Item = &str> {
+        self.entries[self.sources.len()..]
+            .iter()
+            .map(|e| e.name.as_str())
     }
 
     pub fn verify_source_metadata(&self) -> io::Result<()> {
@@ -224,6 +231,7 @@ pub fn collect_static_prop_asset_plan(
     }
     let mut plan = StaticPropAssetPlan {
         roots,
+        pairs: Vec::new(),
         entries,
         sources: snapshots,
         guard,

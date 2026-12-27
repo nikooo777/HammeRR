@@ -117,24 +117,33 @@ spaced vertices. Each requested placement gets its own lightmap and full mip cha
 1. Select the `prop_static`. In **Inspector**, set **Bake lightmap** to **On**.
 2. Set **Lightmap width** and **Lightmap height**. Choose a power of two from
    4 through 512 for each dimension, such as 64 × 32.
-3. In **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR** and
-   enable **Bake static-prop vertex lighting**.
-4. Compile. Open **Build → Inspect compiled map → Baked prop vertices…** and
-   choose a **VHV + PPL** row. Check the dimensions, mip count and packed path.
-   **VHV only** marks props with vertex lighting alone.
-5. Choose **Run map** to see the lightmap in CS:S. The editor previews the
-   baked vertex colors (VHV) only.
+3. In **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR**.
+   Enable **Bake static-prop vertex lighting**.
+4. For different LDR and HDR images, enable **Pack static prop assets**.
+   All static props in the build must support [packing](#pack-static-prop-assets).
+5. Compile. Open **Build → Inspect compiled map → Baked prop vertices…**.
+   Check the image size, mip count and packed path for each lightmap.
+6. Choose **Run map** to see the lightmaps in CS:S. The editor previews
+   vertex colors (VHV) only.
 
-Use a model with one level of detail and plain opaque `VertexLitGeneric`
-materials. Its UVs must lie between 0 and 1 without overlap or texture
-transforms. Use static lights only. Switchable lights and patterns stop a
-build that requests prop lightmaps.
+Use static lights and an opaque, single-sided `VertexLitGeneric` model with
+one level of detail. Use nonoverlapping UVs in [0, 1] without texture transforms.
+Switchable lights, patterns or a lightmap component above `2^2.2` (about 4.59
+in linear RGB) stop the build.
 
-CS:S uses one PPL per prop across LDR and HDR. A dual-channel build keeps
-separate VHV files and requires identical encoded lightmap images. Different
-images or any lightmap component above `2^2.2` (about 4.59 in linear RGB) stop the build.
-Choose **Direct LDR** for a single lighting channel, or set **Bake lightmap**
-to **Off** to keep independent vertex lighting.
+### Different LDR and HDR images
+
+CS:S reads one lightmap per compiled prop. For LDR alone or identical encoded
+images, HammeRR writes one record. For different images, it packs two skins
+in the same BSP. The game draws the skin for the active lighting mode.
+The placement has one collision owner and contributes to baked lighting once.
+
+- Use one body part, one variant, one skin and one material with a single
+  base texture. Use skin 0. Disable fading and DX level restrictions.
+- Each pair needs one extra compiled prop record. Repeated placements share
+  the generated model. Each placement must touch 1 to 128 leaves.
+- Allow up to 1,024 baked records. For paired builds, the sum of BSP leaves
+  and all compiled static prop records must be at most 4,096.
 
 ## Reflect light from static props
 

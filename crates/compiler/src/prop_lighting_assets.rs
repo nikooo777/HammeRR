@@ -72,6 +72,8 @@ impl From<vhv::MeshLayout> for MeshLayout {
 #[serde(deny_unknown_fields)]
 pub struct Receiver {
     pub ordinal: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_ordinal: Option<u32>,
     pub model: String,
     pub checksum: u32,
     #[serde(deserialize_with = "bounded_vec::<_, _, MAX_MESHES>")]
@@ -128,6 +130,23 @@ pub struct PropLightingManifest {
     pub sources: Vec<SourceAsset>,
     #[serde(deserialize_with = "bounded_vec::<_, _, MAX_MISSING>")]
     pub missing_sources: Vec<String>,
+}
+
+impl PropLightingManifest {
+    pub fn receiver(&self, ordinal: u32) -> Option<&Receiver> {
+        let index = self
+            .receivers
+            .binary_search_by_key(&ordinal, |r| r.ordinal)
+            .ok()?;
+        Some(&self.receivers[index])
+    }
+
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (u32, u32, &str)> {
+        self.receivers.iter().filter_map(|r| {
+            let other = r.paired_ordinal?;
+            (other > r.ordinal).then_some((r.ordinal, other, r.model.as_str()))
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -227,7 +246,11 @@ impl PropLightingPlan {
         }
         let sprp = sprp(bsp)?;
         let mut manifest = PropLightingManifest {
-            version: 1,
+            version: if receivers.iter().any(|r| r.paired_ordinal.is_some()) {
+                2
+            } else {
+                1
+            },
             static_props_version: sprp.version,
             static_props_sha256: hash(&sprp.data),
             channels,
@@ -419,7 +442,12 @@ pub fn verify_generated_prop_lighting(
 }
 
 fn validate_metadata(manifest: &PropLightingManifest, assets: bool) -> io::Result<()> {
-    if manifest.version != 1
+    let paired = manifest
+        .receivers
+        .iter()
+        .any(|r| r.paired_ordinal.is_some());
+    if !matches!((manifest.version, paired), (1, false) | (2, true))
+        || (paired && manifest.channels.len() != 2)
         || !matches!(
             manifest.channels.as_slice(),
             [Channel::Ldr] | [Channel::Ldr, Channel::Hdr]
@@ -545,6 +573,61 @@ fn validate_metadata(manifest: &PropLightingManifest, assets: bool) -> io::Resul
     Ok(())
 }
 
+fn verify_pairs(
+    bsp: &Bsp,
+    archive: &PakArchive,
+    manifest: &PropLightingManifest,
+    entries: &BTreeMap<&str, &[u8]>,
+    control: &Control,
+) -> io::Result<()> {
+    let packed = crate::static_prop_assets::read_from_archive(bsp, archive, control)?
+        .ok_or_else(|| invalid("Independent prop lightmaps require packed models"))?;
+    if !manifest.pairs().eq(packed.lightmap_pairs()) {
+        return Err(invalid(
+            "Independent prop lightmaps differ from the packed model pairs",
+        ));
+    }
+    let sources: BTreeMap<_, _> = manifest
+        .sources
+        .iter()
+        .map(|s| (s.path.as_str(), s))
+        .collect();
+    for asset in &packed.assets {
+        if let Some(source) = sources.get(asset.path.as_str())
+            && (source.sha256 != asset.sha256 || source.bytes != asset.bytes)
+        {
+            return Err(invalid(format!(
+                "Packed asset differs from the prop lighting source: {}",
+                asset.path
+            )));
+        }
+    }
+    let mut checked = BTreeSet::new();
+    for receiver in &manifest.receivers {
+        if receiver.paired_ordinal.is_none() || !checked.insert(&receiver.model) {
+            continue;
+        }
+        let path = receiver.model.as_str();
+        let stem = path
+            .strip_suffix(".mdl")
+            .ok_or_else(|| invalid("Invalid paired prop model"))?;
+        for suffix in [".vvd", ".dx90.vtx"] {
+            if !sources.contains_key(format!("{stem}{suffix}").as_str()) {
+                return Err(invalid(format!(
+                    "Missing paired lighting source for {stem}{suffix}"
+                )));
+            }
+        }
+        let mdl = entries
+            .get(path)
+            .ok_or_else(|| invalid("Missing original paired prop model"))?;
+        if mdl::ModelHeader::parse(mdl)?.checksum as u32 != receiver.checksum {
+            return Err(invalid(format!("Paired prop checksum differs from {path}")));
+        }
+    }
+    Ok(())
+}
+
 fn verify_archive(
     bsp: &Bsp,
     archive: &PakArchive,
@@ -583,8 +666,23 @@ fn verify_archive(
         let receiver = receivers
             .next()
             .ok_or_else(|| invalid("Prop lighting omits an enabled final static prop"))?;
+        if let Some(other) = receiver.paired_ordinal {
+            let partner = manifest
+                .receiver(other)
+                .ok_or_else(|| invalid("Missing paired prop receiver"))?;
+            if other == receiver.ordinal
+                || partner.paired_ordinal != Some(receiver.ordinal)
+                || receiver.texel_size.is_none()
+                || partner.texel_size != receiver.texel_size
+                || partner.model != receiver.model
+                || partner.meshes != receiver.meshes
+            {
+                return Err(invalid("Inconsistent paired prop lighting receivers"));
+            }
+        }
         if receiver.ordinal as usize != ordinal
-            || receiver.model != asset_relative(props.model_name(usize::from(prop.model))?)?
+            || (receiver.paired_ordinal.is_none()
+                && receiver.model != asset_relative(props.model_name(usize::from(prop.model))?)?)
         {
             return Err(invalid(
                 "Prop lighting ordinal or model differs from the final static prop",
@@ -601,6 +699,9 @@ fn verify_archive(
         .iter()
         .map(|entry| (entry.name.as_str(), entry.data.as_slice()))
         .collect();
+    if manifest.version == 2 {
+        verify_pairs(bsp, archive, manifest, &entries, control)?;
+    }
     let expected: BTreeSet<_> = manifest
         .assets
         .iter()
@@ -624,10 +725,8 @@ fn verify_archive(
             ));
         }
         let receiver = manifest
-            .receivers
-            .binary_search_by_key(&asset.ordinal, |receiver| receiver.ordinal)
-            .map(|index| &manifest.receivers[index])
-            .map_err(|_| invalid("Generated lighting has no receiver"))?;
+            .receiver(asset.ordinal)
+            .ok_or_else(|| invalid("Generated lighting has no receiver"))?;
         if asset.channel == Channel::Texels {
             let view = ppl::View::parse(data)?;
             if view.checksum() != receiver.checksum
@@ -639,6 +738,15 @@ fn verify_archive(
                 ));
             }
             continue;
+        }
+        if let Some(other) = receiver
+            .paired_ordinal
+            .filter(|other| *other < receiver.ordinal)
+            && entries.get(asset_path(other, asset.channel).as_str()) != Some(data)
+        {
+            return Err(invalid(
+                "Paired prop vertex lighting differs between records",
+            ));
         }
         let metadata = vhv::inspect(data, vhv::Limits::default())?;
         if metadata.checksum != receiver.checksum || metadata.mesh_count != receiver.meshes.len() {
@@ -718,7 +826,7 @@ fn source_guard(
         control,
         SourceGuardPolicy {
             label: "Prop lighting",
-            missing_label: "Prop lighting material candidate",
+            missing_label: "Prop lighting asset path",
             asset_bytes: MAX_SOURCE_BYTES,
             physical_paths: MAX_PHYSICAL_PATHS,
         },

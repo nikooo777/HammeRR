@@ -1912,11 +1912,7 @@ fn build(
             .filter(|_| options.pack_static_prop_assets),
         options.bake_static_prop_vertices,
     )?;
-    let prop_origins = static_prop_origins::StaticPropOrigins::prepare(
-        &prop_stats.sources,
-        prepared_instances,
-        control,
-    );
+    let mut prop_sources = prop_stats.sources;
     output.static_prop_sources = prop_stats.source_guard;
     if output.report.has_errors() {
         return Ok(());
@@ -1924,7 +1920,7 @@ fn build(
     output.stats.static_props = prop_stats.props;
     output.stats.static_prop_models = prop_stats.models;
     output.stats.static_prop_leaf_refs = prop_stats.leaf_refs;
-    let static_prop_plan = if options.pack_static_prop_assets {
+    let mut static_prop_plan = if options.pack_static_prop_assets {
         let sources = material_sources
             .as_ref()
             .ok_or("Static-prop packing source owner is missing")?;
@@ -2027,7 +2023,8 @@ fn build(
                             detail_model_centers: &detail_stats.model_centers,
                             detail_lighting_origins: &detail_stats.lighting_origins,
                             detail_lighting_tints: &detail_stats.lighting_tints,
-                            prop_sources: &prop_stats.sources,
+                            prop_sources: &prop_sources,
+                            packed_props: static_prop_plan.as_mut(),
                             prop_material_sources,
                             prop_asset_sources: prop_stats.source_owner.as_ref(),
                             brush_material_sources: material_sources.as_ref().filter(|_| {
@@ -2224,10 +2221,20 @@ fn build(
         output.water_assets = Some(plan);
     }
     if let Some(plan) = static_prop_plan {
+        for ordinal in plan.lightmap_sources() {
+            let source = *prop_sources
+                .get(ordinal)
+                .ok_or("Missing paired prop source entity")?;
+            prop_sources.push(source);
+        }
+        output.stats.static_props = plan.uses().len();
+        output.stats.static_prop_models = plan.models().len();
         plan.verify_sources(fs, control)
             .map_err(|error| error.to_string())?;
-        plan.attach(&mut bsp, control)
-            .map_err(|error| error.to_string())?;
+        if plan.lightmap_sources().next().is_none() {
+            plan.attach(&mut bsp, control)
+                .map_err(|error| error.to_string())?;
+        }
         output.stats.static_prop_assets = Some(PackedStaticPropStats {
             models: plan.models().len(),
             files: plan.entries().len(),
@@ -2267,9 +2274,10 @@ fn build(
     output.stats.leaves = bsp.records::<bsp::Leaf>().map_err(|e| e.to_string())?.len();
     output.stats.faces = bsp.records::<bsp::Face>().map_err(|e| e.to_string())?.len();
     output.stats.models = models.len();
-    output.static_prop_origins = prop_origins
-        .and_then(|origins| origins.finish(&bsp, control))
-        .map(std::sync::Arc::new);
+    output.static_prop_origins =
+        static_prop_origins::StaticPropOrigins::prepare(&prop_sources, prepared_instances, control)
+            .and_then(|origins| origins.finish(&bsp, control))
+            .map(std::sync::Arc::new);
     output.face_origins = emission
         .face_origins
         .and_then(|origins| origins.finish(&bsp))

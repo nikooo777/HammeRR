@@ -107,6 +107,13 @@ fn source_text(association: &Value, historical: bool, compact: bool) -> String {
     }
 }
 
+fn source_model(prop: &Value) -> &str {
+    prop["ppl"]["source_model"]
+        .as_str()
+        .or_else(|| prop["model"].as_str())
+        .unwrap_or("unknown model")
+}
+
 fn lightmap_text(report: &Value) -> String {
     let lightmap = &report["selected_prop"]["ppl"];
     if lightmap.is_null() {
@@ -123,8 +130,18 @@ fn lightmap_text(report: &Value) -> String {
     ) else {
         return "Prop lightmap details are incomplete. Refresh the build.".into();
     };
+    let pair = match (
+        lightmap["channel"].as_str(),
+        lightmap["paired_ordinal"].as_u64(),
+    ) {
+        (Some(channel), Some(other)) => format!(
+            " {} · paired with prop {other}",
+            channel.to_ascii_uppercase()
+        ),
+        _ => String::new(),
+    };
     format!(
-        "PPL · {width}×{height} · {} · {path} · {} · SHA256 {hash}\n{note}",
+        "PPL{pair} · {width}×{height} · {} · {path} · {} · SHA256 {hash}\n{note}",
         count(levels as usize, "mip level", "mip levels"),
         count(bytes as usize, "byte", "bytes")
     )
@@ -173,10 +190,14 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
             .into(),
     );
     window.set_prop_rows(strings(rows(&report["props"]).iter().map(|prop| {
-        let model = prop["model"].as_str().unwrap_or("unknown model");
+        let model = source_model(prop);
         let label = match prop["status"].as_str() {
             Some("baked") => {
-                let lighting = if prop["ppl"].is_object() {
+                let lighting = if prop["ppl"]["channel"] == "ldr" {
+                    "VHV + LDR PPL"
+                } else if prop["ppl"]["channel"] == "hdr" {
+                    "VHV + HDR PPL"
+                } else if prop["ppl"].is_object() {
                     "VHV + PPL"
                 } else {
                     "VHV only"
@@ -232,7 +253,7 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
     );
     window.set_selected(if selected.is_object() {
         format!("{source}\nProp {} · {} · checksum {} · {} · section {} · LOD {}\n{} · {} bytes · SHA256 {}\nSource closure: {}",
-            selected["ordinal"], selected["model"].as_str().unwrap_or("?"), selected["checksum"], report["channel"].as_str().unwrap_or("?"), report["vertices"]["section"],
+            selected["ordinal"], source_model(&report["selected_prop"]), selected["checksum"], report["channel"].as_str().unwrap_or("?"), report["vertices"]["section"],
             report["vertices"]["lod"], selected["path"].as_str().unwrap_or("?"), selected["bytes"],
             selected["sha256"].as_str().unwrap_or("?"), report["bake"]["source_closure"].as_str().unwrap_or("unverifiable"))
     } else if report["selected_prop"].is_object(){source}else { String::new() }.into());

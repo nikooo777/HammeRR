@@ -462,7 +462,7 @@ fn field(
     if let Some(key) = prop_lightmap {
         result.advanced = false;
         result.description = if key == "generatelightmaps" {
-            "Set both lightmap dimensions to bake lighting per texel. Enable Bake static-prop vertex lighting in Compile and keep vertex lighting enabled on this prop."
+            "Set both dimensions and enable Bake static-prop vertex lighting. For different LDR and HDR images, enable Pack static prop assets."
         } else {
             "Size in texels. Choose a power of two from 4 through 512 for each dimension."
         }.into();

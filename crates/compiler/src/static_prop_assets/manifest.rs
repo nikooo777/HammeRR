@@ -6,6 +6,7 @@ use source_formats::bsp::{self, Bsp, PakArchive, PakEntry, PakLimits};
 use source_formats::gamefs::asset_relative;
 
 use super::closure::{Roots, canonical_model_path, collect_closure};
+use super::placement::{self, LightmapPair};
 use super::{MAX_MANIFEST_BYTES, StaticPropAssetPlan, checkpoint, invalid};
 use crate::Control;
 use crate::asset_sources::hash;
@@ -37,25 +38,47 @@ pub struct StaticPropAssetManifest {
     pub models: Vec<String>,
     pub uses: Vec<StaticPropPackedUse>,
     pub assets: Vec<StaticPropPackedAsset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<LightmapPair>,
+}
+
+impl StaticPropAssetManifest {
+    pub(crate) fn lightmap_pairs(&self) -> impl Iterator<Item = (u32, u32, &str)> {
+        let first = self.uses.len() - self.pairs.len();
+        self.pairs.iter().enumerate().map(move |(i, pair)| {
+            (
+                pair.ordinal,
+                (first + i) as u32,
+                self.models[usize::from(pair.model)].as_str(),
+            )
+        })
+    }
 }
 
 impl StaticPropAssetPlan {
     pub fn manifest(&self) -> StaticPropAssetManifest {
+        let mut assets: Vec<_> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| StaticPropPackedAsset {
+                path: entry.name.clone(),
+                sha256: match self.sources().get(idx) {
+                    Some(source) => source.sha256().into(),
+                    None => hash(&entry.data),
+                },
+                bytes: entry.data.len(),
+            })
+            .collect();
+        assets.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         StaticPropAssetManifest {
-            version: 1,
+            version: if self.pairs.is_empty() { 1 } else { 2 },
             static_props_version: self.roots.version,
             static_props_sha256: self.roots.sha256.clone(),
             models: self.roots.models.clone(),
             uses: self.roots.uses.clone(),
-            assets: self
-                .sources()
-                .iter()
-                .map(|source| StaticPropPackedAsset {
-                    path: source.path().into(),
-                    sha256: source.sha256().into(),
-                    bytes: source.bytes(),
-                })
-                .collect(),
+            pairs: self.pairs.clone(),
+            assets,
         }
     }
 
@@ -115,6 +138,15 @@ pub fn read_packed_static_props(
     let limits = PakLimits::default();
     let mut check = || checkpoint(control);
     let archive = bsp.pak_data_controlled(limits, &mut check)?;
+    read_from_archive(bsp, &archive, control)
+}
+
+pub(crate) fn read_from_archive(
+    bsp: &Bsp,
+    archive: &PakArchive,
+    control: &Control,
+) -> io::Result<Option<StaticPropAssetManifest>> {
+    let limits = PakLimits::default();
     let Some(entry) = archive.entries.iter().find(|entry| {
         entry
             .name
@@ -133,7 +165,7 @@ pub fn read_packed_static_props(
         limits,
         control,
     )?;
-    verify_archive(bsp, &archive, &manifest, limits, control)?;
+    verify_archive(bsp, archive, &manifest, limits, control)?;
     Ok(Some(manifest))
 }
 
@@ -153,12 +185,17 @@ pub fn verify_packed_static_props(
 }
 
 fn validate_manifest(manifest: &StaticPropAssetManifest, limits: PakLimits) -> io::Result<()> {
-    if manifest.version != 1 || !matches!(manifest.static_props_version, 0 | 4 | 5 | 6 | 10) {
+    if !matches!(
+        (manifest.version, manifest.pairs.is_empty()),
+        (1, true) | (2, false)
+    ) || !matches!(manifest.static_props_version, 0 | 4 | 5 | 6 | 10)
+    {
         return Err(invalid("Unsupported packed static-prop manifest version"));
     }
     digest(&manifest.static_props_sha256)?;
     if manifest.models.len() > bsp::MAX_STATIC_PROP_MODELS
         || manifest.uses.len() > bsp::MAX_STATIC_PROPS
+        || manifest.pairs.len() > manifest.uses.len() / 2
         || manifest.assets.len() >= limits.max_entries
     {
         return Err(invalid(
@@ -235,7 +272,7 @@ fn verify_archive(
 ) -> io::Result<()> {
     checkpoint(control)?;
     validate_manifest(manifest, limits)?;
-    let roots = Roots::from_bsp(bsp)?;
+    let mut roots = Roots::from_bsp(bsp)?;
     if roots.version != manifest.static_props_version
         || roots.sha256 != manifest.static_props_sha256
         || roots.models != manifest.models
@@ -267,7 +304,9 @@ fn verify_archive(
         }
         registered.insert(asset.path.clone());
     }
-    let closure = collect_closure(&roots, limits, control, &mut |path, maximum, _original| {
+    let mut closure =
+        placement::verify(bsp, &mut roots, &manifest.pairs, &entries, limits, control)?;
+    let original = collect_closure(&roots, limits, control, &mut |path, maximum, _original| {
         checkpoint(control)?;
         let Some(bytes) = entries.get(path) else {
             return Ok(None);
@@ -279,6 +318,10 @@ fn verify_archive(
         }
         Ok(Some(bytes.to_vec()))
     })?;
+    if !closure.is_disjoint(&original) {
+        return Err(invalid("Paired prop assets collide with original content"));
+    }
+    closure.extend(original);
     if closure != registered {
         return Err(invalid(
             "Packed static-prop manifest does not equal its complete original asset closure",

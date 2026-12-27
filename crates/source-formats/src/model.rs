@@ -22,7 +22,8 @@ pub use hardware::{
 };
 pub use physics_rig::{MAX_PHY_BYTES, PhysicsJoint, PhysicsPart, PhysicsRig};
 pub use portable::{
-    validate_fixed_static_geometry, validate_portable_physics, validate_portable_static,
+    paired_lightmap_mdl, validate_fixed_static_geometry, validate_portable_physics,
+    validate_portable_static,
 };
 pub use rigid_animation::{
     AnimationSampler, MAX_RIGID_ANIMATION_FRAMES, PoseParameter, RigidAnimation, RigidBone,
@@ -49,6 +50,7 @@ pub fn material_candidates<'a>(
 pub const MAX_VERTICES: usize = 1_000_000;
 pub const MAX_INDICES: usize = 6_000_000;
 const MAX_MATERIALS: usize = 4096;
+const TEXTURE_BYTES: usize = 64;
 const MAX_SKIN_ENTRIES: usize = 1_000_000;
 const MAX_BODY_PARTS: usize = 128;
 const MAX_MODELS: usize = 512;
@@ -684,7 +686,7 @@ fn material_names(
     mdl_bytes: usize,
     budget: &mut hardware::Budget<'_>,
 ) -> io::Result<(Vec<String>, Vec<String>)> {
-    let textures = reader.table(0, 204, 208, 64, MAX_MATERIALS)?;
+    let textures = reader.table(0, 204, 208, TEXTURE_BYTES, MAX_MATERIALS)?;
     budget.array::<String>(textures.len)?;
     budget.array::<u8>(textures.len * reader::MAX_STRING_BYTES * 3)?;
     let mut materials = Vec::with_capacity(textures.len);

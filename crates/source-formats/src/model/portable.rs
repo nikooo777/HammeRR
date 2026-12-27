@@ -3,7 +3,9 @@ use std::io;
 
 use crate::keyvalues::{self, Node};
 
-use super::{HardwareCharge, HardwareLimits, Model, hardware::Budget, invalid, reader::Reader};
+use super::{
+    HardwareCharge, HardwareLimits, Model, TEXTURE_BYTES, hardware::Budget, invalid, reader::Reader,
+};
 
 const HEADER_BYTES: usize = 408;
 const MAX_PATH_BYTES: usize = 259;
@@ -80,11 +82,7 @@ fn validate_static(
             "fixed static geometry requires exactly one model bone",
         ));
     }
-    canonical_path(model_path, false)?;
-    let name = model_path
-        .strip_prefix("models/")
-        .filter(|name| name.ends_with(".mdl") && name.len() > 4)
-        .ok_or_else(|| invalid("portable static models require a models/*.mdl path"))?;
+    let name = internal_name(model_path)?;
     let original_name = terminated(reader.bytes(12, 64)?)?;
     if original_name.replace('\\', "/") != name {
         return Err(invalid(
@@ -118,7 +116,7 @@ fn validate_static(
             "portable static models require one bodypart and one body variant",
         ));
     }
-    let textures = reader.table(0, 204, 208, 64, super::MAX_MATERIALS)?;
+    let textures = reader.table(0, 204, 208, TEXTURE_BYTES, super::MAX_MATERIALS)?;
     if textures.len == 0 {
         return Err(invalid("portable static models need declared materials"));
     }
@@ -145,17 +143,7 @@ fn validate_static(
         budget.checkpoint(index)?;
         let value =
             string(&reader, reader.count(directories.at(index)?, mdl.len())?)?.replace('\\', "/");
-        if value == "/" {
-            return Err(invalid(
-                "portable MDL material directories must be relative",
-            ));
-        }
-        canonical_path(value.strip_suffix('/').unwrap_or(&value), true)?;
-        if value.starts_with("materials/") {
-            return Err(invalid(
-                "portable MDL material directories must be relative to materials/",
-            ));
-        }
+        material_directory(&value)?;
     }
     let surface = reader.count(308, mdl.len())?;
     if surface != 0 {
@@ -169,6 +157,96 @@ fn validate_static(
     bones(&reader, &mut budget, profile)?;
     super::vvd::validate_tangents(vvd, &mut budget)?;
     Model::parse_inner(mdl, vvd, vtx, &mut budget, None, None).map(|parsed| parsed.model)
+}
+
+/// Adds LDR and HDR skins to a validated portable static MDL, retaining its companion checksum.
+pub fn paired_lightmap_mdl(
+    mdl: &[u8],
+    model_path: &str,
+    material_dir: &str,
+) -> io::Result<Vec<u8>> {
+    let header = crate::mdl::ModelHeader::parse(mdl)?;
+    let reader = Reader::new(mdl, HEADER_BYTES)?;
+    if !header.is_static_prop() || reader.int(400)? != 0 {
+        return Err(invalid("paired lightmaps require a portable static MDL"));
+    }
+    let original = reader.table(0, 204, 208, TEXTURE_BYTES, super::MAX_MATERIALS)?;
+    if original.len != 1
+        || header.skins != 1
+        || reader.int(220)? != 1
+        || reader.short(reader.count(228, mdl.len())?)? != 0
+    {
+        return Err(invalid(
+            "paired lightmaps require one MDL material and one skin referencing only slot zero",
+        ));
+    }
+    let name = internal_name(model_path)?;
+    if name.len() >= 64 {
+        return Err(invalid("paired MDL internal name exceeds 63 bytes"));
+    }
+    material_directory(material_dir)?;
+    if !material_dir.ends_with('/') || material_dir.len() > MAX_PATH_BYTES - 3 {
+        return Err(invalid(
+            "paired MDL material directory must end in / and leave room for ldr and hdr",
+        ));
+    }
+
+    let ldr = mdl.len().next_multiple_of(4);
+    let hdr = ldr + TEXTURE_BYTES;
+    let directories = hdr + TEXTURE_BYTES;
+    let skins = directories + 4;
+    let names = skins + 4;
+    let directory = names + 8;
+    let length = (directory + material_dir.len() + 1).next_multiple_of(4);
+    if length > crate::mdl::MAX_MODEL_BYTES {
+        return Err(invalid("paired MDL exceeds the model size limit"));
+    }
+    let mut result = Vec::with_capacity(length);
+    result.extend_from_slice(mdl);
+    result.resize(length, 0);
+    result[12..76].fill(0);
+    result[12..12 + name.len()].copy_from_slice(name.as_bytes());
+    for (offset, value) in [
+        (76, length),
+        (204, 2),
+        (208, ldr),
+        (212, 1),
+        (216, directories),
+        (224, 2),
+        (228, skins),
+        (directories, directory),
+        (ldr, names - ldr),
+        (hdr, names + 4 - hdr),
+    ] {
+        result[offset..offset + 4].copy_from_slice(&(value as i32).to_le_bytes());
+    }
+    result[skins + 2..skins + 4].copy_from_slice(&1i16.to_le_bytes());
+    result[names..directory].copy_from_slice(b"ldr\0hdr\0");
+    result[directory..directory + material_dir.len()].copy_from_slice(material_dir.as_bytes());
+    Ok(result)
+}
+
+fn internal_name(model_path: &str) -> io::Result<&str> {
+    canonical_path(model_path, false)?;
+    model_path
+        .strip_prefix("models/")
+        .filter(|name| name.ends_with(".mdl") && name.len() > 4)
+        .ok_or_else(|| invalid("portable static models require a models/*.mdl path"))
+}
+
+fn material_directory(value: &str) -> io::Result<()> {
+    if value == "/" {
+        return Err(invalid(
+            "portable MDL material directories must be relative",
+        ));
+    }
+    canonical_path(value.strip_suffix('/').unwrap_or(value), true)?;
+    if value.starts_with("materials/") {
+        return Err(invalid(
+            "portable MDL material directories must be relative to materials/",
+        ));
+    }
+    Ok(())
 }
 
 fn terminated(bytes: &[u8]) -> io::Result<&str> {
@@ -217,9 +295,9 @@ fn canonical_path(path: &str, empty: bool) -> io::Result<()> {
 }
 
 fn surface_property(value: &str) -> io::Result<()> {
-    if !matches!(value, "default" | "metalvent" | "foliage") {
+    if !matches!(value, "default" | "metalvent" | "foliage" | "wood_solid") {
         return Err(invalid(
-            "portable static models require the standard default, metalvent or foliage surface property",
+            "portable static models require the standard default, metalvent, foliage or wood_solid surface property",
         ));
     }
     Ok(())
@@ -521,7 +599,7 @@ fn validate_physics_solid(children: &[Node], expected: usize) -> io::Result<()> 
 }
 
 fn validate_editparams(children: &[Node]) -> io::Result<()> {
-    if children.len() > 2 {
+    if children.len() > 3 {
         return Err(invalid("portable PHY editparams has too many declarations"));
     }
     for (index, node) in children.iter().enumerate() {
@@ -529,6 +607,7 @@ fn validate_editparams(children: &[Node]) -> io::Result<()> {
         match node.key.to_ascii_lowercase().as_str() {
             "rootname" if value.is_empty() => {}
             "totalmass" => nonnegative(value)?,
+            "concave" if matches!(value, "0" | "1") => {}
             _ => {
                 return Err(invalid(
                     "portable PHY editparams contains an unsupported scalar",

@@ -23,9 +23,12 @@ For exact world positions, point framing and a normal guide, use
 Use **Previous** and **Next** under each list to page through long results.
 Use **Refresh** after a new build or source change.
 
-**VHV + PPL** marks props with a [baked lightmap](static-props.md#bake-prop-lightmaps).
-Select one to see its size, mip count and file details. The preview shows
-vertex colors only. Choose **Run map** to see the lightmap in CS:S.
+**VHV only** means vertex colors alone. **VHV + PPL** marks a single
+[baked lightmap](static-props.md#bake-prop-lightmaps). For different images,
+**VHV + LDR PPL** and **VHV + HDR PPL** link to the same source prop.
+Select either row to see its image size, mip count, file and paired prop number.
+Use the lower number to locate prepared samples. The preview shows vertex
+colors once per placement. Choose **Run map** to see the lightmaps in CS:S.
 
 Root sources show their authored entity ID. Instance sources show the outer helper,
 every nested helper/file occurrence, the original leaf entity ID and the expanded

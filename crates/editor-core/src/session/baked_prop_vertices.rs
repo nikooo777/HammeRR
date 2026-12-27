@@ -463,6 +463,8 @@ fn prop_lightmap(
 ) -> Result<Value, String> {
     let Some(Receiver {
         ordinal,
+        paired_ordinal,
+        model,
         texel_size: Some(size),
         ..
     }) = receiver
@@ -472,10 +474,16 @@ fn prop_lightmap(
     let (asset, _) = bundle
         .asset(*ordinal, prop_lighting_assets::Channel::Texels)
         .ok_or("Baked prop lightmap is missing from the validated build")?;
-    Ok(json!({
+    let mut info = json!({
         "width":size[0],"height":size[1],"mip_count":ppl::mip_count(*size),
         "path":asset.path,"sha256":asset.sha256,"bytes":asset.bytes
-    }))
+    });
+    if let Some(other) = paired_ordinal {
+        info["paired_ordinal"] = json!(other);
+        info["channel"] = json!(if ordinal < other { "ldr" } else { "hdr" });
+        info["source_model"] = json!(model);
+    }
+    Ok(info)
 }
 
 fn inspect_bundle(
@@ -503,15 +511,7 @@ fn inspect_bundle(
         Ok(_) => json!({"status":"available","diagnostics":[]}),
         Err(reason) => json!({"status":"unavailable","diagnostics":[reason]}),
     };
-    let receiver_for = |ordinal: u32| {
-        manifest.and_then(|manifest| {
-            manifest
-                .receivers
-                .binary_search_by_key(&ordinal, |receiver| receiver.ordinal)
-                .ok()
-                .map(|index| &manifest.receivers[index])
-        })
-    };
+    let receiver_for = |ordinal| manifest.and_then(|m| m.receiver(ordinal));
     let mut source_bytes = 0usize;
     let mut rows = Vec::new();
     if let Some(props) = props {
@@ -549,7 +549,16 @@ fn inspect_bundle(
                 .assets
                 .iter()
                 .find(|asset| asset.channel == channel)
-                .map(|asset| asset.ordinal)
+                .map(|asset| {
+                    if query.channel == Channel::Hdr
+                        && let Some(other) = manifest
+                            .receiver(asset.ordinal)
+                            .and_then(|r| r.paired_ordinal)
+                    {
+                        return other;
+                    }
+                    asset.ordinal
+                })
         })
     });
     let native_ordinal = ordinal.or_else(|| (total > 0).then_some(0));

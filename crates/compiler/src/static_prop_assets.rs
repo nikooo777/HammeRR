@@ -2,10 +2,13 @@ mod closure;
 mod collection;
 mod manifest;
 mod material;
+mod paired;
+mod placement;
 
 pub use collection::{
     StaticPropAssetPlan, StaticPropAssetSourceSnapshot, collect_static_prop_asset_plan,
 };
+pub(crate) use manifest::read_from_archive;
 pub use manifest::{
     PACKED_STATIC_PROPS_MANIFEST_PATH, StaticPropAssetManifest, StaticPropPackedAsset,
     StaticPropPackedUse, read_packed_static_props, verify_packed_static_props,

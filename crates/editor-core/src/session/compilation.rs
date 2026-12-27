@@ -1323,8 +1323,9 @@ impl Session {
                     "baked_into_vhv":false,
                     "switched_indirect_ambient":false
                 },
-                "prop_lightmaps":{"entity_key":"generatelightmaps","sizes":source_formats::ppl::SIDES,"shared_ldr_hdr":true,"requires_static_lights":true},
-                "unsupported":["buried vertices","terrain/other-prop support contacts","specialized materials","independent LDR/HDR prop lightmaps","unadmitted prop reflected sources"]
+                "prop_lightmaps":{"entity_key":"generatelightmaps","sizes":source_formats::ppl::SIDES,"shared_ldr_hdr":true,"requires_static_lights":true,
+                    "independent_ldr_hdr":{"requires":"pack_static_prop_assets","skin":0,"materials":1,"lod":0,"fade":false,"dx_limits":false,"extra_records_per_pair":1}},
+                "unsupported":["buried vertices","terrain/other-prop support contacts","specialized materials","unadmitted prop reflected sources"]
             }
         });
         settings

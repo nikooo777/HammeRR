@@ -229,13 +229,17 @@ pub(super) fn prepare(
     };
     for receiver in &manifest.receivers {
         control.checkpoint()?;
+        if receiver
+            .paired_ordinal
+            .is_some_and(|other| other < receiver.ordinal)
+        {
+            continue;
+        }
         let prop = native
             .props
             .get(receiver.ordinal as usize)
             .ok_or("Validated compiled prop ordinal is unavailable")?;
-        let path = native
-            .model_name(usize::from(prop.model))
-            .map_err(|error| error.to_string())?;
+        let path = receiver.model.as_str();
         let model_index = if let Some(&index) = model_indices.get(path) {
             index
         } else {

@@ -3009,9 +3009,15 @@ For a [per-texel prop lightmap](static-props.md#bake-prop-lightmaps), use
 Both dimensions must be powers of two from 4 through 512. In `set_compile_settings`,
 enable `bake_static_prop_vertices` with `lighting:"direct_ldr"` or `"direct_ldr_hdr"`.
 Use static lights and a single-LOD model with plain opaque `VertexLitGeneric` materials and
-nonoverlapping, untransformed UVs in [0, 1]. `compile_map` writes one PPL per
-requested prop. LDR and HDR keep separate VHV files but must encode identical
-PPL images. A lightmap component above `2^2.2` in linear RGB stops the build.
+nonoverlapping, untransformed UVs in [0, 1]. A lightmap component above `2^2.2`
+in linear RGB stops the build.
+
+For different LDR and HDR images, set `pack_static_prop_assets:true`.
+`get_compile_settings` lists model requirements in
+`prop_vertex_lighting.limits.prop_lightmaps.independent_ldr_hdr`.
+`compile_map` writes a [pair of records](static-props.md#different-ldr-and-hdr-images)
+only when the encoded images differ. Each record has one PPL and separate LDR
+and HDR vertex colors. Both records refer to one placement.
 
 Set `styled_model_bounces:true` in `set_compile_settings` with
 `lighting:"direct_ldr"` or `"direct_ldr_hdr"` and `bounces:1` through `4`.
@@ -3461,8 +3467,12 @@ refusal.
 
 `inspect_baked_prop_vertices` returns `props.rows[].ppl` and `selected_prop.ppl`.
 Each is null for a prop without a lightmap or contains `width`, `height`,
-`mip_count`, `path`, `sha256` and `bytes`. The `channel` selection applies to
-vertex colors. `preview_note` explains how to see per-texel lighting in CS:S.
+`mip_count`, `path`, `sha256` and `bytes`. A pair also has `ppl.channel`
+(`ldr` or `hdr`), `ppl.paired_ordinal` and `ppl.source_model`. The row's
+`model` names the compiled model. The request's `channel` selects vertex colors.
+Use `prop` to select a specific lightmap record. Either record selects the same
+source. Use the lower ordinal for prepared samples. `preview_note` explains how
+to see per-texel lighting in CS:S.
 
 `inspect_baked_lightmaps` previews follow the native rectangular grid, not the actual bake sampling points. The BSP does not store those positions. Builds use [covered boundary sampling and checked contact origins](compile-and-play.md#lightmap-boundary-sampling), and remove [whole matching internal detail caps](compile-and-play.md#world-geometry-and-visibility). These use the existing compile operations without a new setting; geometry, clearance and resource failures remain errors.
 

@@ -86,6 +86,7 @@ pub(super) struct Settings<'a> {
     pub prop_sources: &'a [usize],
     pub fs: &'a GameFs,
     pub reflect_static_props: bool,
+    pub packed: bool,
     pub prop_shadows: &'a super::shadows::ShadowIndex<super::props::PropTriangle>,
 }
 
@@ -162,6 +163,7 @@ pub(super) fn prepare<'a>(
         prop_sources,
         fs,
         reflect_static_props,
+        packed,
         prop_shadows,
     } = settings;
     let start = budget.work();
@@ -350,6 +352,7 @@ pub(super) fn prepare<'a>(
                 .collect();
             let metadata = Receiver {
                 ordinal: ordinal as u32,
+                paired_ordinal: None,
                 model: path.to_owned(),
                 checksum: data.layout.checksum as u32,
                 meshes,
@@ -408,6 +411,7 @@ pub(super) fn prepare<'a>(
         models,
         receivers,
         output: LightingOutput {
+            separate: packed.then(Vec::new),
             assets: Vec::with_capacity(count * 3),
             allocation: budget.reserve_bytes(0)?,
             bytes: 0,
@@ -617,6 +621,7 @@ fn receiver_color(
 
 struct LightingOutput {
     assets: Vec<GeneratedAsset>,
+    separate: Option<Vec<GeneratedAsset>>,
     allocation: Allocation,
     bytes: usize,
 }
@@ -818,20 +823,16 @@ pub(super) fn finish(
     bsp: &mut Bsp,
     dual: bool,
     fs: &GameFs,
+    packed: Option<&mut crate::static_prop_assets::StaticPropAssetPlan>,
     control: &Control,
     budget: &mut Budget<'_>,
 ) -> Result<(PropLightingPlan, PropVertexLightingStats), String> {
     let Prepared {
         models,
         receivers,
-        output:
-            LightingOutput {
-                assets: generated,
-                allocation: output_allocation,
-                bytes: generated_bytes,
-            },
+        mut output,
         sources,
-        missing,
+        mut missing,
         mut stats,
         allocation,
         source_allocation,
@@ -840,6 +841,27 @@ pub(super) fn finish(
     } = prepared;
     drop(reflection);
     drop(models);
+    let start = budget.work();
+    let mut receivers: Vec<_> = receivers.into_iter().map(|bound| bound.metadata).collect();
+    if let Some(extra) = output.separate.take().filter(|extra| !extra.is_empty()) {
+        let plan = packed.ok_or("Independent prop lightmaps require packed prop assets")?;
+        texels::pair(
+            &mut receivers,
+            &mut output,
+            extra,
+            bsp,
+            plan,
+            budget,
+            control,
+        )?;
+        missing.extend(plan.generated_paths().map(str::to_owned));
+    }
+    let LightingOutput {
+        assets: generated,
+        allocation: output_allocation,
+        bytes: generated_bytes,
+        ..
+    } = output;
     for asset in &generated {
         let bytes = asset.data.len();
         match asset.channel {
@@ -852,7 +874,6 @@ pub(super) fn finish(
     let _publication = budget.reserve_bytes(
         MAX_GENERATED_BYTES * 3 + generated_bytes * 3 + source_bytes * 2 + 2 * 1024 * 1024,
     )?;
-    let start = budget.work();
     budget.consume(
         3 * MAX_GENERATED_BYTES.div_ceil(64)
             + source_bytes.div_ceil(64)
@@ -863,10 +884,6 @@ pub(super) fn finish(
     } else {
         vec![Channel::Ldr]
     };
-    let receivers = receivers
-        .into_iter()
-        .map(|receiver| receiver.metadata)
-        .collect();
     let plan = PropLightingPlan::new(
         bsp, channels, receivers, generated, sources, missing, fs, control,
     )

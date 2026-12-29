@@ -16,13 +16,17 @@ Save updates the package atomically. Export a plain VMF or a ZIP of
 assets. Checks and sharing follow physics break models, ragdolls and
 animation sounds and particles. Checks flag missing or truncated VPK parts.
 VPK mounts reject duplicate paths. Full reads reject checksum mismatches.
-Map Checks, sharing and portable builds reject mesh files from a different
-model build.
+Map Checks, sharing and portable builds check model identity and mesh
+tables across levels of detail.
 Older packages with complete DX9 base models can open without legacy mesh files.
 Portable maps include water links, brush details, named HDR cubemaps and
-level sound overrides. The standalone compiler uses embedded content first.
-Recovery keeps the map script names until you save the copy under a new name.
-An attached BSP is protected from build output across open documents.
+level sound overrides. The standalone compiler reads embedded files first
+and checks direct file references against the package. Save external edits
+in HammeRR to refresh dependencies.
+Exports protect open maps and attached BSPs, including links to them.
+Builds cannot overwrite an attached BSP in another tab.
+Recovery checks new snapshots on restore and keeps the original map script
+names until you save the copy under a new name.
 
 **Not yet:** portable external instances, arbitrary dynamic resource discovery,
 or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).

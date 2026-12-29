@@ -134,8 +134,7 @@ pub(super) fn verify_closure(
         bytes: 0,
     };
     let mut materials = Vec::new();
-    for suffix in SUFFIXES {
-        let path = vmt::material_path(&format!("skybox/{family}{suffix}"));
+    for path in super::material_paths(family) {
         materials.push(closure.resolve(&path)?);
         closure.validate_edits(&path, &mut BTreeSet::new())?;
     }

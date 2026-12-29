@@ -80,6 +80,25 @@ pub struct MapScript {
     pub copy_to_target: bool,
 }
 
+pub fn uses_soundscapes(
+    vmf: &super::Vmf,
+    map: &std::path::Path,
+    packaged: impl FnOnce(&str) -> bool,
+) -> bool {
+    vmf.entities.iter().any(|entity| {
+        entity
+            .classname()
+            .is_some_and(crate::sound::uses_soundscape)
+    }) || crate::sound::soundscape_path(map).is_ok_and(|path| {
+        path != crate::sound::SOUNDSCAPE_MANIFEST
+            && (packaged(&path)
+                || vmf
+                    .assets
+                    .as_ref()
+                    .is_some_and(|assets| assets.base.contains(&path)))
+    })
+}
+
 pub fn map_script(
     source: &str,
     target: &str,

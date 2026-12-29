@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-pub(super) const GLOBAL_MANIFEST: &str = "particles/particles_manifest.txt";
+pub(in crate::session) const GLOBAL_MANIFEST: &str = "particles/particles_manifest.txt";
 const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SYSTEMS: usize = 16384;
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;

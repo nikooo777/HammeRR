@@ -7,6 +7,7 @@ use compiler::{
     PostprocessOrder, TerrainLightingNormals, WriteReservation, compile_with_resources_controlled,
     finalize_reflections, instances,
 };
+use source_formats::fgd::Catalog;
 use source_formats::file_publication::{BoundDestination, Policy};
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Vmf, portable};
@@ -183,9 +184,7 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         identity.verify(control)?;
     }
     let mut definitions = fgd
-        .map(|path| {
-            source_formats::fgd::Catalog::load_controlled(&path, &mut || control.checkpoint())
-        })
+        .map(|path| Catalog::load_controlled(&path, &mut || control.checkpoint()))
         .transpose()?;
     let source_context = if has_instances {
         let location = match definitions.take() {
@@ -202,7 +201,8 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         source.verify_bytes(source_text.as_bytes())?;
     }
     let base = Arc::new(GameFs::from_gameinfo(game)?);
-    let inputs = prepare_portable_inputs(&mut vmf, &map, &path, &base, control)?;
+    let inputs =
+        prepare_portable_inputs(&mut vmf, &map, &path, &base, definitions.as_ref(), control)?;
     let fs = base.prepare_map_assets(vmf.assets.as_deref(), || Ok(std::env::temp_dir()))?;
     let context = (options.generate_reflections || options.radar_overview.enabled())
         .then(|| CompileContext::from_output(&path))
@@ -519,66 +519,129 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn verify_portable_files(
-    entries: &std::collections::BTreeMap<&str, &source_formats::bsp::PakEntry>,
-    base: &std::collections::BTreeSet<String>,
-    game: &GameFs,
-    captured: &compiler::asset_sources::BuildMaterialSources,
-    control: &Control,
-) -> Result<(), String> {
-    use source_formats::mdl::{ModelHeader, REQUIRED_MESH};
+struct PortableFiles<'a> {
+    entries: std::collections::BTreeMap<&'a str, &'a source_formats::bsp::PakEntry>,
+    base: &'a std::collections::BTreeSet<String>,
+}
 
-    let mut checksums = std::collections::BTreeMap::new();
-    let mut check_model = |path: &str, bytes: &[u8]| {
-        if let Some(stem) = path.strip_suffix(".mdl") {
-            let header = ModelHeader::parse(bytes).map_err(|e| format!("{path}: {e}"))?;
-            checksums.insert(stem.to_owned(), header.checksum);
-            for suffix in REQUIRED_MESH {
-                let companion = format!("{stem}{suffix}");
-                if !base.contains(&companion) && !entries.contains_key(companion.as_str()) {
-                    return Err(format!(
-                        "{path} needs unlisted {companion}. Refresh the portable VMF in HammeRR."
-                    ));
+impl PortableFiles<'_> {
+    fn require(&self, source: impl std::fmt::Display, path: &str) -> Result<(), String> {
+        if !self.base.contains(path) && !self.entries.contains_key(path) {
+            return Err(format!(
+                "{source} needs unlisted {path}. Refresh the portable VMF in HammeRR."
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_references(
+        &self,
+        vmf: &Vmf,
+        definitions: Option<&Catalog>,
+        control: &Control,
+    ) -> Result<(), String> {
+        use compiler::asset_sources::map_references;
+
+        if map_references::world_scripts(vmf).next().is_some() {
+            return Err("world vscripts: portable maps cannot include runtime scripts".into());
+        }
+        let world = map_references::world_files(vmf)?;
+        for (key, path) in world.declared {
+            self.require(format_args!("World {key}"), &path)?;
+        }
+        for solid in vmf.solids() {
+            control.checkpoint()?;
+            for side in &solid.sides {
+                let path =
+                    portable::asset_path(&source_formats::vmt::material_path(&side.material))
+                        .map_err(|e| format!("Brush {} side {}: {e}", solid.id, side.id))?;
+                self.require(format_args!("Brush {} side {}", solid.id, side.id), &path)?;
+            }
+        }
+        for entity in &vmf.entities {
+            control.checkpoint()?;
+            map_references::check_portable_outputs(entity)?;
+            let class = entity.classname().unwrap_or_default().to_ascii_lowercase();
+            let definition = definitions.and_then(|catalog| catalog.class(&class));
+            for path in map_references::entity_materials(entity, &class, &world.atlas)
+                .map_err(|error| format!("Entity {} {class}: {error}", entity.id))?
+            {
+                self.require(format_args!("Entity {} {class}", entity.id), &path)?;
+            }
+            for (key, value) in entity.properties.iter() {
+                if let Some(resource) = map_references::field(&class, key, value, definition)
+                    .map_err(|error| format!("Entity {} {key}: {error}", entity.id))?
+                    && let Some(path) = resource.path()
+                {
+                    self.require(format_args!("Entity {} {key}", entity.id), path)?;
                 }
             }
-        } else {
-            portable::check_model_companion(path, bytes, &checksums)?;
         }
-        Ok::<_, String>(())
-    };
-    let official = (!base.is_empty())
-        .then(|| game.css_base_game())
-        .transpose()?;
-    let limit = source_formats::bsp::PakLimits::default().max_entry_bytes;
-    for headers in [true, false] {
-        let in_pass = |path: &str| path.ends_with(".mdl") == headers;
-        for entry in entries.values().filter(|entry| in_pass(&entry.name)) {
-            control.checkpoint()?;
-            check_model(&entry.name, &entry.data)?;
-        }
-        let Some(official) = &official else {
-            continue;
-        };
-        for path in portable::required_base(base).filter(|path| in_pass(path)) {
-            control.checkpoint()?;
-            game.validate_case_identity(path)
-                .map_err(|e| format!("{path}: {e}"))?;
-            let winner = captured
-                .read_asset(game, path, limit)
-                .map_err(|e| format!("{path}: {e}"))?
-                .ok_or_else(|| format!("Portable map requires unavailable base content: {path}"))?;
-            let base_bytes = official
-                .read_limited(path, limit)
-                .map_err(|e| format!("{path}: {e}"))?;
-            if base_bytes.as_deref() != Some(winner.bytes()) {
-                return Err(format!(
-                    "Base content {path} is overridden or missing from the CS:S archives. Refresh the portable VMF in HammeRR."
-                ));
-            }
-            check_model(path, winner.bytes())?;
-        }
+        Ok(())
     }
-    Ok(())
+
+    fn verify_files(
+        &self,
+        game: &GameFs,
+        captured: &compiler::asset_sources::BuildMaterialSources,
+        control: &Control,
+    ) -> Result<(), String> {
+        use source_formats::mdl::{ModelHeader, REQUIRED_MESH};
+
+        let mut checksums = std::collections::BTreeMap::new();
+        let mut check_model = |path: &str, bytes: &[u8]| {
+            if let Some(stem) = path.strip_suffix(".mdl") {
+                let header = ModelHeader::parse(bytes).map_err(|e| format!("{path}: {e}"))?;
+                checksums.insert(stem.to_owned(), header.checksum);
+                for suffix in REQUIRED_MESH {
+                    self.require(path, &format!("{stem}{suffix}"))?;
+                }
+            } else if let Some(resources) =
+                portable::check_model_companion(path, bytes, &checksums)?
+            {
+                for model in resources.break_models {
+                    control.checkpoint()?;
+                    self.require(path, &model)?;
+                }
+            }
+            Ok::<_, String>(())
+        };
+        let official = (!self.base.is_empty())
+            .then(|| game.css_base_game())
+            .transpose()?;
+        let limit = source_formats::bsp::PakLimits::default().max_entry_bytes;
+        for headers in [true, false] {
+            let in_pass = |path: &str| path.ends_with(".mdl") == headers;
+            for entry in self.entries.values().filter(|entry| in_pass(&entry.name)) {
+                control.checkpoint()?;
+                check_model(&entry.name, &entry.data)?;
+            }
+            let Some(official) = &official else {
+                continue;
+            };
+            for path in portable::required_base(self.base).filter(|path| in_pass(path)) {
+                control.checkpoint()?;
+                game.validate_case_identity(path)
+                    .map_err(|e| format!("{path}: {e}"))?;
+                let winner = captured
+                    .read_asset(game, path, limit)
+                    .map_err(|e| format!("{path}: {e}"))?
+                    .ok_or_else(|| {
+                        format!("Portable map requires unavailable base content: {path}")
+                    })?;
+                let base_bytes = official
+                    .read_limited(path, limit)
+                    .map_err(|e| format!("{path}: {e}"))?;
+                if base_bytes.as_deref() != Some(winner.bytes()) {
+                    return Err(format!(
+                        "Base content {path} is overridden or missing from the CS:S archives. Refresh the portable VMF in HammeRR."
+                    ));
+                }
+                check_model(path, winner.bytes())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn prepare_portable_inputs(
@@ -586,6 +649,7 @@ fn prepare_portable_inputs(
     map: &Path,
     output: &Path,
     game: &GameFs,
+    definitions: Option<&Catalog>,
     control: &Control,
 ) -> Result<Option<compiler::asset_sources::AssetSourceGuard>, String> {
     use source_formats::{
@@ -596,32 +660,17 @@ fn prepare_portable_inputs(
         return Ok(None);
     };
     let captured = compiler::asset_sources::BuildMaterialSources::portable();
-    let entries = assets
-        .entries()
-        .iter()
-        .map(|e| (e.name.as_str(), e))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    verify_portable_files(
-        &entries,
-        assets.base_dependencies(),
-        game,
-        &captured,
-        control,
-    )?;
-    let entry = |path: &str| entries.get(path).copied();
-    for solid in vmf.solids() {
-        control.checkpoint()?;
-        for side in &solid.sides {
-            let path = portable::asset_path(&source_formats::vmt::material_path(&side.material))
-                .map_err(|e| format!("Brush {} side {}: {e}", solid.id, side.id))?;
-            if entry(&path).is_none() && !assets.base_dependencies().contains(&path) {
-                return Err(format!(
-                    "Brush {} side {} uses unlisted material {path}. Refresh the portable VMF in HammeRR.",
-                    solid.id, side.id
-                ));
-            }
-        }
-    }
+    let files = PortableFiles {
+        entries: assets
+            .entries()
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry))
+            .collect(),
+        base: assets.base_dependencies(),
+    };
+    files.verify_references(vmf, definitions, control)?;
+    files.verify_files(game, &captured, control)?;
+    let entry = |path: &str| files.entries.get(path).copied();
     let read = |path: &str, limit: usize| -> Result<Option<Vec<u8>>, String> {
         control.checkpoint()?;
         if let Some(entry) = entry(path) {
@@ -691,11 +740,7 @@ fn prepare_portable_inputs(
         )?;
     }
     rebase(sound::level_script_path, &[], sound::MAX_SCRIPT_BYTES)?;
-    if vmf
-        .entities
-        .iter()
-        .any(|entity| entity.classname().is_some_and(sound::uses_soundscape))
-    {
+    if portable::uses_soundscapes(vmf, map, |path| entry(path).is_some()) {
         let manifest = sound::SOUNDSCAPE_MANIFEST;
         let bytes = read(manifest, sound::MAX_SCRIPT_BYTES)?
             .ok_or_else(|| format!("Missing {manifest}"))?;

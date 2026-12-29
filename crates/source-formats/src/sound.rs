@@ -239,6 +239,12 @@ pub fn level_overrides(path: &str, bytes: &[u8]) -> Result<Vec<Cue>, String> {
     Ok(cues)
 }
 
+pub fn is_audio_file(value: &str) -> bool {
+    value
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("mp3"))
+}
+
 pub fn dependency_path(value: &str) -> io::Result<String> {
     if value.to_ascii_lowercase().contains("$gender") {
         return Err(invalid("dynamic $gender sound paths are unsupported"));
@@ -259,7 +265,7 @@ pub fn audio_path(value: &str) -> io::Result<String> {
     }
     let path = asset_relative(&value[flags.len()..])?;
     let path = path.strip_prefix("sound/").unwrap_or(&path);
-    if ![".wav", ".mp3"].iter().any(|suffix| path.ends_with(suffix)) || path.len() > 1024 {
+    if !is_audio_file(path) || path.len() > 1024 {
         return Err(invalid("Choose a relative WAV or MP3 sound path"));
     }
     Ok(path.to_owned())

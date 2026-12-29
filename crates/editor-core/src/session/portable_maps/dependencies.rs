@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use compiler::{
+    asset_sources::map_references::{self, Resource},
     vscripts,
     water_dependencies::{self, DependencyRole},
 };
 use map_core::checks::{Location, Report, Severity};
 use source_formats::{
-    bsp::{Bsp, DetailProps, PakArchive, PakEntry, PakLimits},
+    bsp::{Bsp, PakArchive, PakEntry, PakLimits},
     fgd::Catalog,
     gamefs::{GameFs, Mount, MountedPath, asset_relative},
     keyvalues::{self, Node},
@@ -27,26 +28,6 @@ use crate::bounded_file::Source;
 
 mod particles;
 mod soundscapes;
-
-fn effect_field(class: &str, key: &str) -> Option<&'static str> {
-    match (class, key.to_ascii_lowercase().as_str()) {
-        ("env_spritetrail", "spritename") => Some("sprite"),
-        ("point_tesla", "m_soundname") => Some("sound"),
-        ("env_screenoverlay", name)
-            if name
-                .strip_prefix("overlayname")
-                .is_some_and(|slot| matches!(slot.as_bytes(), [b'1'..=b'9'] | b"10")) =>
-        {
-            Some("material")
-        }
-        ("vgui_screen", "overlaymaterial") | ("material_modify_control", "materialname") => {
-            Some("material")
-        }
-        ("env_effectscript", "scriptfile") | ("env_speaker", "rulescript") => Some("script"),
-        ("logic_choreographed_scene", "scenefile" | "resumescenefile") => Some("scene"),
-        _ => None,
-    }
-}
 
 #[derive(Default, Clone)]
 pub(in crate::session) struct Sources {
@@ -105,27 +86,20 @@ fn retain_asset(
 impl Package {
     fn read(&mut self, path: &str, from: &str, maximum: usize) -> Result<Option<Vec<u8>>, String> {
         let maximum = maximum.min(PakLimits::default().max_entry_bytes);
-        self.roots
-            .validate_case_identity(path)
-            .map_err(|e| format!("{from} → {path}: {e}"))?;
-        self.game
-            .validate_case_identity(path)
-            .map_err(|e| format!("{from} → {path}: {e}"))?;
-        let root = self.captures[0]
-            .read_asset(&self.roots, path, maximum)
-            .map(|asset| asset.map(|asset| asset.bytes().to_vec()))
-            .map_err(|error| format!("{from} → {path}: {error}"))?;
-        let bytes = match root {
+        let read = |game: &GameFs, capture: &compiler::asset_sources::BuildMaterialSources| {
+            game.validate_case_identity(path)
+                .and_then(|()| capture.read_asset(game, path, maximum))
+                .map(|asset| asset.map(|asset| asset.bytes().to_vec()))
+                .map_err(|error| format!("{from} → {path}: {error}"))
+        };
+        let bytes = match read(&self.roots, &self.captures[0])? {
             Some(bytes) => Some(bytes),
             None => match self.assets.get(path) {
                 Some(bytes) if bytes.len() > maximum => {
                     return Err(format!("{from} → {path}: exceeds {maximum} bytes"));
                 }
                 Some(bytes) => Some(bytes.clone()),
-                None => self.captures[1]
-                    .read_asset(&self.game, path, maximum)
-                    .map(|asset| asset.map(|asset| asset.bytes().to_vec()))
-                    .map_err(|error| format!("{from} → {path}: {error}"))?,
+                None => read(&self.game, &self.captures[1])?,
             },
         };
         let Some(bytes) = bytes else {
@@ -384,50 +358,14 @@ impl<'a> Collection<'a> {
     }
 
     fn world(&mut self, vmf: &Vmf) -> Result<(), String> {
-        let material = vmf.world.properties.get("detailmaterial");
-        self.details.atlas = vmt::material_path(DetailProps::sprite_material_name(material));
-        self.details.dictionary = compiler::generated_detail_dictionary_path(vmf)?;
-        let emission = compiler::material_emission_file_field(&vmf.world.properties)?
-            .filter(|path| !path.trim().is_empty())
-            .map(|path| {
-                compiler::validate_material_emission_file(path)?;
-                self.path(path.trim()).map_err(|e| e.to_string())
-            })
-            .transpose()?;
-        if let Some(path) = emission {
-            self.emission = Some(path.clone());
-            self.enqueue(path, "world emission file")?;
+        let files = map_references::world_files(vmf)?;
+        self.details.atlas = files.atlas;
+        self.details.dictionary = files.dictionary;
+        self.emission = files.emission;
+        for (key, path) in files.declared {
+            self.enqueue(path, format!("world {key}"))?;
         }
-        if let Some(sky) = vmf
-            .world
-            .properties
-            .get("skyname")
-            .filter(|value| !value.is_empty())
-        {
-            for suffix in compiler::sky_assets::SUFFIXES {
-                self.enqueue(
-                    vmt::material_path(&format!("skybox/{sky}{suffix}")),
-                    "world skyname",
-                )?;
-            }
-        }
-        if vmf
-            .world
-            .properties
-            .get("detailvbsp")
-            .is_some_and(|value| !value.trim().is_empty())
-        {
-            self.enqueue(self.details.dictionary.clone(), "world detailvbsp")?;
-        }
-        if material.is_some_and(|name| !name.is_empty()) {
-            self.enqueue(self.details.atlas.clone(), "world detailmaterial")?;
-        }
-        for value in vmf
-            .world
-            .properties
-            .get_all("vscripts")
-            .filter(|v| !v.is_empty())
-        {
+        for value in map_references::world_scripts(vmf) {
             self.location.property = Some("vscripts".into());
             self.script_files(value, "world vscripts")?;
             self.location.property = None;
@@ -488,26 +426,13 @@ impl<'a> Collection<'a> {
         Ok(())
     }
 
-    fn entity(
-        &mut self,
-        entity: &Entity,
-        catalog: &Catalog,
-        missing_model: bool,
-        mut report: Option<&mut Report>,
-    ) -> Result<(), String> {
+    fn check_outputs(&mut self, entity: &Entity, report: &mut Report) -> Result<(), String> {
         for (index, connection) in entity.connections.iter().flatten().enumerate() {
             let mut fields = connection.fields();
             let Some(input) = fields.nth(1) else {
                 continue;
             };
             let script = map_core::connections::runs_script(input);
-            if script && matches!(self.input, Input::Package(_)) {
-                self.location.connection = Some(index);
-                return Err(format!(
-                    "Entity {} {} → {input}: runtime script dependencies are unsupported",
-                    entity.id, connection.output
-                ));
-            }
             if input.eq_ignore_ascii_case("RunScriptFile") {
                 self.location.connection = Some(index);
                 let from = format!("entity {} {} → {input}", entity.id, connection.output);
@@ -516,11 +441,10 @@ impl<'a> Collection<'a> {
                 self.enqueue(path, from)?;
                 self.location.connection = None;
             }
-            if let Some(report) = report.as_deref_mut()
-                && (script
-                    || input.eq_ignore_ascii_case("CallScriptFunction")
-                    || input.eq_ignore_ascii_case("AddOutput")
-                    || input.eq_ignore_ascii_case("Command"))
+            if script
+                || input.eq_ignore_ascii_case("CallScriptFunction")
+                || input.eq_ignore_ascii_case("AddOutput")
+                || input.eq_ignore_ascii_case("Command")
             {
                 report.add(
                     if input.eq_ignore_ascii_case("RunScriptCode") {
@@ -541,19 +465,24 @@ impl<'a> Collection<'a> {
                 );
             }
         }
-        let class = entity
-            .properties
-            .get("classname")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        Ok(())
+    }
+
+    fn entity(
+        &mut self,
+        entity: &Entity,
+        catalog: &Catalog,
+        missing_model: bool,
+        mut report: Option<&mut Report>,
+    ) -> Result<(), String> {
+        if matches!(self.input, Input::Package(_)) {
+            map_references::check_portable_outputs(entity)?;
+        } else if let Some(report) = report.as_deref_mut() {
+            self.check_outputs(entity, report)?;
+        }
+        let class = entity.classname().unwrap_or_default().to_ascii_lowercase();
         let class = class.as_str();
         let detail_sprite = class == "prop_detail_sprite";
-        if detail_sprite {
-            self.enqueue(
-                self.details.atlas.clone(),
-                format!("entity {} detail sprite", entity.id),
-            )?;
-        }
         if let Some((_, message)) = compiler::instances::unresolved_parameter(entity) {
             return Err(message);
         }
@@ -563,11 +492,10 @@ impl<'a> Collection<'a> {
                 entity.id
             ));
         }
-        if matches!(class, "move_rope" | "keyframe_rope") {
-            self.enqueue(
-                vmt::material_path(&render::ropes::material_name(entity)?),
-                format!("entity {} rope material", entity.id),
-            )?;
+        for path in map_references::entity_materials(entity, class, &self.details.atlas)
+            .map_err(|error| format!("Entity {} {class}: {error}", entity.id))?
+        {
+            self.enqueue(path, format!("entity {} {class} material", entity.id))?;
         }
         if sound::uses_soundscape(class)
             && entity
@@ -590,16 +518,6 @@ impl<'a> Collection<'a> {
             }
         }
         let water_transition = map_core::overlay::water::is_transition(entity);
-        if water_transition && map_core::overlay::water::has_transition_data(entity) {
-            for projection in map_core::overlay::water::parse(entity)
-                .map_err(|error| format!("Entity {} water transition: {error}", entity.id))?
-            {
-                self.enqueue(
-                    vmt::material_path(&projection.options.material),
-                    format!("entity {} water transition material", entity.id),
-                )?;
-            }
-        }
         let definition = catalog.class(class);
         if matches!(self.input, Input::Package(_))
             && definition.is_none()
@@ -618,11 +536,6 @@ impl<'a> Collection<'a> {
                 continue;
             }
             self.location.property = Some(key.into());
-            let kind = effect_field(class, key).or_else(|| {
-                definition
-                    .and_then(|definition| definition.property(key))
-                    .map(|property| property.kind.as_str())
-            });
             let from = format!("entity {} {key}", entity.id);
             if key.eq_ignore_ascii_case("vscripts") {
                 self.script_files(value, &from)?;
@@ -643,50 +556,28 @@ impl<'a> Collection<'a> {
                 }
                 continue;
             }
-            if matches!(kind, Some("script" | "scene")) || key.eq_ignore_ascii_case("thinkfunction")
-            {
-                return Err(format!(
-                    "{from}: runtime script or choreography dependencies are unsupported"
-                ));
-            }
-            if class == "env_smokestack" && key.eq_ignore_ascii_case("SmokeMaterial") {
-                self.smoke_material(value, &from)?;
-            } else if matches!(class, "color_correction" | "color_correction_volume")
-                && key.eq_ignore_ascii_case("filename")
-            {
-                self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
-            } else if matches!(kind, Some("soundscape"))
-                || sound::uses_soundscape(class) && key.eq_ignore_ascii_case("soundscape")
-            {
-                self.soundscape(value, &from)?;
-            } else if matches!(kind, Some("particlesystem"))
-                || class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name")
-            {
-                self.particle(value, &from)?;
-            } else if (key.eq_ignore_ascii_case("model")
-                || matches!(kind, Some("studio" | "sprite")))
-                && !value.starts_with('*')
-            {
-                if value.to_ascii_lowercase().ends_with(".mdl") {
-                    let path = asset_relative(value).map_err(|e| e.to_string())?;
+            let Some(resource) = map_references::field(class, key, value, definition)
+                .map_err(|error| format!("{from}: {error}"))?
+            else {
+                continue;
+            };
+            match resource {
+                Resource::File(path) => self.enqueue(path, from)?,
+                Resource::Model(path) => {
                     self.enqueue(path.clone(), from)?;
                     if !map_core::light::is_not_compiled_as_entity(class) {
                         self.entity_models
                             .entry(path)
                             .or_insert_with(|| self.location.clone());
                     }
-                } else {
-                    self.enqueue(crate::sprite_resource::material_path(value)?, from)?;
                 }
-            } else if matches!(kind, Some("material" | "decal"))
-                || (class == "info_overlay" || water_transition)
-                    && key.eq_ignore_ascii_case("material")
-                || compiler::decals::is_class(class)
-                    && key.eq_ignore_ascii_case(compiler::decals::TEXTURE_KEY)
-            {
-                self.enqueue(vmt::material_path(value), from)?;
-            } else if matches!(kind, Some("sound")) {
-                self.sound_reference(value, &from)?;
+                Resource::Smoke { material, prefix } => {
+                    self.enqueue(material, &from)?;
+                    self.smoke_frames(&prefix, &from)?;
+                }
+                Resource::SoundCue => self.sound_cue(value, &from)?,
+                Resource::Soundscape => self.soundscape(value, &from)?,
+                Resource::Particle => self.particle(value, &from)?,
             }
         }
         Ok(())
@@ -777,8 +668,7 @@ impl<'a> Collection<'a> {
     }
 
     fn sound_reference(&mut self, value: &str, from: &str) -> Result<(), String> {
-        let lower = value.to_ascii_lowercase();
-        if lower.ends_with(".wav") || lower.ends_with(".mp3") {
+        if sound::is_audio_file(value) {
             self.enqueue_audio(value, from)
         } else {
             self.sound_cue(value, from)
@@ -791,15 +681,7 @@ impl<'a> Collection<'a> {
         self.enqueue(path, from)
     }
 
-    fn smoke_material(&mut self, value: &str, from: &str) -> Result<(), String> {
-        let raw = asset_relative(value).map_err(|error| format!("{from}: {error}"))?;
-        let stem = raw.strip_suffix(".vmt").unwrap_or(&raw);
-        if !stem.is_ascii() || stem.ends_with('/') || stem.is_empty() {
-            return Err(format!("{from}: expected an ASCII smoke material name"));
-        }
-        let primary = crate::sprite_resource::material_path(&format!("{stem}.vmt"))?;
-        self.enqueue(primary, from)?;
-        let prefix = &stem[..stem.len() - 1];
+    fn smoke_frames(&mut self, prefix: &str, from: &str) -> Result<(), String> {
         if !self.smoke_sequences.insert(prefix.to_owned()) {
             return Ok(());
         }
@@ -1012,9 +894,8 @@ impl<'a> Collection<'a> {
                     }
                     let runtime_target = value.to_ascii_lowercase().starts_with("_rt_");
                     match role {
-                        DependencyRole::PatchInclude
-                        | DependencyRole::CompilerMaterial
-                        | DependencyRole::RuntimeMaterial => {
+                        DependencyRole::PatchInclude => self.enqueue(value.to_owned(), from)?,
+                        DependencyRole::CompilerMaterial | DependencyRole::RuntimeMaterial => {
                             self.enqueue(vmt::material_path(value), from)?;
                         }
                         DependencyRole::CubemapTexture if liquid || !runtime_target => {
@@ -1088,7 +969,8 @@ impl<'a> Collection<'a> {
             return Ok(());
         }
         if path.ends_with(".vmt") {
-            let mut material = self.resolve_material(path, from)?;
+            let mut sources = Vec::new();
+            let mut material = self.resolve_material(path, from, &mut sources)?;
             if !self.details.dictionary.is_empty()
                 && self.details.brushes.contains(path)
                 && let Some(name) = material
@@ -1100,7 +982,9 @@ impl<'a> Collection<'a> {
                 self.enqueue(self.details.dictionary.clone(), path)?;
             }
             let water = water_dependencies::is_water_shader(&material.shader);
-            let liquid = water || material.compile_flag("%compileslime");
+            let liquid = water
+                || material.compile_flag("%compilewater")
+                || material.compile_flag("%compileslime");
             if water && material.get("$normalmap").is_none() {
                 self.enqueue(
                     vmt::texture_path(water_dependencies::DEFAULT_NORMAL_MAP),
@@ -1116,11 +1000,12 @@ impl<'a> Collection<'a> {
                 fields.append(&mut material.blocks);
                 return self.material_nodes(&fields, path, liquid);
             }
-            let bytes = self.read(path, from)?;
-            let text = std::str::from_utf8(&bytes).map_err(|error| format!("{path}: {error}"))?;
-            let nodes = keyvalues::parse_lenient_bounded(text, 64, 4096)
-                .map_err(|error| format!("{path}: {error}"))?;
-            return self.material_nodes(&nodes, path, liquid);
+            for source in sources {
+                if source.path == path || liquid {
+                    self.material_nodes(&source.nodes, &source.path, liquid)?;
+                }
+            }
+            return Ok(());
         }
         if path.ends_with(".nut") {
             let bytes = self.read_required(path, from, PakLimits::default().max_entry_bytes)?;
@@ -1203,12 +1088,32 @@ impl<'a> Collection<'a> {
         Ok(())
     }
 
-    fn resolve_material(&mut self, path: &str, from: &str) -> Result<Material, String> {
-        Material::load_with_reader(path, &mut |include| {
-            self.read(include, if include == path { from } else { path })
-                .map(Some)
-                .map_err(std::io::Error::other)
-        })
+    fn resolve_material(
+        &mut self,
+        path: &str,
+        from: &str,
+        sources: &mut Vec<vmt::MaterialSource>,
+    ) -> Result<Material, String> {
+        let package = matches!(self.input, Input::Package(_));
+        Material::load_with_sources(
+            path,
+            &mut |include| {
+                if package && !include.ends_with(".vmt") {
+                    return Err(std::io::Error::other(format!(
+                        "Patch include requires a VMT path: {include}"
+                    )));
+                }
+                let bytes = self
+                    .read(include, if include == path { from } else { path })
+                    .map_err(std::io::Error::other)?;
+                if package {
+                    std::str::from_utf8(&bytes)
+                        .map_err(|error| std::io::Error::other(format!("{include}: {error}")))?;
+                }
+                Ok(Some(bytes))
+            },
+            package.then_some(sources),
+        )
         .map_err(|error| format!("{path}: {error}"))?
         .ok_or_else(|| format!("Missing material: {path}"))
     }
@@ -1346,6 +1251,7 @@ pub(super) fn collect(
     for entity in &vmf.entities {
         c.entity(entity, catalog, false, None)?;
     }
+    c.retain_soundscapes(vmf)?;
     while let Some(result) = c.next() {
         result?;
     }

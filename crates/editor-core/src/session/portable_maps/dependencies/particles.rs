@@ -32,8 +32,15 @@ impl Collection<'_> {
     }
 
     pub(super) fn prepare_particles(&mut self, vmf: &Vmf) -> Result<(), String> {
+        let imported = match &self.input {
+            Input::Package(package) => {
+                package.assets.contains_key(catalog::GLOBAL_MANIFEST)
+                    || package.assets.keys().any(|path| path.ends_with(".pcf"))
+            }
+            Input::Mounted { .. } => false,
+        };
         match self.particle_manifest(vmf) {
-            Ok(None) => Ok(()),
+            Ok(None) if !imported => Ok(()),
             Ok(manifest) => self.load_particles(manifest),
             Err(error) => {
                 self.particles.catalog = Some(Err(error.clone()));

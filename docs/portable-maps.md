@@ -19,10 +19,11 @@ configured content. The recipient still needs the required base game.
    Each root contains folders such as `materials` and `models`. The first root wins.
 5. Select **Attach assets**, then use **File → Save**.
 
-HammeRR follows material includes, textures, sky faces, model files and
-materials, rope materials, sound cues and files, color lookup tables and
-the declared material-emission file. It also follows break models and
-ragdolls in physics files, including names without `models/` or `.mdl`.
+HammeRR follows material includes, crack and fallback materials, textures,
+sky faces, model files and materials, rope materials, sound cues and files,
+color lookup tables and the declared material-emission file.
+It also follows break models and ragdolls in physics files, including
+names without `models/` or `.mdl`.
 Model materials are searched in the directories listed by the model, in order.
 An empty entry searches the root of `materials/`.
 
@@ -38,10 +39,13 @@ declared waves. A missing wave stops sharing even if the global cue works.
 For [soundscapes](sounds.md#set-a-soundscape), it follows nested names,
 loops and random waves. A renamed copy or BSP gets its level sound and
 soundscape scripts under the new name. If a different script uses that
-name, choose another name.
+name, choose another name. Renaming still applies after you remove the last
+soundscape entity.
 
 For [particles](particles.md#use-a-map-particle-manifest), it keeps active
 manifests, PCFs and the materials for referenced and preloaded effects.
+If you remove the last particle entity, the retained PCF must still be in
+an active manifest.
 For smoke stacks, it includes each numbered material up to the first gap.
 For water, it follows the bottom material, underwater overlay and named reflections.
 Named cubemaps include the LDR texture and any matching `.hdr.vtf` file.
@@ -56,12 +60,17 @@ Explicitly imported BSP assets are retained, including unused files.
 
 Use the `.mdl`, `.vvd` and `.dx90.vtx` from the same model build.
 Sharing stops if their model checksums differ or a vertex stream is truncated.
+HammeRR checks mesh tables at every level of detail in the VTX files it reads.
 With this set, older VMFs can open without the game's `.dx80.vtx` and
 `.sw.vtx` files. Packaged files stay in the VMF.
 
-Source order on refresh is: chosen folders, chosen BSP, retained package,
-configured content. Save and Compile refresh these dependencies. Unchanged
-compressed data is reused. A failed refresh leaves the previous file intact.
+On refresh, HammeRR searches the chosen folders, chosen BSP, retained
+package and configured content in that order. Two names that differ only
+in case in the selected folder stop sharing. Lower-priority copies do
+not affect the selected file.
+
+Save and Compile refresh the dependencies. HammeRR reuses unchanged
+compressed data. A failed refresh leaves the previous file intact.
 
 If a cached file changes or disappears, HammeRR stops reading that asset.
 Select **File → Content refresh… → Reload content** to restore the files
@@ -96,6 +105,11 @@ no package switches. A package error refuses the operation.
    then select **Export**.
 3. Extract the ZIP into a content root used by the external tool.
 4. Open or compile the plain VMF with that root mounted.
+
+These exports use the current map and its stored assets. They still work
+if you move the imported BSP. To refresh the assets first, attach the BSP
+at its new path. Keep export paths separate from open maps and attached BSPs,
+including links to these files.
 
 The portable file is VMF text with a versioned `hammerr_assets` root block.
 Hammer and external compilers do not mount this block. Some readers skip unknown

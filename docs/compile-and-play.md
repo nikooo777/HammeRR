@@ -555,10 +555,15 @@ same compiler.
 
 For a [portable VMF](portable-maps.md), the compiler mounts the embedded
 files first. It checks the listed base files against the CS:S archives.
-The CLI stops if a loose file overrides a base file or a brush uses an
-unlisted material. Each listed model needs a VVD and a DX90 VTX.
-Mesh and physics files must match the model build. After an external edit,
-open and save the VMF in HammeRR to update the package.
+The CLI stops if a loose file overrides a base file. It checks the file list
+for brush and entity materials, sky faces, detail files, models, sprites,
+physics break models and direct sound files. Use `--fgd` for fields defined
+by your game. Each model needs matching VVD and DX90 VTX files.
+Physics files must also match the model build.
+
+After an external edit, open and save the VMF in HammeRR before you compile.
+Save also resolves named sounds, particles and their dependencies.
+The CLI does not rebuild these catalogs.
 Use `-o` to rename the BSP and its map scripts together. A script conflict
 stops the build.
 

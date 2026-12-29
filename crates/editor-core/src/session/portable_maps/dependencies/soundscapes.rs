@@ -1,4 +1,5 @@
-use super::{Arc, BTreeMap, Collection, Node, keyvalues, sound};
+use super::{Arc, BTreeMap, Collection, Input, Node, Vmf, keyvalues, sound};
+use source_formats::vmf::portable;
 
 use sound::SOUNDSCAPE_MANIFEST as MANIFEST;
 
@@ -147,6 +148,17 @@ fn text<'a>(node: &'a Node, from: &str) -> Result<&'a str, String> {
 }
 
 impl Collection<'_> {
+    pub(super) fn retain_soundscapes(&mut self, vmf: &Vmf) -> Result<(), String> {
+        if self.soundscapes.is_none()
+            && let Some(map) = self.source.or(self.destination)
+            && let Input::Package(package) = &self.input
+            && portable::uses_soundscapes(vmf, map, |path| package.assets.contains_key(path))
+        {
+            self.soundscapes = Some(Ok(self.load_soundscapes()?));
+        }
+        Ok(())
+    }
+
     fn load_soundscapes(&mut self) -> Result<Arc<Catalog>, String> {
         let data = self.read_required(MANIFEST, "soundscapes", sound::MAX_SCRIPT_BYTES)?;
         let text = std::str::from_utf8(&data).map_err(|e| format!("{MANIFEST}: {e}"))?;

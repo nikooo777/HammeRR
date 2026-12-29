@@ -46,10 +46,16 @@ pub struct Material {
     pub blocks: Vec<Node>,
 }
 
+pub struct MaterialSource {
+    pub path: String,
+    pub nodes: Vec<Node>,
+}
+
 #[derive(Default)]
-struct PatchEdits {
+struct PatchEdits<'a> {
     insert: Vec<Node>,
     replace: Vec<Node>,
+    sources: Option<&'a mut Vec<MaterialSource>>,
 }
 
 impl Material {
@@ -92,7 +98,18 @@ impl Material {
         path: &str,
         read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
     ) -> Result<Option<Self>, Error> {
-        let mut edits = PatchEdits::default();
+        Self::load_with_sources(path, read, None)
+    }
+
+    pub fn load_with_sources(
+        path: &str,
+        read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
+        sources: Option<&mut Vec<MaterialSource>>,
+    ) -> Result<Option<Self>, Error> {
+        let mut edits = PatchEdits {
+            sources,
+            ..Default::default()
+        };
         let Some(mut material) = Self::load_depth(&asset_relative(path)?, 0, read, &mut edits)?
         else {
             return Ok(None);
@@ -106,7 +123,7 @@ impl Material {
         path: &str,
         depth: usize,
         read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
-        edits: &mut PatchEdits,
+        edits: &mut PatchEdits<'_>,
     ) -> Result<Option<Self>, Error> {
         if depth > MAX_PATCH_DEPTH {
             return Err(Error::PatchTooDeep);
@@ -121,7 +138,17 @@ impl Material {
                 MAX_MATERIAL_DEPTH,
                 MAX_MATERIAL_NODES,
             )?;
-            let (shader, children) = shader_block(&nodes)?;
+            let nodes = if let Some(sources) = edits.sources.as_deref_mut() {
+                let index = sources.len();
+                sources.push(MaterialSource {
+                    path: path.to_owned(),
+                    nodes,
+                });
+                &sources[index].nodes
+            } else {
+                &nodes
+            };
+            let (shader, children) = shader_block(nodes)?;
             if shader != "patch" {
                 return Ok(Some(Self::from_shader(shader, children)));
             }

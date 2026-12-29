@@ -30,6 +30,22 @@ const MAX_ISSUE_CHARACTERS: usize = 1024;
 const MAX_ISSUES: usize = 16;
 const MAX_SHADER_CHARACTERS: usize = 128;
 pub const SUFFIXES: [&str; 6] = ["rt", "bk", "lf", "ft", "up", "dn"];
+
+fn material_paths(family: &str) -> impl Iterator<Item = String> {
+    SUFFIXES
+        .into_iter()
+        .map(move |suffix| vmt::material_path(&format!("skybox/{family}{suffix}")))
+}
+
+pub(crate) fn world_material_paths(vmf: &Vmf) -> impl Iterator<Item = String> {
+    vmf.world
+        .properties
+        .get("skyname")
+        .filter(|name| !name.is_empty())
+        .into_iter()
+        .flat_map(material_paths)
+}
+
 const HDR_PARAMETERS: [&str; 5] = [
     "$hdrbasetexture",
     "$hdrcompressedtexture",

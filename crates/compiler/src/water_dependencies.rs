@@ -23,7 +23,9 @@ pub const DEFAULT_NORMAL_MAP: &str = "dev/water_normal";
 pub fn material_dependency(key: &str, reference: &str) -> Option<DependencyRole> {
     match key {
         "include" => Some(DependencyRole::PatchInclude),
-        "$bottommaterial" => Some(DependencyRole::CompilerMaterial),
+        _ if crate::cubemap_assets::dependent_material_parameter(key) => {
+            Some(DependencyRole::CompilerMaterial)
+        }
         "$underwateroverlay" if reference == "0" => None,
         "$underwateroverlay" => Some(DependencyRole::RuntimeMaterial),
         "$reflecttexture" if reference.eq_ignore_ascii_case("_rt_WaterReflection") => None,

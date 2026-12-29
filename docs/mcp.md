@@ -357,11 +357,15 @@ Call `portable_map` with one `action`:
 | `export_plain` | `destination`; optional `source_vmf` | Write a VMF without packaged assets. |
 | `export_assets` | `.zip` `destination`; optional `source_vmf` | Write the current package as a standard ZIP. |
 
-An omitted `source_vmf` uses the open map. Exports require a different path and
-preserve the source. An explicit source can be packaged without opening its
-geometry; this does not validate or repair that geometry. No BSP is inferred.
+An omitted `source_vmf` uses the open map. You can package an explicit source
+without opening or repairing its geometry. Specify the BSP if you need one.
+`export_plain` and `export_assets` use the stored data without reading the
+imported BSP again. Choose a destination separate from the source, all open
+maps and their attached BSPs. Links to these files are also refused.
+
 Open mounts verified assets before configured content. Map checks and sharing
-verify VVD and VTX model checksums against the MDL. A base-game model with
+verify VVD and VTX checksums against the MDL. They check VTX table bounds
+at each level of detail. A base-game model with
 its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
 If the private map cache changes, reads report the affected asset.
 Use [`reload_content`](#changed-content) to restore the package.

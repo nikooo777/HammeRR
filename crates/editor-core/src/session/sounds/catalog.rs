@@ -87,7 +87,7 @@ pub(super) fn load(game: &GameFs) -> Result<Catalog, String> {
         .list("sound", "")
         .map_err(|error| format!("Sound catalog: {error}"))?
         .into_iter()
-        .filter(|path| path.ends_with(".wav") || path.ends_with(".mp3"))
+        .filter(|path| sound::is_audio_file(path))
         .collect::<Vec<_>>();
     if files.len() > MAX_FILES {
         return Err("Sound catalog exceeds 100,000 mounted files".into());

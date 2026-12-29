@@ -665,11 +665,7 @@ fn verify_archive(
                 }
                 envmaps.insert(value.to_owned());
             }
-            if ["$bottommaterial", "$crackmaterial", "$fallbackmaterial"]
-                .iter()
-                .any(|dependency| key.eq_ignore_ascii_case(dependency))
-                && !value.trim().is_empty()
-            {
+            if dependent_material_parameter(key) && !value.trim().is_empty() {
                 let name = material_name(value).map_err(invalid)?;
                 if name == alias.alias && !self_bottom(&alias.alias, key, value) {
                     return Err(invalid(
@@ -971,11 +967,7 @@ fn rebase_nodes(
                     *value = next.clone();
                 }
             }
-            Value::String(value)
-                if ["$bottommaterial", "$crackmaterial", "$fallbackmaterial"]
-                    .iter()
-                    .any(|key| node.key.eq_ignore_ascii_case(key)) =>
-            {
+            Value::String(value) if dependent_material_parameter(&node.key) => {
                 if let Some(next) = materials.get(value) {
                     *value = next.clone();
                 }

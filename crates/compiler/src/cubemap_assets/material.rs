@@ -10,7 +10,11 @@ use super::*;
 use crate::Control;
 use crate::asset_sources::BuildMaterialSources;
 
-const DEPENDENCIES: [&str; 3] = ["$bottommaterial", "$crackmaterial", "$fallbackmaterial"];
+pub(crate) fn dependent_material_parameter(key: &str) -> bool {
+    ["$bottommaterial", "$crackmaterial", "$fallbackmaterial"]
+        .iter()
+        .any(|known| key.eq_ignore_ascii_case(known))
+}
 
 pub(super) fn self_bottom(name: &str, key: &str, value: &str) -> bool {
     crate::water_dependencies::native_self_bottom(name, key, value)
@@ -638,9 +642,7 @@ impl<'a> Graph<'a> {
             if key.eq_ignore_ascii_case("$envmap") && value.eq_ignore_ascii_case("env_cubemap") {
                 reflective = true;
             }
-            if DEPENDENCIES
-                .iter()
-                .any(|dependency| key.eq_ignore_ascii_case(dependency))
+            if dependent_material_parameter(key)
                 && !value.trim().is_empty()
                 && !self_bottom(name, key, value)
             {
@@ -698,11 +700,7 @@ impl<'a> Graph<'a> {
         let mut replacements = BTreeMap::new();
         let mut dependencies = BTreeSet::new();
         for (key, value) in strings(&nodes) {
-            if DEPENDENCIES
-                .iter()
-                .any(|dependency| key.eq_ignore_ascii_case(dependency))
-                && !value.trim().is_empty()
-            {
+            if dependent_material_parameter(key) && !value.trim().is_empty() {
                 let dependency = material_name(value)?;
                 let replacement = if self_bottom(name, key, value) {
                     alias.clone()
@@ -980,9 +978,7 @@ fn rewrite_nodes(
                     && value.eq_ignore_ascii_case("env_cubemap")
                 {
                     *value = texture.to_owned();
-                } else if DEPENDENCIES
-                    .iter()
-                    .any(|key| node.key.eq_ignore_ascii_case(key))
+                } else if dependent_material_parameter(&node.key)
                     && !value.trim().is_empty()
                     && let Some(replacement) = dependencies.get(&material_name(value)?)
                 {

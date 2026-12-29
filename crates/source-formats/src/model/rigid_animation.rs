@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::CStr,
     io,
     ops::Range,
 };
@@ -20,17 +19,17 @@ use timed::{LocalClip, Playback};
 pub use transition::TransitionStep;
 
 use super::{
-    bones, invalid,
+    bones,
+    events::{NAMED_EVENT, SEQUENCE_BYTES},
+    invalid,
     reader::{Reader, Table},
     vvd,
 };
 use crate::mdl::ModelHeader;
 
 const MDL_HEADER_BYTES: usize = 408;
-const SEQUENCE_BYTES: usize = 212;
 const ANIMATION_BYTES: usize = 100;
 const MOVEMENT_BYTES: usize = 44;
-const EVENT_BYTES: usize = 80;
 const MAX_SEQUENCES: usize = 256;
 const MAX_ANIMATION_NAME_BYTES: usize = 63;
 const MAX_ANIMATIONS: usize = 256;
@@ -44,7 +43,6 @@ const DELTA: i32 = 0x04;
 const AUTOPLAY: i32 = 0x08;
 pub(super) const LOOPING: i32 = 0x01;
 const SNAP: i32 = 0x02;
-const NAMED_EVENT: i32 = 0x400;
 const NPC_EVENT_LEFTFOOT: i32 = 2050;
 const NPC_EVENT_RIGHTFOOT: i32 = 2051;
 const LINEAR_XY: i32 = 0x40 | 0x80;
@@ -452,7 +450,7 @@ fn validate_sequence(reader: &Reader<'_>, base: usize, intermediate: bool) -> io
 }
 
 fn local_sequences(reader: &Reader<'_>) -> io::Result<Table> {
-    let table = reader.table(0, 188, 192, SEQUENCE_BYTES, MAX_SEQUENCES)?;
+    let table = reader.sequences(MAX_SEQUENCES)?;
     if table.len > 0 && table.start < MDL_HEADER_BYTES {
         return Err(invalid(
             "Local animation sequence table overlaps the MDL header",
@@ -466,33 +464,29 @@ fn sequence_label(reader: &Reader<'_>, base: usize) -> io::Result<String> {
 }
 
 fn validate_events(reader: &Reader<'_>, sequence: usize, timed_grid: bool) -> io::Result<()> {
-    let events = reader.table(sequence, 24, 28, EVENT_BYTES, MAX_EVENTS)?;
+    let events = reader.events(sequence, MAX_EVENTS)?;
     for index in 0..events.len {
-        let event = events.at(index)?;
-        let options = CStr::from_bytes_until_nul(reader.bytes(event + 12, 64)?)
-            .map_err(|_| invalid("Rigid animation event options need a terminator"))?;
-        if !(0.0..=1.0).contains(&reader.float(event)?) {
+        let start = events.at(index)?;
+        if !(0.0..=1.0).contains(&reader.float(start)?) {
             return Err(invalid("Animation event cycle must be in 0–1"));
         }
-        let id = reader.int(event + 4)?;
-        let kind = reader.int(event + 8)?;
-        let name = reader.int(event + 76)?;
+        let event = reader.event(start)?;
         if timed_grid
-            && matches!(id, NPC_EVENT_LEFTFOOT | NPC_EVENT_RIGHTFOOT)
-            && kind == 0
-            && name == 0
-            && options.to_bytes().is_empty()
+            && matches!(event.id, NPC_EVENT_LEFTFOOT | NPC_EVENT_RIGHTFOOT)
+            && event.kind == 0
+            && event.name.is_none()
+            && event.options.is_empty()
         {
             continue;
         }
-        if id != 0 || kind != NAMED_EVENT || name <= 0 {
+        if event.id != 0 || event.kind != NAMED_EVENT {
             return Err(invalid(
                 "Rigid animation needs supported pose-neutral events",
             ));
         }
-        match reader.string(reader.relative(event, 76)?)?.as_str() {
-            "AE_CL_PLAYSOUND" | "AE_CL_STOPSOUND" => {}
-            "AE_THUMPER_THUMP" if options.to_bytes().is_empty() => {}
+        match event.name.as_deref() {
+            Some("AE_CL_PLAYSOUND" | "AE_CL_STOPSOUND") => {}
+            Some("AE_THUMPER_THUMP") if event.options.is_empty() => {}
             _ => {
                 return Err(invalid(
                     "Rigid animation contains an unsupported animation event",

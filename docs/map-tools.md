@@ -46,6 +46,8 @@ the SDK reference. Live entity use depends on the game.
 
 Checks follow materials and textures, sky faces, models, physics
 break models, sprites, ropes, detail scripts, surface properties and sound cues.
+They also follow sounds and particles in local animations of entity models.
+If a VPK part is missing or too short, restore the named file and run checks again.
 For [soundscapes](sounds.md#set-a-soundscape), checks follow loops, random
 waves and nested soundscapes. Save the map to include its local script.
 For [particles](particles.md#use-a-map-particle-manifest), checks follow

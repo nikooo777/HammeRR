@@ -26,6 +26,11 @@ ragdolls in physics files, including names without `models/` or `.mdl`.
 Model materials are searched in the directories listed by the model, in order.
 An empty entry searches the root of `materials/`.
 
+For models on runtime entities, HammeRR reads all local sequences.
+It follows sound files, cues, footstep variants and particle effects.
+Static props and detail props do not play these events.
+An unknown event or unresolved cue stops sharing.
+
 It keeps surface registries, their sound cues and all waves in custom
 preloaded sound scripts. A saved map can override global cues with
 `maps/<map>_level_sounds.txt`. HammeRR includes that script and all its
@@ -96,6 +101,7 @@ Hammer is not supported. Use the plain export for external editing or builds.
   Open validates paths, ZIP checksums, counts and sizes before extraction.
 - At most 4096 custom files, 16 MiB per file, 64 MiB decoded data and 64 MiB ZIP
   data. A VMF is limited to 160 MiB. Up to 32 import folders are accepted.
+- Each entity model can have up to 4096 local sequences and 4096 events in total.
 - Portable paths use lowercase printable ASCII, including spaces. Windows
   forbidden characters, trailing dots/spaces, reserved names, unsafe paths and
   case collisions refuse the package. Content lives under `materials`, `models`,

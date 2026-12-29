@@ -960,12 +960,7 @@ impl GameFs {
             .filter(|mount| mount.ids.iter().any(|id| id == "game"))
         {
             let found = match &mounted.mount {
-                Mount::Pak(pak) => {
-                    pak.verify_index()?;
-                    let found = pak.contains(&path);
-                    pak.verify_index()?;
-                    found
-                }
+                Mount::Pak(pak) => pak.contains(&path)?,
                 Mount::Directory(root) => find_asset_file(root, &path, None)?.is_some(),
             };
             if found {

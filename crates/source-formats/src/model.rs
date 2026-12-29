@@ -5,6 +5,7 @@ use crate::mdl::ModelHeader;
 mod attachments;
 mod bones;
 mod collision;
+mod events;
 mod hardware;
 
 mod physics_rig;
@@ -16,6 +17,7 @@ mod vtx;
 mod vvd;
 
 pub use collision::{CollisionContents, ConvexHull};
+pub use events::{AnimationResources, animation_resources};
 pub use hardware::{
     HardwareCharge, HardwareLayout, HardwareLimits, HardwareSection, MAX_HARDWARE_BYTES,
     MAX_HARDWARE_SECTIONS, MAX_HARDWARE_VERTICES, MAX_HARDWARE_WORK,
@@ -748,7 +750,7 @@ pub fn validate_vtx_material_dependencies(data: &[u8], checksum: i32) -> io::Res
 pub fn capture_material_resources(mdl: &[u8]) -> io::Result<(Vec<String>, Vec<String>)> {
     let resources = material_resources(mdl)?;
     let reader = reader::Reader::new(mdl, 408)?;
-    let sequences = reader.table(0, 188, 192, 212, 4096)?;
+    let sequences = reader.sequences(events::MAX_LOCAL_SEQUENCES)?;
     for index in 0..sequences.len {
         if reader.int(sequences.at(index)? + 24)? != 0 {
             return Err(invalid(

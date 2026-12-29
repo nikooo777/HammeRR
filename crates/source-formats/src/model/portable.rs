@@ -18,7 +18,6 @@ const MAX_METADATA_NODES: usize = 8;
 const MAX_PHYSICS_TEXT_BYTES: usize = 64 * 1024;
 const MAX_PHYSICS_TEXT_NODES: usize = 16 * 1024;
 const ANIMATION_BYTES: usize = 100;
-const SEQUENCE_BYTES: usize = 212;
 const ALL_ZEROS: i32 = 0x20;
 const EMPTY_ANIMATION: [u8; 4] = [u8::MAX, 0, 0, 0];
 
@@ -464,7 +463,7 @@ fn animations(reader: &Reader<'_>, budget: &mut Budget<'_>) -> io::Result<()> {
         }
         string(reader, reader.relative(base, 4)?)?;
     }
-    let sequences = reader.table(0, 188, 192, SEQUENCE_BYTES, 1)?;
+    let sequences = reader.sequences(1)?;
     budget.charge(0, sequences.len)?;
     if animations.len != sequences.len {
         return Err(invalid(

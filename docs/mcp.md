@@ -457,10 +457,11 @@ enabled. Compile also warns. CS:S applies flag 4. Use `get_entity_inspector`
 and `set_entity_properties` to check and change [door and mover settings](physics.md#doors-and-moving-brushes).
 
 `asset_dependency` gives the failed reference and its first source.
-Checks follow mounted files, including break models and ragdolls in PHY
-files. They do not create a package. The dependency pass allows 4,096 queued
-resources, 16,384 existence checks and 256 MiB of reads. It checks file
-presence for textures and audio. A warning can leave a branch incomplete.
+Checks and `portable_map` follow PHY break models, ragdolls and the sound
+and particle events of [entity models](portable-maps.md#attach-assets).
+Checks allow 4,096 queued resources, 16,384 existence checks and 256 MiB of
+reads. They verify file presence and VPK byte ranges for textures and audio
+without decoding them. A warning can leave a branch incomplete.
 Smoke stacks include consecutive frames from 1. Check the connection index
 for `AddOutput` and `Command` notes. These inputs can change assets at runtime.
 Script and scene dependencies give a warning and block portable sharing.

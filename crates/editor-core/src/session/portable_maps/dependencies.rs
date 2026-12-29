@@ -208,6 +208,7 @@ pub(in crate::session) struct Collection<'a> {
     location: Location,
     queued: BTreeSet<String>,
     pending: VecDeque<(String, String, Location)>,
+    entity_models: BTreeMap<String, Location>,
     emission: Option<String>,
     details: Details,
     surfaces: Option<Result<Surfaces, String>>,
@@ -230,6 +231,7 @@ impl<'a> Collection<'a> {
             location: Location::default(),
             queued: BTreeSet::new(),
             pending: VecDeque::new(),
+            entity_models: BTreeMap::new(),
             emission: None,
             details: Details::default(),
             surfaces: None,
@@ -659,7 +661,13 @@ impl<'a> Collection<'a> {
                 && !value.starts_with('*')
             {
                 if value.to_ascii_lowercase().ends_with(".mdl") {
-                    self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
+                    let path = asset_relative(value).map_err(|e| e.to_string())?;
+                    self.enqueue(path.clone(), from)?;
+                    if !map_core::light::is_not_compiled_as_entity(class) {
+                        self.entity_models
+                            .entry(path)
+                            .or_insert_with(|| self.location.clone());
+                    }
                 } else {
                     self.enqueue(crate::sprite_resource::material_path(value)?, from)?;
                 }
@@ -671,13 +679,7 @@ impl<'a> Collection<'a> {
             {
                 self.enqueue(vmt::material_path(value), from)?;
             } else if matches!(kind, Some("sound")) {
-                if value.to_ascii_lowercase().ends_with(".wav")
-                    || value.to_ascii_lowercase().ends_with(".mp3")
-                {
-                    self.enqueue_audio(value, from)?;
-                } else {
-                    self.sound_cue(value, &from)?;
-                }
+                self.sound_reference(value, &from)?;
             }
         }
         Ok(())
@@ -764,6 +766,15 @@ impl<'a> Collection<'a> {
             if let Err(error) = result {
                 self.warn(report, error);
             }
+        }
+    }
+
+    fn sound_reference(&mut self, value: &str, from: &str) -> Result<(), String> {
+        let lower = value.to_ascii_lowercase();
+        if lower.ends_with(".wav") || lower.ends_with(".mp3") {
+            self.enqueue_audio(value, from)
+        } else {
+            self.sound_cue(value, from)
         }
     }
 
@@ -1152,6 +1163,18 @@ impl<'a> Collection<'a> {
                     winner.ok_or_else(|| format!("Missing model material: {path} → {material}"))?,
                     path,
                 )?;
+            }
+            if let Some(location) = self.entity_models.remove(path) {
+                self.location = location;
+                let events =
+                    model::animation_resources(&bytes).map_err(|e| format!("{path}: {e}"))?;
+                let source = format!("{path} animation");
+                for sound in events.sounds {
+                    self.sound_reference(&sound, &source)?;
+                }
+                for effect in events.particles {
+                    self.particle(&effect, &source)?;
+                }
             }
         } else if path.ends_with(".vtx") || path.ends_with(".phy") {
             let stem = LEGACY_VTX

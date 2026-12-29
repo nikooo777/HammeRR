@@ -74,6 +74,10 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
+fn path_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 struct Cursor<'a> {
     remaining: &'a [u8],
 }
@@ -329,8 +333,15 @@ impl Vpk {
         self.entries.is_empty()
     }
 
-    pub fn contains(&self, path: &str) -> bool {
-        self.entries.contains_key(path)
+    pub fn contains(&self, path: &str) -> io::Result<bool> {
+        let Some((entry, _)) = self.bounded_entry(path, usize::MAX)? else {
+            return Ok(false);
+        };
+        if entry.length > 0 {
+            self.open_payload(path, entry)?;
+        }
+        self.verify_index()?;
+        Ok(true)
     }
 
     /// Paths of all files, in no particular order.
@@ -359,28 +370,35 @@ impl Vpk {
         Ok(Some((entry, total)))
     }
 
+    fn open_payload(&self, path: &str, entry: &Entry) -> io::Result<(File, u64)> {
+        let (archive, start) = self.data_location(entry);
+        let file = File::open(&archive).map_err(|error| path_error(&archive, error))?;
+        let metadata = file
+            .metadata()
+            .map_err(|error| path_error(&archive, error))?;
+        if entry.archive == DIR_ARCHIVE {
+            self.verify_index_metadata(&metadata)?;
+        }
+        if !metadata.is_file()
+            || start
+                .checked_add(u64::from(entry.length))
+                .is_none_or(|end| end > metadata.len())
+        {
+            return Err(invalid(format!(
+                "VPK entry {path} lies outside {}",
+                archive.display()
+            )));
+        }
+        Ok((file, start))
+    }
+
     pub fn read_limited(&self, path: &str, maximum: usize) -> io::Result<Option<Vec<u8>>> {
         let Some((entry, total)) = self.bounded_entry(path, maximum)? else {
             return Ok(None);
         };
         let mut data = entry.preload.to_vec();
         if entry.length > 0 {
-            let (archive_path, start) = self.data_location(entry);
-            let mut file = File::open(&archive_path)?;
-            let metadata = file.metadata()?;
-            if entry.archive == DIR_ARCHIVE {
-                self.verify_index_metadata(&metadata)?;
-            }
-            let file_length = metadata.len();
-            if start
-                .checked_add(u64::from(entry.length))
-                .is_none_or(|end| end > file_length)
-            {
-                return Err(invalid(format!(
-                    "VPK entry {path} lies outside {}",
-                    archive_path.display()
-                )));
-            }
+            let (mut file, start) = self.open_payload(path, entry)?;
             data.try_reserve_exact(entry.length as usize)
                 .map_err(|error| invalid(format!("cannot allocate VPK entry {path}: {error}")))?;
             file.seek(SeekFrom::Start(start))?;
@@ -393,7 +411,7 @@ impl Vpk {
             if data.len() != total {
                 return Err(invalid(format!(
                     "{} is truncated reading {path}",
-                    archive_path.display()
+                    self.data_location(entry).0.display()
                 )));
             }
         }
@@ -434,7 +452,7 @@ impl Vpk {
         }
         let physical = paths
             .iter()
-            .map(fs::canonicalize)
+            .map(|file| fs::canonicalize(file).map_err(|error| path_error(file, error)))
             .collect::<io::Result<Vec<_>>>()?;
         for path in physical {
             if !paths.contains(&path) {

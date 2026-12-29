@@ -12,8 +12,9 @@ Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksu
 
 **Works:** Import custom assets from a BSP or folders. Open mounts them from
 the VMF. Save updates the package atomically. Export a plain VMF or a ZIP of
-assets. Checks and sharing follow physics break models and ragdolls. Older
-packages with complete DX9 base models can open without legacy mesh files.
+assets. Checks and sharing follow physics break models, ragdolls and
+animation sounds and particles. Checks flag missing or truncated VPK parts.
+Older packages with complete DX9 base models can open without legacy mesh files.
 Portable maps include water links, brush details, named HDR cubemaps and
 level sound overrides. The standalone compiler uses embedded content first.
 An attached BSP is protected from build output across open documents.

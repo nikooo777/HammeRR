@@ -207,7 +207,6 @@ impl Vpk {
         let mut cur = Cursor { remaining: tree };
         let mut entries = HashMap::new();
         let mut directory_bytes = 0usize;
-        let mut entry_count = 0usize;
         loop {
             let ext = cur.cstr()?;
             if ext.is_empty() {
@@ -237,8 +236,7 @@ impl Vpk {
                         })
                         .filter(|&bytes| bytes <= MAX_DIRECTORY_PATH_BYTES)
                         .ok_or_else(|| invalid("VPK directory path exceeds 1024 bytes"))?;
-                    entry_count += 1;
-                    if entry_count > MAX_DIRECTORY_ENTRIES {
+                    if entries.len() >= MAX_DIRECTORY_ENTRIES {
                         return Err(invalid("VPK directory exceeds 1000000 entries"));
                     }
                     let crc = cur.u32()?;
@@ -283,11 +281,12 @@ impl Vpk {
                             "VPK entry {path} lies outside the embedded data section"
                         )));
                     }
-                    if !entries.contains_key(&path) {
-                        entries
-                            .try_reserve(1)
-                            .map_err(|_| invalid("VPK directory entry allocation failed"))?;
+                    if entries.contains_key(&path) {
+                        return Err(invalid(format!("Duplicate VPK asset path: {path}")));
                     }
+                    entries
+                        .try_reserve(1)
+                        .map_err(|_| invalid("VPK directory entry allocation failed"))?;
                     entries.insert(
                         path,
                         Entry {
@@ -304,7 +303,7 @@ impl Vpk {
         Ok((entries, directory_bytes))
     }
 
-    /// Directory metadata charge, including repeated entries before replacement.
+    /// Directory metadata charge, including paths and preload bytes.
     pub fn directory_bytes(&self) -> usize {
         self.directory_bytes
     }

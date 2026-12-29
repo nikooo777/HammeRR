@@ -259,8 +259,14 @@ or cancelled preparation retains the previous content with an explicit error.
 active reload; wait for the worker to retire before starting another.
 
 Mounts accept single-file VPKs and split archives. When both forms exist,
-`name_dir.vpk` takes precedence over `name.vpk`; a broken preferred index reports
-an error instead of substituting the other package.
+`name_dir.vpk` takes precedence over `name.vpk`. A broken preferred index
+stops the mount. Each asset path must be unique within one VPK. Case and
+slash direction do not distinguish two paths.
+
+> [!NOTE]
+> Use VPK version 2 for files stored inside the index. The Linux CS:S
+> reader can start 16 bytes late in version 1. This does not affect
+> numbered data files.
 
 Watching starts off and lasts for the current document session. It reports
 changes for review; it never applies them automatically. Successful reload

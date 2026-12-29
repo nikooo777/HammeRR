@@ -16,7 +16,9 @@ use source_formats::{
     model, sound,
     vmf::{
         Entity, Vmf,
-        portable::{LEGACY_VTX, MapAssets, asset_path, required_base},
+        portable::{
+            LEGACY_VTX, MapAssets, asset_path, check_model_companion, companion_stem, required_base,
+        },
     },
     vmt::{self, Material},
 };
@@ -25,14 +27,6 @@ use crate::bounded_file::Source;
 
 mod particles;
 mod soundscapes;
-
-fn companion_stem(path: &str) -> Option<&str> {
-    REQUIRED_MESH
-        .into_iter()
-        .chain(LEGACY_VTX)
-        .chain([".phy"])
-        .find_map(|suffix| path.strip_suffix(suffix))
-}
 
 fn effect_field(class: &str, key: &str) -> Option<&'static str> {
     match (class, key.to_ascii_lowercase().as_str()) {
@@ -1190,26 +1184,12 @@ impl<'a> Collection<'a> {
                     self.particle(&effect, &source)?;
                 }
             }
-        } else if let Some(stem) = companion_stem(path) {
-            let &checksum = self
-                .model_checksums
-                .get(stem)
-                .ok_or_else(|| format!("Cannot check {path} without a valid {stem}.mdl"))?;
-            if path.ends_with(".phy") {
-                let resources = source_formats::mdl::physics_resources(&bytes, checksum)
-                    .map_err(|e| format!("{path}: {e}"))?;
-                self.script_nodes(&resources.properties, path)?;
-                for model in resources.break_models {
-                    self.enqueue(model, path)?;
-                }
-            } else if path.ends_with(".vvd") {
-                model::validate_vvd(&bytes, checksum).map_err(|e| format!("{path}: {e}"))?;
-            } else {
-                model::validate_vtx_material_dependencies(&bytes, checksum)
-                    .map_err(|e| format!("{path}: {e}"))?;
+        } else if let Some(resources) = check_model_companion(path, &bytes, &self.model_checksums)?
+        {
+            self.script_nodes(&resources.properties, path)?;
+            for model in resources.break_models {
+                self.enqueue(model, path)?;
             }
-        } else if path.ends_with(".vtx") {
-            return Err(format!("Unsupported model companion: {path}"));
         } else if path.ends_with(".pcf") || path.ends_with(".vcd") || path.ends_with(".res") {
             return Err(format!("Cannot resolve dependencies of {path} from {from}"));
         } else if self.emission.as_deref() != Some(path)

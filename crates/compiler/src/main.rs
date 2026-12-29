@@ -519,25 +519,47 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn prepare_portable_inputs(
-    vmf: &mut Vmf,
-    map: &Path,
-    output: &Path,
+fn verify_portable_files(
+    entries: &std::collections::BTreeMap<&str, &source_formats::bsp::PakEntry>,
+    base: &std::collections::BTreeSet<String>,
     game: &GameFs,
+    captured: &compiler::asset_sources::BuildMaterialSources,
     control: &Control,
-) -> Result<Option<compiler::asset_sources::AssetSourceGuard>, String> {
-    use source_formats::{
-        bsp::{PakArchive, PakEntry},
-        particle, sound,
+) -> Result<(), String> {
+    use source_formats::mdl::{ModelHeader, REQUIRED_MESH};
+
+    let mut checksums = std::collections::BTreeMap::new();
+    let mut check_model = |path: &str, bytes: &[u8]| {
+        if let Some(stem) = path.strip_suffix(".mdl") {
+            let header = ModelHeader::parse(bytes).map_err(|e| format!("{path}: {e}"))?;
+            checksums.insert(stem.to_owned(), header.checksum);
+            for suffix in REQUIRED_MESH {
+                let companion = format!("{stem}{suffix}");
+                if !base.contains(&companion) && !entries.contains_key(companion.as_str()) {
+                    return Err(format!(
+                        "{path} needs unlisted {companion}. Refresh the portable VMF in HammeRR."
+                    ));
+                }
+            }
+        } else {
+            portable::check_model_companion(path, bytes, &checksums)?;
+        }
+        Ok::<_, String>(())
     };
-    let Some(assets) = &vmf.assets else {
-        return Ok(None);
-    };
-    let captured = compiler::asset_sources::BuildMaterialSources::portable();
-    if !assets.base_dependencies().is_empty() {
-        let official = game.css_base_game()?;
-        let limit = source_formats::bsp::PakLimits::default().max_entry_bytes;
-        for path in portable::required_base(assets.base_dependencies()) {
+    let official = (!base.is_empty())
+        .then(|| game.css_base_game())
+        .transpose()?;
+    let limit = source_formats::bsp::PakLimits::default().max_entry_bytes;
+    for headers in [true, false] {
+        let in_pass = |path: &str| path.ends_with(".mdl") == headers;
+        for entry in entries.values().filter(|entry| in_pass(&entry.name)) {
+            control.checkpoint()?;
+            check_model(&entry.name, &entry.data)?;
+        }
+        let Some(official) = &official else {
+            continue;
+        };
+        for path in portable::required_base(base).filter(|path| in_pass(path)) {
             control.checkpoint()?;
             game.validate_case_identity(path)
                 .map_err(|e| format!("{path}: {e}"))?;
@@ -553,13 +575,39 @@ fn prepare_portable_inputs(
                     "Base content {path} is overridden or missing from the CS:S archives. Refresh the portable VMF in HammeRR."
                 ));
             }
+            check_model(path, winner.bytes())?;
         }
     }
+    Ok(())
+}
+
+fn prepare_portable_inputs(
+    vmf: &mut Vmf,
+    map: &Path,
+    output: &Path,
+    game: &GameFs,
+    control: &Control,
+) -> Result<Option<compiler::asset_sources::AssetSourceGuard>, String> {
+    use source_formats::{
+        bsp::{PakArchive, PakEntry},
+        particle, sound,
+    };
+    let Some(assets) = &vmf.assets else {
+        return Ok(None);
+    };
+    let captured = compiler::asset_sources::BuildMaterialSources::portable();
     let entries = assets
         .entries()
         .iter()
         .map(|e| (e.name.as_str(), e))
         .collect::<std::collections::BTreeMap<_, _>>();
+    verify_portable_files(
+        &entries,
+        assets.base_dependencies(),
+        game,
+        &captured,
+        control,
+    )?;
     let entry = |path: &str| entries.get(path).copied();
     for solid in vmf.solids() {
         control.checkpoint()?;

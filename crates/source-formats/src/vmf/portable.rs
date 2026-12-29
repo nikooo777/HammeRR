@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -26,6 +26,38 @@ pub struct MapAssets {
 }
 
 pub const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
+
+pub fn companion_stem(path: &str) -> Option<&str> {
+    crate::mdl::REQUIRED_MESH
+        .into_iter()
+        .chain(LEGACY_VTX)
+        .chain([".phy"])
+        .find_map(|suffix| path.strip_suffix(suffix))
+}
+
+pub fn check_model_companion(
+    path: &str,
+    bytes: &[u8],
+    checksums: &BTreeMap<String, i32>,
+) -> Result<Option<crate::mdl::PhysicsResources>, String> {
+    let Some(stem) = companion_stem(path) else {
+        if path.ends_with(".vtx") {
+            return Err(format!("Unsupported model companion: {path}"));
+        }
+        return Ok(None);
+    };
+    let &checksum = checksums
+        .get(stem)
+        .ok_or_else(|| format!("Cannot check {path} without a valid {stem}.mdl"))?;
+    if path.ends_with(".phy") {
+        crate::mdl::physics_resources(bytes, checksum).map(Some)
+    } else if path.ends_with(".vvd") {
+        crate::model::validate_vvd(bytes, checksum).map(|()| None)
+    } else {
+        crate::model::validate_vtx_material_dependencies(bytes, checksum).map(|()| None)
+    }
+    .map_err(|error| format!("{path}: {error}"))
+}
 
 pub fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     paths.iter().filter(|path| {

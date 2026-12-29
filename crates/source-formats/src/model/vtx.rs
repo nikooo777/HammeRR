@@ -41,7 +41,7 @@ impl Traversal<'_, '_, '_> {
     fn group(
         &mut self,
         base: usize,
-        mesh: &Mesh,
+        mesh: Option<&Mesh>,
         lod: usize,
         mut output: Option<&mut Vec<u32>>,
         hardware: &mut Option<HardwareLayout>,
@@ -49,7 +49,12 @@ impl Traversal<'_, '_, '_> {
         let vertices = self.reader.table(base, 0, 4, 9, MAX_VERTICES)?;
         let indices = self.reader.table(base, 8, 12, 2, MAX_INDICES)?;
         let strips = self.reader.table(base, 16, 20, 27, MAX_GROUPS)?;
-        self.consume(1 + vertices.len + indices.len + strips.len)?;
+        let entries = if mesh.is_some() {
+            vertices.len + indices.len
+        } else {
+            0
+        };
+        self.consume(1 + entries + strips.len)?;
         if self.budget.enabled() && self.reader.byte(base + 24)? != HARDWARE_SKINNED {
             return Err(invalid(
                 "VTX hardware layout requires ordinary hardware-skinned groups",
@@ -57,15 +62,19 @@ impl Traversal<'_, '_, '_> {
         }
         self.budget.group(vertices.len)?;
         self.budget.array::<u32>(vertices.len)?;
-        let mut mapped = Vec::with_capacity(vertices.len);
-        for vertex in 0..vertices.len {
-            self.budget.checkpoint(vertex)?;
-            let original = usize::from(self.reader.short(vertices.at(vertex)? + 4)?);
-            if original >= mesh.count || (self.budget.enabled() && original >= mesh.lod_counts[lod])
-            {
-                return Err(invalid("VTX vertex is outside its MDL mesh"));
+        let mut mapped = Vec::new();
+        if let Some(mesh) = mesh {
+            mapped.reserve_exact(vertices.len);
+            for vertex in 0..vertices.len {
+                self.budget.checkpoint(vertex)?;
+                let original = usize::from(self.reader.short(vertices.at(vertex)? + 4)?);
+                if original >= mesh.count
+                    || (self.budget.enabled() && original >= mesh.lod_counts[lod])
+                {
+                    return Err(invalid("VTX vertex is outside its MDL mesh"));
+                }
+                mapped.push((mesh.first + original) as u32);
             }
-            mapped.push((mesh.first + original) as u32);
         }
         if self.budget.enabled() {
             for index in 0..indices.len {
@@ -106,15 +115,15 @@ impl Traversal<'_, '_, '_> {
                     "VTX triangle-list index count must be divisible by three",
                 ));
             }
+            if mesh.is_none() {
+                continue;
+            }
             let triangle_count = if mode == 1 {
                 count / 3
             } else {
                 count.saturating_sub(2)
             };
             self.consume(triangle_count)?;
-            if output.is_none() && !self.budget.enabled() {
-                continue;
-            }
             let triangle_indices = triangle_count
                 .checked_mul(3)
                 .ok_or_else(|| invalid("VTX triangle index count overflow"))?;
@@ -202,7 +211,10 @@ fn checked_lods(reader: &Reader<'_>, checksum: i32) -> io::Result<usize> {
 pub(super) fn validate_material_dependencies(data: &[u8], checksum: i32) -> io::Result<()> {
     let reader = Reader::new(data, 36)?;
     let lods = checked_lods(&reader, checksum)?;
-    replacements(&reader, lods, &mut Budget::ordinary())
+    let mut budget = Budget::ordinary();
+    replacements(&reader, lods, &mut budget)?;
+    traverse(reader, lods, None, None, &mut budget)?;
+    Ok(())
 }
 
 pub fn parse(
@@ -221,17 +233,28 @@ pub fn parse(
         }
         replacements(&reader, lod_count, budget)?;
     }
-    let bodies = reader.table(0, 28, 32, 8, MAX_BODY_PARTS)?;
-    if bodies.len != meshes.len() {
-        return Err(invalid("VTX body parts do not match MDL"));
-    }
-    let mut hardware = budget.enabled().then(|| HardwareLayout {
+    let hardware = budget.enabled().then(|| HardwareLayout {
         checksum,
         lods: lod_count,
         root_lod: root_lod.min(lod_count - 1),
         sections: Vec::new(),
         vertices: Vec::new(),
     });
+    traverse(reader, lod_count, Some(meshes), hardware, budget)
+}
+
+fn traverse(
+    reader: Reader<'_>,
+    lod_count: usize,
+    meshes: Option<&[Vec<Vec<Mesh>>]>,
+    mut hardware: Option<HardwareLayout>,
+    budget: &mut Budget<'_>,
+) -> io::Result<Geometry> {
+    let bodies = reader.table(0, 28, 32, 8, MAX_BODY_PARTS)?;
+    if meshes.is_some_and(|meshes| bodies.len != meshes.len()) {
+        return Err(invalid("VTX body parts do not match MDL"));
+    }
+    let all_lods = meshes.is_none() || budget.enabled();
     budget.array::<Vec<std::ops::Range<usize>>>(bodies.len)?;
     let mut traversal = Traversal {
         reader,
@@ -241,55 +264,54 @@ pub fn parse(
     };
     let mut parts = Vec::new();
     let mut model_ranges = Vec::with_capacity(bodies.len);
-    for (body, body_meshes) in meshes.iter().enumerate() {
+    for body in 0..bodies.len {
+        let body_meshes = meshes.map(|meshes| &meshes[body]);
         let models = traversal
             .reader
             .table(bodies.at(body)?, 0, 4, 8, MAX_MODELS)?;
-        if models.len != body_meshes.len() {
+        if body_meshes.is_some_and(|meshes| models.len != meshes.len()) {
             return Err(invalid("VTX body models do not match MDL"));
         }
-        if traversal.budget.enabled() {
+        if all_lods {
             traversal.consume(models.len)?;
         }
         traversal
             .budget
             .array::<std::ops::Range<usize>>(models.len)?;
-        let mut ranges = Vec::with_capacity(models.len);
-        for (model_index, model_meshes) in body_meshes.iter().enumerate() {
+        let mut ranges = Vec::with_capacity(body_meshes.map_or(0, Vec::len));
+        for model_index in 0..models.len {
+            let model_meshes = body_meshes.map(|meshes| &meshes[model_index]);
             let first = parts.len();
             let lods = traversal
                 .reader
                 .table(models.at(model_index)?, 0, 4, 12, MAX_LODS)?;
-            if lods.len == 0 && model_meshes.is_empty() && !traversal.budget.enabled() {
+            if lods.len == 0 && model_meshes.is_some_and(Vec::is_empty) && !all_lods {
                 ranges.push(first..first);
                 continue;
             }
-            if traversal.budget.enabled() && lods.len != lod_count {
+            if all_lods && lods.len != lod_count && !(meshes.is_none() && lods.len == 0) {
                 return Err(invalid(
                     "VTX model LOD count does not match its file header",
                 ));
             }
-            let retained_lods = if traversal.budget.enabled() {
-                lods.len
-            } else {
-                1
-            };
+            let retained_lods = if all_lods { lods.len } else { 1 };
             for lod in 0..retained_lods {
                 let lod_base = lods.at(lod)?;
                 let vtx_meshes = traversal.reader.table(lod_base, 0, 4, 9, MAX_MESHES)?;
-                if vtx_meshes.len != model_meshes.len() {
+                if model_meshes.is_some_and(|meshes| vtx_meshes.len != meshes.len()) {
                     return Err(invalid("VTX LOD meshes do not match MDL"));
                 }
                 if traversal.budget.enabled() {
                     traversal.reader.float(lod_base + 8)?;
                 }
-                if traversal.budget.enabled() {
+                if all_lods {
                     traversal.consume(vtx_meshes.len)?;
                 }
                 if lod == 0 && traversal.budget.enabled() {
-                    traversal.budget.reserve(&mut parts, model_meshes.len())?;
+                    traversal.budget.reserve(&mut parts, vtx_meshes.len)?;
                 }
-                for (index, mesh) in model_meshes.iter().enumerate() {
+                for index in 0..vtx_meshes.len {
+                    let mesh = model_meshes.map(|meshes| &meshes[index]);
                     let mesh_base = vtx_meshes.at(index)?;
                     if traversal.budget.enabled() && traversal.reader.byte(mesh_base + 8)? != 0 {
                         return Err(invalid(
@@ -320,7 +342,9 @@ pub fn parse(
                             });
                         }
                     }
-                    if lod == 0 {
+                    if lod == 0
+                        && let Some(mesh) = mesh
+                    {
                         parts.push(Part {
                             material: mesh.material,
                             indices: output,
@@ -328,7 +352,9 @@ pub fn parse(
                     }
                 }
             }
-            ranges.push(first..parts.len());
+            if model_meshes.is_some() {
+                ranges.push(first..parts.len());
+            }
         }
         model_ranges.push(ranges);
     }

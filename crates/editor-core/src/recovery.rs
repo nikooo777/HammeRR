@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::bounded_file::Source;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use source_formats::vmf::{Vmf, portable::MAX_VMF_BYTES};
 
 mod settings;
@@ -67,6 +68,68 @@ pub struct Entry {
     pub kind: Kind,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Manifest {
+    #[serde(flatten)]
+    entry: Entry,
+    #[serde(default, deserialize_with = "read_sha256")]
+    sha256: Option<String>,
+}
+
+fn read_sha256<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let hash = String::deserialize(input)?;
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(serde::de::Error::custom(
+            "Invalid recovery snapshot SHA-256",
+        ));
+    }
+    Ok(Some(hash.to_ascii_lowercase()))
+}
+
+#[derive(Clone)]
+pub(crate) struct StoredSnapshot {
+    pub(crate) store: Store,
+    manifest: Manifest,
+    payload: Source,
+}
+
+impl StoredSnapshot {
+    pub(crate) fn entry(&self) -> &Entry {
+        &self.manifest.entry
+    }
+
+    pub(crate) fn retained(&self) -> Result<bool, String> {
+        let id = &self.entry().id;
+        let Some(current) = self.store.find_manifest(id)? else {
+            return Ok(false);
+        };
+        if current != self.manifest {
+            return Err(format!("Recovery snapshot {id} changed on disk"));
+        }
+        self.payload
+            .verify()
+            .map_err(|error| format!("Recovery snapshot {id} changed on disk: {error}"))?;
+        Ok(true)
+    }
+
+    pub(crate) fn prune(&self, keep: usize) -> Result<(), String> {
+        if !self.retained()? {
+            return Err(format!(
+                "Recovery snapshot {} is no longer available",
+                self.entry().id
+            ));
+        }
+        self.store.prune(self.entry(), keep)
+    }
+
+    pub(crate) fn discard(&self) -> Result<(), String> {
+        if self.retained()? {
+            self.store.delete(&self.entry().id)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Listing {
     pub entries: Vec<Entry>,
@@ -102,6 +165,10 @@ fn valid_id(id: &str) -> bool {
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
+    publish_file(path, data).map(drop)
+}
+
+fn publish_file(path: &Path, data: &[u8]) -> Result<fs::File, String> {
     let (destination, metadata) = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_symlink() => {
             let destination = path
@@ -141,8 +208,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     temporary
         .persist(&destination)
-        .map_err(|e| format!("{}: {}", path.display(), e.error))?;
-    Ok(())
+        .map_err(|e| format!("{}: {}", path.display(), e.error))
 }
 
 impl Store {
@@ -150,12 +216,12 @@ impl Store {
         LISTING_REVISION.load(Ordering::Relaxed)
     }
 
-    fn entry(&self, id: &str) -> Result<Entry, String> {
-        self.find_entry(id)?
+    fn manifest(&self, id: &str) -> Result<Manifest, String> {
+        self.find_manifest(id)?
             .ok_or_else(|| format!("Recovery snapshot {id} is no longer available"))
     }
 
-    pub(crate) fn find_entry(&self, id: &str) -> Result<Option<Entry>, String> {
+    fn find_manifest(&self, id: &str) -> Result<Option<Manifest>, String> {
         if !valid_id(id) {
             return Err("Invalid recovery snapshot ID".into());
         }
@@ -171,8 +237,9 @@ impl Store {
         let manifest = Source::capture(&path, MAX_MANIFEST_BYTES)
             .and_then(Source::read)
             .map_err(|e| e.to_string())?;
-        let entry: Entry =
+        let manifest: Manifest =
             serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", path.display()))?;
+        let entry = &manifest.entry;
         if entry.format != FORMAT_VERSION || entry.id != id {
             return Err("Unsupported or mismatched recovery manifest".into());
         }
@@ -183,7 +250,7 @@ impl Store {
         if !map_metadata.is_file() || map_metadata.len() != entry.bytes {
             return Err("Recovery snapshot is incomplete or changed on disk".into());
         }
-        Ok(Some(entry))
+        Ok(Some(manifest))
     }
 
     pub fn list(&self) -> Result<Listing, String> {
@@ -207,8 +274,8 @@ impl Store {
             else {
                 continue;
             };
-            match self.entry(id) {
-                Ok(entry) => listing.entries.push(entry),
+            match self.manifest(id) {
+                Ok(manifest) => listing.entries.push(manifest.entry),
                 Err(error) => listing.warnings.push(error),
             }
         }
@@ -228,6 +295,18 @@ impl Store {
         kind: Kind,
         data: &[u8],
     ) -> Result<Entry, String> {
+        self.write_retained(document_key, source_path, title, kind, data)
+            .map(|stored| stored.manifest.entry)
+    }
+
+    pub(crate) fn write_retained(
+        &self,
+        document_key: &str,
+        source_path: Option<&Path>,
+        title: &str,
+        kind: Kind,
+        data: &[u8],
+    ) -> Result<StoredSnapshot, String> {
         Vmf::check_size(data.len() as u64).map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.directory)
             .map_err(|e| format!("{}: {e}", self.directory.display()))?;
@@ -247,22 +326,34 @@ impl Store {
             bytes: data.len() as u64,
             kind,
         };
-        let manifest = serde_json::to_vec_pretty(&entry).map_err(|e| e.to_string())?;
-        if manifest.len() as u64 > MAX_MANIFEST_BYTES {
+        let manifest = Manifest {
+            entry,
+            sha256: Some(format!("{:x}", Sha256::digest(data))),
+        };
+        let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+        if json.len() as u64 > MAX_MANIFEST_BYTES {
             return Err("Recovery metadata is too large".into());
         }
         let map_path = self.directory.join(format!("{id}.vmf"));
-        atomic_write(&map_path, data)?;
-        if let Err(error) = atomic_write(&self.directory.join(format!("{id}.json")), &manifest) {
-            let _ = fs::remove_file(&map_path);
+        let file = publish_file(&map_path, data)?;
+        let payload = Source::capture_written(&map_path, file, MAX_VMF_BYTES as u64)
+            .map_err(|error| format!("{}: {error}", map_path.display()))?;
+        if let Err(error) = atomic_write(&self.directory.join(format!("{id}.json")), &json) {
+            if payload.verify().is_ok() {
+                let _ = fs::remove_file(&map_path);
+            }
             return Err(error);
         }
         LISTING_REVISION.fetch_add(1, Ordering::Relaxed);
-        Ok(entry)
+        Ok(StoredSnapshot {
+            store: self.clone(),
+            manifest,
+            payload,
+        })
     }
 
     pub fn read(&self, id: &str) -> Result<(Entry, String), String> {
-        let entry = self.entry(id)?;
+        let Manifest { entry, sha256 } = self.manifest(id)?;
         let path = self.directory.join(format!("{id}.vmf"));
         let bytes = Source::capture(&path, MAX_VMF_BYTES as u64)
             .and_then(Source::read)
@@ -270,11 +361,16 @@ impl Store {
         if bytes.len() as u64 != entry.bytes {
             return Err("Recovery snapshot changed while reading".into());
         }
+        if let Some(expected) = sha256
+            && expected != format!("{:x}", Sha256::digest(&bytes))
+        {
+            return Err(format!("Recovery snapshot {id} failed its SHA-256 check"));
+        }
         Ok((entry, String::from_utf8(bytes).map_err(|e| e.to_string())?))
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
-        self.entry(id)?;
+        self.manifest(id)?;
         fs::remove_file(self.directory.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
         LISTING_REVISION.fetch_add(1, Ordering::Relaxed);
         fs::remove_file(self.directory.join(format!("{id}.vmf"))).map_err(|e| e.to_string())?;
@@ -287,7 +383,7 @@ impl Store {
         }
         let listing = self.list()?;
         if !listing.entries.contains(pinned) {
-            self.entry(&pinned.id)?;
+            self.manifest(&pinned.id)?;
             return Err(format!(
                 "Recovery snapshot {} changed during cleanup",
                 pinned.id

@@ -57,6 +57,10 @@ fn open_target(_path: &Path) -> io::Result<File> {
 }
 
 impl Source {
+    pub(crate) fn target(&self) -> &Path {
+        &self.target
+    }
+
     pub(crate) fn verify(&self) -> io::Result<()> {
         if self.requested.canonicalize()? != self.target
             || !same_metadata(&self.metadata, &fs::symlink_metadata(&self.target)?)
@@ -97,6 +101,34 @@ impl Source {
         Ok(source)
     }
 
+    pub(crate) fn capture_written(path: &Path, writer: File, limit: u64) -> io::Result<Self> {
+        #[cfg(windows)]
+        let identity = {
+            let identity = source_formats::file_publication::FileIdentity::from_file(&writer)?;
+            drop(writer);
+            identity
+        };
+        let source = Self::capture(path, limit)?;
+        #[cfg(windows)]
+        if source.identity != identity {
+            return Err(io::Error::other("File changed after writing"));
+        }
+        #[cfg(not(windows))]
+        source.verify_opened(&writer)?;
+        Ok(source)
+    }
+
+    fn verify_opened(&self, file: &File) -> io::Result<()> {
+        if !same_metadata(&self.metadata, &file.metadata()?) {
+            return Err(io::Error::other("File changed while opening"));
+        }
+        #[cfg(windows)]
+        if source_formats::file_publication::FileIdentity::from_file(file)? != self.identity {
+            return Err(io::Error::other("File changed while opening"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn read(self) -> io::Result<Vec<u8>> {
         self.read_controlled(|| Ok(()))
     }
@@ -107,13 +139,7 @@ impl Source {
     ) -> io::Result<Vec<u8>> {
         checkpoint()?;
         let file = open_target(&self.target)?;
-        if !same_metadata(&self.metadata, &file.metadata()?) {
-            return Err(io::Error::other("File changed while opening"));
-        }
-        #[cfg(windows)]
-        if source_formats::file_publication::FileIdentity::from_file(&file)? != self.identity {
-            return Err(io::Error::other("File changed while opening"));
-        }
+        self.verify_opened(&file)?;
         let maximum = self
             .metadata
             .len()

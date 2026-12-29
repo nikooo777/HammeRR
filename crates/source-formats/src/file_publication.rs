@@ -400,8 +400,8 @@ impl BoundDestination {
         &self.physical
     }
 
-    pub fn claim_slots(&self) -> Vec<FileSlot> {
-        self.slots.clone()
+    pub fn claim_slots(&self) -> &[FileSlot] {
+        &self.slots
     }
 
     pub fn file_identities(&self) -> Vec<FileIdentity> {

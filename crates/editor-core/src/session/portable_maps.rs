@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use source_formats::{
-    bsp::PakArchive,
+    bsp::{PakArchive, PakLimits},
     file_publication::{BoundDestination, Policy},
     gamefs::GameFs,
     vmf::{
@@ -13,7 +13,7 @@ use source_formats::{
 };
 
 use super::{Actor, Session};
-use crate::bounded_file::Source;
+use crate::{bounded_file::Source, path_claims::overlaps};
 
 mod dependencies;
 pub(super) use dependencies::{Collection, Prepared, Sources};
@@ -69,7 +69,24 @@ fn cache_directory() -> Result<PathBuf, String> {
 impl Session {
     pub fn portable_map_state(&self) -> Value {
         let assets = self.document.vmf().assets.as_deref();
-        json!({"enabled":assets.is_some(),"files":assets.map_or(0,|p|p.entries().len()),"decoded_bytes":assets.map_or(0,MapAssets::decoded_bytes),"compressed_bytes":assets.map_or(0,MapAssets::compressed_bytes),"sha256":assets.map(MapAssets::digest),"base_dependencies":assets.map_or(0,|p|p.base_dependencies().len()),"source_bsp":self.portable_sources.companion_path(),"content_roots":self.portable_sources.roots,"version":1,"limits":{"files":4096,"file_bytes":16*1024*1024,"decoded_bytes":64*1024*1024,"archive_bytes":64*1024*1024}})
+        let limits = PakLimits::default();
+        json!({
+            "enabled": assets.is_some(),
+            "files": assets.map_or(0, |p| p.entries().len()),
+            "decoded_bytes": assets.map_or(0, MapAssets::decoded_bytes),
+            "compressed_bytes": assets.map_or(0, MapAssets::compressed_bytes),
+            "sha256": assets.map(MapAssets::digest),
+            "base_dependencies": assets.map_or(0, |p| p.base_dependencies().len()),
+            "source_bsp": self.portable_sources.companion_path(),
+            "content_roots": self.portable_sources.roots,
+            "version": 1,
+            "limits": {
+                "files": limits.max_entries,
+                "file_bytes": limits.max_entry_bytes,
+                "decoded_bytes": limits.max_total_bytes,
+                "archive_bytes": limits.max_archive_bytes
+            }
+        })
     }
 
     pub(super) fn prepare_map_asset_game(
@@ -126,9 +143,10 @@ impl Session {
     fn reserve_export(
         &self,
         destination: &Path,
-        options: &Options,
+        action: Action,
+        input: Option<&Source>,
     ) -> Result<super::MapOutput, String> {
-        let extension = if matches!(options.action, Action::ExportAssets) {
+        let extension = if matches!(action, Action::ExportAssets) {
             "zip"
         } else {
             "vmf"
@@ -141,22 +159,16 @@ impl Session {
         }
         let bound = BoundDestination::capture(destination, Policy::FollowSource)
             .map_err(|e| e.to_string())?;
-        if self
-            .file_claims
-            .source
-            .as_ref()
-            .is_some_and(|claim| claim.destination().physical_path() == bound.physical_path())
-        {
-            return Err("Export to a different file; use Save to update the open VMF".into());
+        if let Some(input) = input {
+            let source = BoundDestination::capture(input.target(), Policy::DirectSource)
+                .map_err(|e| e.to_string())?;
+            if overlaps(&source, &bound) {
+                return Err("Choose a different export file to preserve the source VMF".into());
+            }
         }
-        if let Some(source) = &options.source_vmf
-            && source.canonicalize().map_err(|e| e.to_string())? == bound.physical_path()
-        {
-            return Err(
-                "Export the source VMF to a different file; original input is preserved".into(),
-            );
-        }
-        self.reserve_map_output(&bound)
+        let output = self.reserve_map_output(&bound)?;
+        output.claim.check_export()?;
+        Ok(output)
     }
 
     pub fn portable_map(&mut self, actor: Actor, options: Options) -> Result<Value, String> {
@@ -190,7 +202,10 @@ impl Session {
             .map(|path| Source::capture(path, MAX_VMF_BYTES as u64).map_err(|e| e.to_string()))
             .transpose()?;
         let export = match options.destination.as_deref() {
-            Some(path) => Some((path, self.reserve_export(path, &options)?)),
+            Some(path) => Some((
+                path,
+                self.reserve_export(path, options.action, input.as_ref())?,
+            )),
             None => None,
         };
         let mut vmf = match &input {
@@ -201,19 +216,24 @@ impl Session {
             }
             None => self.document.snapshot_for_save(),
         };
-        let mut sources = Sources {
-            bsp: options
-                .companion_bsp
-                .as_deref()
-                .map(|path| self.file_claims.companion(path))
-                .transpose()?,
-            roots: options.content_roots,
-        };
-        if options.source_vmf.is_none() && sources.bsp.is_none() && sources.roots.is_empty() {
-            sources = self.portable_sources.clone();
-            sources.refresh_companion(&self.file_claims)?;
-        }
+        let sources;
         let prepared = if matches!(options.action, Action::Attach | Action::Share) {
+            sources = if input.is_none()
+                && options.companion_bsp.is_none()
+                && options.content_roots.is_empty()
+            {
+                self.portable_sources.refresh_companion(&self.file_claims)?;
+                self.portable_sources.clone()
+            } else {
+                Sources {
+                    bsp: options
+                        .companion_bsp
+                        .as_deref()
+                        .map(|path| self.file_claims.companion(path))
+                        .transpose()?,
+                    roots: options.content_roots,
+                }
+            };
             let source_game = if options.source_vmf.is_some() {
                 Arc::new(
                     self.game
@@ -233,30 +253,27 @@ impl Session {
                 options.destination.as_deref(),
             )?;
             vmf.assets = Some(prepared.assets.clone());
+            if matches!(options.action, Action::Attach) {
+                let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
+                prepared.verify()?;
+                self.document.set_map_assets(vmf.assets);
+                self.portable_sources = sources;
+                self.game = game;
+                self.reset_mounted_content_assets();
+                self.content_sources_changed(None);
+                self.changed();
+                self.log(
+                    actor,
+                    "Attached portable map assets; Save will retain and refresh the package",
+                );
+                return Ok(self.portable_map_state());
+            }
             Some(prepared)
         } else {
             None
         };
         if let Some(input) = &input {
             input.verify().map_err(|e| e.to_string())?;
-        }
-        if matches!(options.action, Action::Attach) {
-            let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
-            prepared
-                .as_ref()
-                .ok_or("Asset import was not prepared")?
-                .verify()?;
-            self.document.set_map_assets(vmf.assets);
-            self.portable_sources = sources;
-            self.game = game;
-            self.reset_mounted_content_assets();
-            self.content_sources_changed(None);
-            self.changed();
-            self.log(
-                actor,
-                "Attached portable map assets; Save will retain and refresh the package",
-            );
-            return Ok(self.portable_map_state());
         }
         let (destination, mut output) = export.ok_or("Missing export destination")?;
         let assets = vmf.assets.clone();
@@ -287,6 +304,7 @@ impl Session {
         if let Some(input) = &input {
             input.verify().map_err(|e| e.to_string())?;
         }
+        output.claim.check_export()?;
         let (_, warning) = output.commit()?;
         self.log(
             actor,

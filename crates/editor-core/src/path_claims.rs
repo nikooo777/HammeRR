@@ -1,4 +1,4 @@
-use source_formats::file_publication::BoundDestination;
+use source_formats::file_publication::{BoundDestination, Policy};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -64,9 +64,8 @@ impl Binding {
     }
 
     pub fn companion(&self, path: &std::path::Path) -> Result<Claim, String> {
-        let destination =
-            BoundDestination::capture(path, source_formats::file_publication::Policy::FollowSource)
-                .map_err(|error| format!("Companion BSP {}: {error}", path.display()))?;
+        let destination = BoundDestination::capture(path, Policy::FollowSource)
+            .map_err(|error| format!("Companion BSP {}: {error}", path.display()))?;
         let mut claims = self
             .authority
             .reserve(self.owner, vec![(Kind::Companion, destination)])?;
@@ -154,8 +153,9 @@ impl Authority {
     }
 }
 
-fn overlaps(a: &BoundDestination, b: &BoundDestination) -> bool {
-    a.physical_path() == b.physical_path()
+pub(crate) fn overlaps(a: &BoundDestination, b: &BoundDestination) -> bool {
+    a.authored_path() == b.authored_path()
+        || a.physical_path() == b.physical_path()
         || a.claim_slots()
             .iter()
             .any(|slot| b.claim_slots().contains(slot))
@@ -198,6 +198,50 @@ impl Claim {
             .expect("live claim has a retained destination")
             .destination
             .clone()
+    }
+
+    pub fn check_export(&self) -> Result<(), String> {
+        let output = self.destination();
+        let replacing = !output.file_identities().is_empty();
+        let inputs = self
+            .0
+            .authority
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .iter()
+            .filter(|record| {
+                record.id != self.0.id && matches!(record.kind, Kind::Source | Kind::Companion)
+            })
+            .map(|record| record.destination.clone())
+            .collect::<Vec<_>>();
+        for input in inputs {
+            let path = input.authored_path();
+            let conflict = || {
+                format!(
+                    "Choose a different export file to preserve {}",
+                    path.display()
+                )
+            };
+            if overlaps(&input, &output) {
+                return Err(conflict());
+            }
+            if !replacing {
+                continue;
+            }
+            let current = match path.canonicalize() {
+                Ok(current) => current,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            };
+            let live = BoundDestination::capture(&current, Policy::DirectSource)
+                .map_err(|error| format!("{}: {error}", current.display()))?;
+            if overlaps(&live, &output) {
+                return Err(conflict());
+            }
+        }
+        Ok(())
     }
 
     pub fn published(&self, destination: BoundDestination) {

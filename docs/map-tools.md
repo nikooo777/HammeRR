@@ -175,9 +175,13 @@ Notes use checked, segmented VMF world properties. Old HammeRR root-block notes 
 
 Opening a copy never overwrites your map file.
 The copy keeps the recorded map name for level sounds, soundscapes and
-particles. Use **File → Save as…** to choose a file for the recovered map.
-If you delete the latest copy from another tab, the dirty map becomes
-eligible for autosave again. You do not need to edit it first.
+particles. If you save through a link with a different name, the backup
+of the previous file keeps its original map name.
+Use **File → Save as…** to choose a file for the recovered map.
+
+If the latest copy changes or disappears, autosave can capture the same
+edits again. **Open copy** checks the SHA-256 digest of new copies.
+Older copies have no digest.
 
 ## Limits
 

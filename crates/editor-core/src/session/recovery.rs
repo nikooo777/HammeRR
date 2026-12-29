@@ -10,6 +10,7 @@ use source_formats::vmf::{Vmf, portable::MAX_VMF_BYTES};
 use super::{Actor, BufferReplacementReview, Document, Session, Snapshot};
 use crate::recovery::{
     Authority, Entry, Kind, Listing, Settings, SettingsSnapshot, SettingsUpdate, Store,
+    StoredSnapshot,
 };
 
 pub(super) struct State {
@@ -20,7 +21,7 @@ pub(super) struct State {
     source_path: Option<PathBuf>,
     title: String,
     last_attempt: Instant,
-    captured: Option<(Snapshot, Entry)>,
+    captured: Option<(Snapshot, StoredSnapshot)>,
     storage_error: Option<String>,
     snapshot_error: Option<String>,
     retention_error: Option<String>,
@@ -136,8 +137,7 @@ impl Observer {
 }
 
 pub(super) struct RecoveryBackup {
-    entry: Entry,
-    store: Store,
+    snapshot: StoredSnapshot,
     keep: usize,
 }
 
@@ -176,7 +176,7 @@ enum Phase {
 
 struct Origin {
     phase: AtomicU8,
-    outcome: Mutex<Option<Result<Entry, String>>>,
+    outcome: Mutex<Option<Result<StoredSnapshot, String>>>,
 }
 
 impl Origin {
@@ -200,14 +200,16 @@ impl Origin {
     fn claim_finish(
         &self,
         supplied: &Result<Entry, String>,
-    ) -> Result<Result<Entry, String>, String> {
+    ) -> Result<Result<StoredSnapshot, String>, String> {
         let phase = self.phase.load(Ordering::Acquire);
-        let (from, outcome) = if phase == Phase::Admitted as u8 && supplied.is_err() {
-            (Phase::Admitted, supplied.clone())
+        let (from, outcome) = if phase == Phase::Admitted as u8
+            && let Err(error) = supplied
+        {
+            (Phase::Admitted, Err(error.clone()))
         } else if phase == Phase::Ready as u8 {
             let outcome = self.outcome.lock().expect("Recovery outcome lock poisoned");
             let outcome = outcome.as_ref().expect("Ready recovery outcome missing");
-            if outcome != supplied {
+            if outcome.as_ref().map(StoredSnapshot::entry) != supplied.as_ref() {
                 return Err("Recovery snapshot result does not belong to this request".into());
             }
             (Phase::Ready, outcome.clone())
@@ -223,7 +225,7 @@ impl Origin {
 
 struct WriteScope<'a> {
     origin: &'a Origin,
-    outcome: Option<Result<Entry, String>>,
+    outcome: Option<Result<StoredSnapshot, String>>,
 }
 
 impl Drop for WriteScope<'_> {
@@ -268,7 +270,7 @@ impl RecoveryRequest {
         let outcome = super::serialize_map(&self.vmf)
             .map_err(|error| format!("Cannot serialize recovery snapshot: {error}"))
             .and_then(|text| {
-                self.store.write(
+                self.store.write_retained(
                     &self.document_key,
                     self.source_path.as_deref(),
                     &self.title,
@@ -276,8 +278,13 @@ impl RecoveryRequest {
                     text.as_bytes(),
                 )
             });
-        writing.outcome = Some(outcome.clone());
-        outcome
+        let result = outcome
+            .as_ref()
+            .map(StoredSnapshot::entry)
+            .cloned()
+            .map_err(Clone::clone);
+        writing.outcome = Some(outcome);
+        result
     }
 }
 
@@ -439,19 +446,16 @@ impl Session {
             pending: self.document.is_dirty(),
             storage_error: self.recovery.storage_error.clone(),
         };
-        if let (Some(store), Some((snapshot, entry))) =
+        if let (Some(store), Some((snapshot, stored))) =
             (&self.recovery.store, &self.recovery.captured)
+            && store.directory == stored.store.directory
         {
-            match store.find_entry(&entry.id) {
-                Ok(Some(retained)) if retained == *entry => {
-                    coverage.last_entry = Some(entry);
+            match stored.retained() {
+                Ok(true) => {
+                    coverage.last_entry = Some(stored.entry());
                     coverage.pending &= !self.current_snapshot(snapshot);
                 }
-                Ok(Some(_)) => {
-                    coverage.storage_error =
-                        Some(format!("Recovery snapshot {} changed on disk", entry.id))
-                }
-                Ok(None) => {}
+                Ok(false) => {}
                 Err(error) => coverage.storage_error = Some(error),
             }
         }
@@ -645,15 +649,16 @@ impl Session {
         self.recovery.last_attempt = Instant::now();
         self.recovery.changed();
         match result {
-            Ok(entry) => {
+            Ok(stored) => {
                 self.recovery.snapshot_error = None;
                 self.recovery.retention_error = None;
+                let entry = stored.entry().clone();
+                let retention_error = stored.prune(request.keep).err();
                 if request.snapshot.generation == self.document_generation
                     && request.document_key == self.recovery.document_key
                 {
-                    self.recovery.captured = Some((request.snapshot.clone(), entry.clone()));
+                    self.recovery.captured = Some((request.snapshot.clone(), stored));
                 }
-                let retention_error = request.store.prune(&entry, request.keep).err();
                 if let Some(error) = &retention_error {
                     self.recovery.retention_error = Some(error.clone());
                     self.log(
@@ -692,7 +697,7 @@ impl Session {
             .recovery
             .captured
             .as_ref()
-            .is_some_and(|(_, entry)| entry.id == id)
+            .is_some_and(|(_, stored)| stored.entry().id == id)
         {
             self.recovery.captured = None;
         }
@@ -775,7 +780,7 @@ impl Session {
         destination: &source_formats::file_publication::BoundDestination,
         metadata: &PathMetadata,
     ) -> Result<Option<RecoveryBackup>, String> {
-        let Some(store) = self.recovery.store.clone() else {
+        let Some(store) = &self.recovery.store else {
             return Ok(None);
         };
         let keep = self.recovery_settings().keep_per_map;
@@ -784,15 +789,25 @@ impl Session {
             Ok(None) => return Ok(None),
             Err(error) => return Err(format!("Could not read previous save: {error}")),
         };
+        let (source_path, title) = if self.recovery.document_key == metadata.document_key
+            && let Some(source) = &self.recovery.source_path
+            && source != &metadata.source_path
+            && let Some(claim) = &self.file_claims.source
+            && claim.destination().verify().is_ok()
+        {
+            (source, &self.recovery.title)
+        } else {
+            (&metadata.source_path, &metadata.title)
+        };
         let result = store
-            .write(
+            .write_retained(
                 &metadata.document_key,
-                Some(&metadata.source_path),
-                &metadata.title,
+                Some(source_path),
+                title,
                 Kind::BeforeSave,
                 &data,
             )
-            .map(|entry| Some(RecoveryBackup { entry, store, keep }));
+            .map(|snapshot| Some(RecoveryBackup { snapshot, keep }));
         self.recovery.changed();
         if let Err(error) = &result {
             self.recovery.snapshot_error = Some(error.clone());
@@ -809,9 +824,9 @@ impl Session {
             return Ok(());
         };
         let result = if saved {
-            backup.store.prune(&backup.entry, backup.keep)
+            backup.snapshot.prune(backup.keep)
         } else {
-            backup.store.delete(&backup.entry.id)
+            backup.snapshot.discard()
         };
         self.recovery.changed();
         if let Err(error) = &result {

@@ -47,6 +47,9 @@ A refused Apply keeps the previous content and map.
 - A missing file lets the search continue to the next mount. A broken link,
   a link outside the mount or a directory in place of a file stops the search.
   If the exact path is absent, only one case-insensitive match is allowed.
+- A wildcard in `gameinfo.txt` skips names that start with a dot.
+  The prefixes `|gameinfo_path|` and `|all_source_engine_paths|` ignore case.
+  On Linux, keep the case of the folder name after the prefix.
 - Keep up to 32 profiles. Names must be unique.
 - Use absolute paths and a valid installed CS:S client. Steam need not be running to save or apply ordinary editing profiles.
 - Optional native build features require their supported platform and runtime files.

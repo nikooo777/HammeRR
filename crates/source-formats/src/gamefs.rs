@@ -342,11 +342,16 @@ fn check_mount(path: &Path, canonical: &Path, boundary: &Path) -> io::Result<()>
     Ok(())
 }
 
-/// Resolves `relative` under `root`, matching each component without regard
-/// to case when the exact path doesn't exist.
+#[derive(PartialEq, Eq)]
+enum CaseMatch {
+    ExactFirst,
+    Unique,
+}
+
 fn find_case_insensitive(
     root: &Path,
     relative: &str,
+    mode: CaseMatch,
     mut trace: Option<&mut SourceTrace>,
 ) -> io::Result<Option<PathBuf>> {
     if let Some(trace) = trace.as_deref_mut() {
@@ -359,7 +364,9 @@ fn find_case_insensitive(
     if let Some(trace) = trace.as_deref_mut() {
         trace.symlinks(&exact, 0)?;
     }
-    if let Some(canonical) = existing(&exact, exact.canonicalize())? {
+    if mode == CaseMatch::ExactFirst
+        && let Some(canonical) = existing(&exact, exact.canonicalize())?
+    {
         check_mount(&exact, &canonical, &boundary)?;
         if let Some(trace) = trace.as_deref_mut() {
             let mut parent = root.to_path_buf();
@@ -376,7 +383,9 @@ fn find_case_insensitive(
             trace.directory(&current)?;
         }
         let exact = current.join(part);
-        current = if existing(&exact, exact.symlink_metadata())?.is_some() {
+        current = if mode == CaseMatch::ExactFirst
+            && existing(&exact, exact.symlink_metadata())?.is_some()
+        {
             exact
         } else {
             let Some(matched) = unique_case_match(&current, part)? else {
@@ -618,7 +627,8 @@ impl GameFs {
         } else {
             None
         };
-        let Some(path) = find_case_insensitive(root, relative, trace)? else {
+        let Some(path) = find_case_insensitive(root, relative, CaseMatch::ExactFirst, trace)?
+        else {
             return if cached.is_some() {
                 Err(cache_changed(&root.join(relative)))
             } else {
@@ -649,28 +659,22 @@ impl GameFs {
 
     pub fn validate_case_identity(&self, path: &str) -> io::Result<()> {
         let relative = asset_relative(path)?;
-        for mounted in &self.mounts {
-            let Mount::Directory(root) = &mounted.mount else {
-                continue;
+        for mounted in self
+            .mounts
+            .iter()
+            .filter(|mount| mount.ids.iter().any(|id| id == "game"))
+        {
+            let found = match &mounted.mount {
+                Mount::Pak(pak) => pak.has_entry(&relative),
+                Mount::Directory(root) => match self.cache_at(root) {
+                    Some(cache) => cache.files.contains_key(&relative),
+                    None => {
+                        find_case_insensitive(root, &relative, CaseMatch::Unique, None)?.is_some()
+                    }
+                },
             };
-            if self.cache_at(root).is_some() {
-                continue;
-            }
-            let Some(boundary) = canonical_entry(root)? else {
-                continue;
-            };
-            let mut directory = root.clone();
-            for component in relative.split('/') {
-                let Some(next) = unique_case_match(&directory, component)? else {
-                    break;
-                };
-                let Some(canonical) = canonical_entry(&next)? else {
-                    break;
-                };
-                if !canonical.starts_with(&boundary) {
-                    break;
-                }
-                directory = next;
+            if found {
+                break;
             }
         }
         Ok(())
@@ -887,9 +891,12 @@ impl GameFs {
             ("|gameinfo_path|", &self.game_dir),
             ("|all_source_engine_paths|", &self.base_dir),
         ] {
-            if let Some(stripped) = rest.strip_prefix(token) {
+            if let Some((prefix, stripped)) = value.split_at_checked(token.len())
+                && prefix.eq_ignore_ascii_case(token)
+            {
                 rest = stripped;
                 base = dir;
+                break;
             }
         }
         rest.split(['/', '\\'])
@@ -912,11 +919,13 @@ impl GameFs {
             if entry_metadata(&dir).map_err(io_err)?.is_none() {
                 return Ok(());
             }
-            let entries = fs::read_dir(&dir).map_err(io_err)?;
-            let mut children = entries
-                .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<io::Result<Vec<_>>>()
-                .map_err(io_err)?;
+            let mut children = Vec::new();
+            for entry in fs::read_dir(&dir).map_err(io_err)? {
+                let entry = entry.map_err(io_err)?;
+                if !entry.file_name().as_encoded_bytes().starts_with(b".") {
+                    children.push(entry.path());
+                }
+            }
             children.sort_by_cached_key(|path| search_path_key(path));
             let mut candidates = Vec::new();
             for child in children {
@@ -1347,7 +1356,9 @@ impl GameFs {
                         }
                         continue;
                     }
-                    let Some(start) = find_case_insensitive(root, &dir, None)? else {
+                    let Some(start) =
+                        find_case_insensitive(root, &dir, CaseMatch::ExactFirst, None)?
+                    else {
                         continue;
                     };
                     let boundary = root.canonicalize()?;

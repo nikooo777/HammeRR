@@ -50,6 +50,11 @@ fn path_error(path: &Path, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
+fn strip_suffix_ascii<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let (stem, tail) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(stem)
+}
+
 fn header_words<const N: usize>(file: &mut File) -> io::Result<[u32; N]> {
     let mut words = [[0; 4]; N];
     file.read_exact(words.as_flattened_mut())?;
@@ -100,9 +105,8 @@ impl Vpk {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| invalid("VPK path has no file name"))?;
-        let stem = file_name
-            .strip_suffix("_dir.vpk")
-            .or_else(|| file_name.strip_suffix(".vpk"))
+        let stem = strip_suffix_ascii(file_name, "_dir.vpk")
+            .or_else(|| strip_suffix_ascii(file_name, ".vpk"))
             .unwrap_or(file_name);
         let archive_stem = dir_path.with_file_name(stem);
 
@@ -167,19 +171,21 @@ impl Vpk {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        match name.strip_suffix(".vpk") {
-            Some(stem) if !stem.ends_with("_dir") => path.with_file_name(format!("{stem}_dir.vpk")),
+        match strip_suffix_ascii(name, ".vpk") {
+            Some(stem) if strip_suffix_ascii(stem, "_dir").is_none() => {
+                path.with_file_name(format!("{stem}_dir.vpk"))
+            }
             _ => path.to_path_buf(),
         }
     }
 
     pub fn index_candidates(path: &Path) -> [PathBuf; 2] {
         let preferred = Self::dir_file_for(path);
-        let single = preferred
+        let single = path
             .file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_suffix("_dir.vpk"))
-            .map(|stem| preferred.with_file_name(format!("{stem}.vpk")))
+            .and_then(|name| strip_suffix_ascii(name, "_dir.vpk"))
+            .map(|stem| path.with_file_name(format!("{stem}.vpk")))
             .unwrap_or_else(|| path.to_owned());
         [preferred, single]
     }
@@ -324,6 +330,10 @@ impl Vpk {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub(crate) fn has_entry(&self, path: &str) -> bool {
+        self.entries.contains_key(path)
     }
 
     pub fn contains(&self, path: &str) -> io::Result<bool> {

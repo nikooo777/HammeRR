@@ -99,6 +99,9 @@ Editing, VMF saves, preferences, recovery, prefabs, instance extraction, rendere
 
 Add custom content through the search paths in `gameinfo.txt`.
 The reader supports directories and VPK archives.
+HammeRR checks the CRC32 of each file it reads from a VPK. If it reports
+a mismatch, restore the index and numbered parts from the same release.
+Restart HammeRR after you replace an index.
 Use **File → Content profiles…** to save and switch content, FGD, build and game paths
 for each document. See [Content profiles](content-profiles.md).
 

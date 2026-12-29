@@ -78,6 +78,12 @@ fn path_error(path: &Path, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
+fn header_words<const N: usize>(file: &mut File) -> io::Result<[u32; N]> {
+    let mut words = [[0; 4]; N];
+    file.read_exact(words.as_flattened_mut())?;
+    Ok(words.map(u32::from_le_bytes))
+}
+
 struct Cursor<'a> {
     remaining: &'a [u8],
 }
@@ -130,33 +136,41 @@ impl Vpk {
 
         let mut file = File::open(&dir_path)?;
         let identity = index_identity(&file.metadata()?);
-        let mut header = [0u8; 12];
-        file.read_exact(&mut header)?;
-        let word = |i: usize| u32::from_le_bytes(header[i * 4..i * 4 + 4].try_into().unwrap());
-        if word(0) != SIGNATURE {
+        let [signature, version, tree_len] = header_words(&mut file)?;
+        if signature != SIGNATURE {
             return Err(invalid(format!("{} is not a VPK file", dir_path.display())));
         }
-        let header_len = match word(1) {
+        let header_len = match version {
             1 => 12,
             2 => 28,
             v => return Err(invalid(format!("unsupported VPK version {v}"))),
         };
-        let tree_len = word(2) as usize;
+        let tree_len = tree_len as usize;
 
         if tree_len > MAX_DIRECTORY_TREE_BYTES {
             return Err(invalid("VPK directory tree exceeds 64 MiB"));
         }
 
-        if header_len + tree_len as u64 > file.metadata()?.len() {
-            return Err(invalid("VPK directory tree lies outside the file"));
-        }
-        file.seek(SeekFrom::Start(header_len))?;
+        let dir_data_start = header_len + tree_len as u64;
+        let remaining = identity
+            .length
+            .checked_sub(dir_data_start)
+            .ok_or_else(|| invalid("VPK directory tree lies outside the file"))?;
+        let embedded_len = if version == 2 {
+            let [embedded, chunks, hashes, signature] = header_words(&mut file)?.map(u64::from);
+            if embedded + chunks + hashes + signature > remaining {
+                return Err(invalid("VPK sections extend past the end of the file"));
+            }
+            embedded
+        } else {
+            remaining
+        };
         let mut tree = Vec::new();
         tree.try_reserve_exact(tree_len)
             .map_err(|_| invalid("VPK directory tree allocation failed"))?;
         tree.resize(tree_len, 0);
         file.read_exact(&mut tree)?;
-        let (entries, directory_bytes) = Self::parse_tree(&tree)?;
+        let (entries, directory_bytes) = Self::parse_tree(&tree, embedded_len)?;
         if index_identity(&file.metadata()?) != identity
             || index_identity(&fs::metadata(&dir_path)?) != identity
         {
@@ -168,7 +182,7 @@ impl Vpk {
         Ok(Self {
             dir_path,
             archive_stem,
-            dir_data_start: header_len + tree_len as u64,
+            dir_data_start,
             entries: Arc::new(entries),
             directory_bytes,
             index_identity: identity,
@@ -217,7 +231,7 @@ impl Vpk {
         Ok(None)
     }
 
-    fn parse_tree(tree: &[u8]) -> io::Result<(HashMap<String, Entry>, usize)> {
+    fn parse_tree(tree: &[u8], embedded_len: u64) -> io::Result<(HashMap<String, Entry>, usize)> {
         let mut cur = Cursor { remaining: tree };
         let mut entries = HashMap::new();
         let mut directory_bytes = 0usize;
@@ -289,6 +303,14 @@ impl Vpk {
                     }
                     let path = crate::gamefs::asset_relative(&path)
                         .map_err(|error| invalid(error.to_string()))?;
+                    if archive == DIR_ARCHIVE
+                        && length > 0
+                        && u64::from(offset) + u64::from(length) > embedded_len
+                    {
+                        return Err(invalid(format!(
+                            "VPK entry {path} lies outside the embedded data section"
+                        )));
+                    }
                     if !entries.contains_key(&path) {
                         entries
                             .try_reserve(1)
@@ -415,7 +437,21 @@ impl Vpk {
                 )));
             }
         }
+        let actual = crc32fast::hash(&data);
         self.verify_index()?;
+        if actual != entry.crc {
+            let archive = if entry.length == 0 {
+                self.dir_path.clone()
+            } else {
+                self.data_location(entry).0
+            };
+            return Err(invalid(format!(
+                "VPK entry {path} in {} has CRC32 {actual:08x}, expected {:08x} from {}",
+                archive.display(),
+                entry.crc,
+                self.dir_path.display()
+            )));
+        }
         Ok(Some(data))
     }
 

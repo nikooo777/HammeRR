@@ -50,6 +50,8 @@ For brush details, it includes the effective dictionary and all models for the
 referenced types. Sprite details also include the sprite material.
 
 Assets that match official installed game VPKs stay base-game dependencies.
+If a VPK file fails its checksum, sharing stops. Restore the matching
+archive parts before you try again.
 Explicitly imported BSP assets are retained, including unused files.
 
 For a base-game model, install the matching `.mdl`, `.vvd` and `.dx90.vtx`.

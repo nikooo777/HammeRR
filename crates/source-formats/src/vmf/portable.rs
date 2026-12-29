@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Write};
+use std::io;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
@@ -287,22 +287,6 @@ impl MapAssets {
                 .entries
                 .iter()
                 .all(|entry| self.archive.entries.iter().any(|old| old == entry))
-    }
-
-    pub(crate) fn extract(&self, root: &std::path::Path) -> io::Result<()> {
-        for entry in self.entries() {
-            let path = root.join(&entry.name);
-            std::fs::create_dir_all(
-                path.parent()
-                    .ok_or_else(|| invalid("Asset has no parent"))?,
-            )?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?;
-            file.write_all(&entry.data)?;
-        }
-        Ok(())
     }
 
     pub fn to_node(&self) -> Node {

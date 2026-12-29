@@ -363,6 +363,8 @@ geometry; this does not validate or repair that geometry. No BSP is inferred.
 Open mounts verified assets before configured content. Map checks and sharing
 verify VVD and VTX model checksums against the MDL. A base-game model with
 its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
+If the private map cache changes, reads report the affected asset.
+Use [`reload_content`](#changed-content) to restore the package.
 Save and Compile refresh dependencies. An attached BSP cannot be an output
 in any open document. Use a distinct `path` for `compile_map` or `start_compile`.
 An alternate BSP name leaves the open map's package unchanged.

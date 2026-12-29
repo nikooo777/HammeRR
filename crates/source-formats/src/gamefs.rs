@@ -5,14 +5,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::keyvalues::{self, Node};
 use crate::vmf::portable::MapAssets;
 use crate::vpk::Vpk;
-use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -62,15 +62,6 @@ pub enum Mount {
 }
 
 impl Mount {
-    fn read_limited(&self, path: &str, maximum: usize) -> io::Result<Option<Vec<u8>>> {
-        match self {
-            Self::Pak(vpk) => vpk.read_limited(path, maximum),
-            Self::Directory(root) => find_asset_file(root, path, None)?
-                .map(|(file, _)| read_file_limited(&file, maximum))
-                .transpose(),
-        }
-    }
-
     fn identity(&self) -> Result<(PathBuf, Option<PathBuf>), Error> {
         let canonical = |path: &Path| {
             fs::canonicalize(path).map_err(|source| Error::Io {
@@ -111,22 +102,145 @@ pub struct MountedAsset {
     pub origin: AssetOrigin,
 }
 
-fn read_file_limited(path: &Path, maximum: usize) -> io::Result<Vec<u8>> {
-    let file = fs::File::open(path)?;
-    let size = file.metadata()?.len();
-    check_file_size(size, maximum)?;
-    let mut data = Vec::new();
-    data.try_reserve_exact(size as usize)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    file.take(maximum.saturating_add(1) as u64)
-        .read_to_end(&mut data)?;
-    if data.len() > maximum {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "asset grew beyond its byte read limit",
-        ));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AssetStamp {
+    pub(crate) length: u64,
+    modified: Option<SystemTime>,
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    unix: (u64, u64, i64, i64),
+}
+
+impl From<&fs::Metadata> for AssetStamp {
+    fn from(metadata: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            length: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(not(unix))]
+            created: metadata.created().ok(),
+            #[cfg(unix)]
+            unix: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        }
     }
-    Ok(data)
+}
+
+#[derive(Debug)]
+struct CachedAsset {
+    stamp: AssetStamp,
+    crc: u32,
+}
+
+impl CachedAsset {
+    fn current(&self, path: &Path) -> io::Result<bool> {
+        Ok(
+            existing(path, fs::symlink_metadata(path))?.is_some_and(|metadata| {
+                metadata.is_file() && AssetStamp::from(&metadata) == self.stamp
+            }),
+        )
+    }
+}
+
+#[derive(Debug)]
+struct MapCache {
+    directory: tempfile::TempDir,
+    digest: String,
+    files: BTreeMap<String, CachedAsset>,
+}
+
+fn cache_changed(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "Portable map cache changed at {}. Reload content to restore it.",
+            path.display()
+        ),
+    )
+}
+
+impl MapCache {
+    fn extract(assets: &MapAssets, cache: &Path) -> io::Result<Self> {
+        fs::create_dir_all(cache)?;
+        let directory = tempfile::Builder::new()
+            .prefix("vmf-assets-")
+            .tempdir_in(cache)?;
+        let mut files = BTreeMap::new();
+        for entry in assets.entries() {
+            let path = directory.path().join(&entry.name);
+            fs::create_dir_all(
+                path.parent()
+                    .ok_or_else(|| io::Error::other("Asset has no parent"))?,
+            )?;
+            let mut file = fs::File::create_new(&path)?;
+            file.write_all(&entry.data)?;
+            drop(file);
+            let metadata = fs::symlink_metadata(&path)?;
+            files.insert(
+                entry.name.clone(),
+                CachedAsset {
+                    stamp: AssetStamp::from(&metadata),
+                    crc: crc32fast::hash(&entry.data),
+                },
+            );
+        }
+        Ok(Self {
+            directory,
+            digest: assets.digest().into(),
+            files,
+        })
+    }
+
+    fn current(&self) -> io::Result<bool> {
+        for (name, cached) in &self.files {
+            if !cached.current(&self.directory.path().join(name))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+struct DirectoryAsset {
+    path: PathBuf,
+    size: u64,
+    expected_crc: Option<u32>,
+}
+
+impl DirectoryAsset {
+    fn read(&self, maximum: usize) -> io::Result<Vec<u8>> {
+        let file = fs::File::open(&self.path)?;
+        let size = file.metadata()?.len();
+        let maximum = if self.expected_crc.is_some() {
+            maximum.min(self.size as usize)
+        } else {
+            maximum
+        };
+        check_file_size(size, maximum)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(size as usize)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        file.take(maximum.saturating_add(1) as u64)
+            .read_to_end(&mut data)?;
+        if data.len() > maximum {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "asset grew beyond its byte read limit",
+            ));
+        }
+        if let Some(crc) = self.expected_crc
+            && (data.len() as u64 != self.size || crc32fast::hash(&data) != crc)
+        {
+            return Err(cache_changed(&self.path));
+        }
+        Ok(data)
+    }
 }
 
 fn check_file_size(size: u64, maximum: usize) -> io::Result<()> {
@@ -226,24 +340,6 @@ fn check_mount(path: &Path, canonical: &Path, boundary: &Path) -> io::Result<()>
         ));
     }
     Ok(())
-}
-
-fn find_asset_file(
-    root: &Path,
-    relative: &str,
-    trace: Option<&mut SourceTrace>,
-) -> io::Result<Option<(PathBuf, u64)>> {
-    let Some(file) = find_case_insensitive(root, relative, trace)? else {
-        return Ok(None);
-    };
-    let metadata = fs::metadata(&file)?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{}: expected a regular asset file", file.display()),
-        ));
-    }
-    Ok(Some((file, metadata.len())))
 }
 
 /// Resolves `relative` under `root`, matching each component without regard
@@ -481,8 +577,7 @@ pub struct MountedPath {
 
 #[derive(Debug, Default)]
 pub struct GameFs {
-    map_asset_dirs: Vec<Arc<tempfile::TempDir>>,
-    map_assets_digest: Option<String>,
+    map_cache: Option<MapCache>,
     /// The folder containing `gameinfo.txt` (e.g. `.../cstrike`).
     pub game_dir: PathBuf,
     /// The install root that relative search paths start from.
@@ -503,13 +598,62 @@ struct SearchPath {
 }
 
 impl GameFs {
+    fn cache_at(&self, root: &Path) -> Option<&MapCache> {
+        self.map_cache
+            .as_ref()
+            .filter(|cache| cache.directory.path() == root)
+    }
+
+    fn directory_asset(
+        &self,
+        root: &Path,
+        relative: &str,
+        trace: Option<&mut SourceTrace>,
+    ) -> io::Result<Option<DirectoryAsset>> {
+        let cached = if let Some(cache) = self.cache_at(root) {
+            let Some(file) = cache.files.get(relative) else {
+                return Ok(None);
+            };
+            Some(file)
+        } else {
+            None
+        };
+        let Some(path) = find_case_insensitive(root, relative, trace)? else {
+            return if cached.is_some() {
+                Err(cache_changed(&root.join(relative)))
+            } else {
+                Ok(None)
+            };
+        };
+        let size = if let Some(file) = cached {
+            if !file.current(&path)? {
+                return Err(cache_changed(&path));
+            }
+            file.stamp.length
+        } else {
+            let metadata = fs::metadata(&path)?;
+            if !metadata.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: expected a regular asset file", path.display()),
+                ));
+            }
+            metadata.len()
+        };
+        Ok(Some(DirectoryAsset {
+            path,
+            size,
+            expected_crc: cached.map(|file| file.crc),
+        }))
+    }
+
     pub fn validate_case_identity(&self, path: &str) -> io::Result<()> {
         let relative = asset_relative(path)?;
         for mounted in &self.mounts {
             let Mount::Directory(root) = &mounted.mount else {
                 continue;
             };
-            if self.map_asset_dirs.iter().any(|owner| owner.path() == root) {
+            if self.cache_at(root).is_some() {
                 continue;
             }
             let Some(boundary) = canonical_entry(root)? else {
@@ -533,7 +677,7 @@ impl GameFs {
     }
 
     pub fn map_assets_digest(&self) -> Option<&str> {
-        self.map_assets_digest.as_deref()
+        self.map_cache.as_ref().map(|cache| cache.digest.as_str())
     }
 
     pub fn css_base_game(&self) -> Result<Self, String> {
@@ -589,8 +733,14 @@ impl GameFs {
         assets: Option<&MapAssets>,
         cache_directory: impl FnOnce() -> Result<PathBuf, String>,
     ) -> Result<Arc<Self>, String> {
-        let digest = assets.map(MapAssets::digest);
-        let mounted = if self.map_assets_digest() == digest {
+        let reuse = match (&self.map_cache, assets) {
+            (None, None) => true,
+            (Some(cache), Some(assets)) if cache.digest == assets.digest() => cache
+                .current()
+                .map_err(|e| format!("Cannot check portable map assets: {e}"))?,
+            _ => false,
+        };
+        let mounted = if reuse {
             self.clone()
         } else {
             let cache = if assets.is_some() {
@@ -625,26 +775,15 @@ impl GameFs {
             ..Self::default()
         };
         if let Some(assets) = assets {
-            std::fs::create_dir_all(cache)?;
-            let directory = Arc::new(
-                tempfile::Builder::new()
-                    .prefix("vmf-assets-")
-                    .tempdir_in(cache)?,
-            );
-            assets.extract(directory.path())?;
+            let map_cache = MapCache::extract(assets, cache)?;
             result.mounts.push(MountedPath {
                 ids: vec!["game".into(), "mod".into()],
-                mount: Mount::Directory(directory.path().to_owned()),
+                mount: Mount::Directory(map_cache.directory.path().to_owned()),
             });
-            result.map_asset_dirs.push(directory);
-            result.map_assets_digest = Some(assets.digest().into());
+            result.map_cache = Some(map_cache);
         }
         for mounted in &self.mounts {
-            if self
-                .map_asset_dirs
-                .iter()
-                .any(|directory| directory.path() == mounted.mount.location())
-            {
+            if self.cache_at(mounted.mount.location()).is_some() {
                 continue;
             }
             if let Mount::Pak(pak) = &mounted.mount {
@@ -673,8 +812,7 @@ impl GameFs {
             game_dir,
             base_dir,
             mounts: Vec::new(),
-            map_asset_dirs: Vec::new(),
-            map_assets_digest: None,
+            map_cache: None,
         };
         for path in gamefs.resolved_search_paths(gameinfo, &text)? {
             gamefs.mount_search_path(path)?;
@@ -961,7 +1099,7 @@ impl GameFs {
         {
             let found = match &mounted.mount {
                 Mount::Pak(pak) => pak.contains(&path)?,
-                Mount::Directory(root) => find_asset_file(root, &path, None)?.is_some(),
+                Mount::Directory(root) => self.directory_asset(root, &path, None)?.is_some(),
             };
             if found {
                 return Ok(true);
@@ -1008,16 +1146,18 @@ impl GameFs {
                 trace = SourceTrace::default();
             }
             let asset = match &mounted.mount {
-                Mount::Directory(root) => match find_asset_file(root, &path, Some(&mut trace))? {
-                    Some((file, _)) => Some(MountedAsset {
-                        data: read_file_limited(&file, maximum)?,
+                Mount::Directory(root) => {
+                    let Some(file) = self.directory_asset(root, &path, Some(&mut trace))? else {
+                        continue;
+                    };
+                    Some(MountedAsset {
+                        data: file.read(maximum)?,
                         origin: AssetOrigin::Directory {
                             mount: root.clone(),
-                            file,
+                            file: file.path,
                         },
-                    }),
-                    None => None,
-                },
+                    })
+                }
                 Mount::Pak(pak) => {
                     if trace_limits.is_some() {
                         trace.file(pak.path())?;
@@ -1118,17 +1258,17 @@ impl GameFs {
                         None
                     }
                 }
-                Mount::Directory(root) => match find_asset_file(root, &path, Some(&mut sources))? {
-                    Some((file, size)) => {
-                        check_file_size(size, maximum)?;
-                        sources.file(&file)?;
-                        Some(AssetOrigin::Directory {
-                            mount: root.clone(),
-                            file,
-                        })
-                    }
-                    None => None,
-                },
+                Mount::Directory(root) => {
+                    let Some(file) = self.directory_asset(root, &path, Some(&mut sources))? else {
+                        continue;
+                    };
+                    check_file_size(file.size, maximum)?;
+                    sources.file(&file.path)?;
+                    Some(AssetOrigin::Directory {
+                        mount: root.clone(),
+                        file: file.path,
+                    })
+                }
             };
             if found.is_some() {
                 sources.finish();
@@ -1153,7 +1293,14 @@ impl GameFs {
             if id.is_some_and(|id| !mounted.ids.iter().any(|m| m == id)) {
                 continue;
             }
-            if let Some(data) = mounted.mount.read_limited(&path, maximum)? {
+            let data = match &mounted.mount {
+                Mount::Pak(pak) => pak.read_limited(&path, maximum)?,
+                Mount::Directory(root) => self
+                    .directory_asset(root, &path, None)?
+                    .map(|file| file.read(maximum))
+                    .transpose()?,
+            };
+            if let Some(data) = data {
                 return Ok(Some(data));
             }
         }
@@ -1188,6 +1335,18 @@ impl GameFs {
                     vpk.verify_index()?;
                 }
                 Mount::Directory(root) => {
+                    if let Some(cache) = self.cache_at(root) {
+                        for (name, entry) in &cache.files {
+                            if name.starts_with(&prefix) && name.ends_with(&extension) {
+                                let path = root.join(name);
+                                if !entry.current(&path)? {
+                                    return Err(cache_changed(&path));
+                                }
+                                files.push(name.clone());
+                            }
+                        }
+                        continue;
+                    }
                     let Some(start) = find_case_insensitive(root, &dir, None)? else {
                         continue;
                     };

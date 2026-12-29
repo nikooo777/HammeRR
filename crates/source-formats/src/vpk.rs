@@ -9,10 +9,8 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use crate::gamefs::AssetStamp;
 
 const SIGNATURE: u32 = 0x55aa_1234;
 /// `archive_index` value meaning the data follows the index in the dir file.
@@ -41,33 +39,7 @@ pub struct Vpk {
     dir_data_start: u64,
     entries: Arc<HashMap<String, Entry>>,
     directory_bytes: usize,
-    index_identity: IndexIdentity,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct IndexIdentity {
-    length: u64,
-    modified: Option<SystemTime>,
-    #[cfg(not(unix))]
-    created: Option<SystemTime>,
-    #[cfg(unix)]
-    unix: (u64, u64, i64, i64),
-}
-
-fn index_identity(metadata: &Metadata) -> IndexIdentity {
-    IndexIdentity {
-        length: metadata.len(),
-        modified: metadata.modified().ok(),
-        #[cfg(not(unix))]
-        created: metadata.created().ok(),
-        #[cfg(unix)]
-        unix: (
-            metadata.dev(),
-            metadata.ino(),
-            metadata.ctime(),
-            metadata.ctime_nsec(),
-        ),
-    }
+    index_identity: AssetStamp,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -135,7 +107,7 @@ impl Vpk {
         let archive_stem = dir_path.with_file_name(stem);
 
         let mut file = File::open(&dir_path)?;
-        let identity = index_identity(&file.metadata()?);
+        let identity = AssetStamp::from(&file.metadata()?);
         let [signature, version, tree_len] = header_words(&mut file)?;
         if signature != SIGNATURE {
             return Err(invalid(format!("{} is not a VPK file", dir_path.display())));
@@ -171,8 +143,8 @@ impl Vpk {
         tree.resize(tree_len, 0);
         file.read_exact(&mut tree)?;
         let (entries, directory_bytes) = Self::parse_tree(&tree, embedded_len)?;
-        if index_identity(&file.metadata()?) != identity
-            || index_identity(&fs::metadata(&dir_path)?) != identity
+        if AssetStamp::from(&file.metadata()?) != identity
+            || AssetStamp::from(&fs::metadata(&dir_path)?) != identity
         {
             return Err(invalid(
                 "VPK index changed while opening it; reload mounted content",
@@ -460,7 +432,7 @@ impl Vpk {
     }
 
     fn verify_index_metadata(&self, metadata: &Metadata) -> io::Result<()> {
-        if index_identity(metadata) != self.index_identity {
+        if AssetStamp::from(metadata) != self.index_identity {
             return Err(invalid(
                 "VPK index changed since mounting; reload mounted content",
             ));

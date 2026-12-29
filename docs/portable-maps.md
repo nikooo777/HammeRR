@@ -63,6 +63,10 @@ Source order on refresh is: chosen folders, chosen BSP, retained package,
 configured content. Save and Compile refresh these dependencies. Unchanged
 compressed data is reused. A failed refresh leaves the previous file intact.
 
+If a cached file changes or disappears, HammeRR stops reading that asset.
+Select **File → Content refresh… → Reload content** to restore the files
+from the open map. Save and Compile also rebuild a stale cache.
+
 Use a different build path from the attached BSP. This applies to all open
 documents. To build with the original name, save the portable VMF and reopen
 it without the import paths. An alternate BSP name changes only the build's

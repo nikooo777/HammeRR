@@ -4,7 +4,6 @@ use std::io;
 use sha2::{Digest, Sha256};
 use source_formats::bsp::{PakEntry, PakLimits};
 use source_formats::keyvalues::{self, Node};
-use source_formats::mdl::ModelHeader;
 use source_formats::model::{self, HardwareLimits};
 use source_formats::vmt::Material;
 
@@ -57,8 +56,12 @@ pub(super) fn generate(
     let phy = physics
         .then(|| source(&format!("{stem}.phy")))
         .transpose()?;
-    let skins = ModelHeader::parse(mdl)?.skins;
-    let (names, directories) = model::material_resources(mdl)?;
+    let model::MaterialResources {
+        header,
+        names,
+        directories,
+    } = model::material_resources(mdl)?;
+    let skins = header.skins;
     if names.len() > model::MAX_PAIRED_SOURCE_MATERIALS || skins > model::MAX_PAIRED_SOURCE_SKINS {
         return Err(invalid(format!(
             "Independent prop lightmaps support at most {} materials and {} skins",

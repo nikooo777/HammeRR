@@ -118,6 +118,48 @@ impl AnimationMesh {
     }
 }
 
+struct Layout {
+    lods: usize,
+    counts: [usize; super::MAX_LODS],
+    start: usize,
+    fixups: Table,
+}
+
+fn layout(reader: &Reader<'_>, checksum: i32, limit: usize) -> io::Result<Layout> {
+    let (lods, counts) = vertex_counts(reader, checksum, limit)?;
+    let start = reader.count(56, crate::mdl::MAX_MODEL_BYTES)?;
+    if start < HEADER_BYTES {
+        return Err(invalid("VVD vertex stream overlaps the header"));
+    }
+    let size = counts[0] * VERTEX_BYTES;
+    reader.bytes(start, size)?;
+    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, limit)?;
+    if fixups.len != 0
+        && (fixups.start < HEADER_BYTES
+            || (fixups.start < start + size && start < fixups.start + fixups.len * FIXUP_BYTES))
+    {
+        return Err(invalid("VVD fixups overlap the vertex stream or header"));
+    }
+    Ok(Layout {
+        lods,
+        counts,
+        start,
+        fixups,
+    })
+}
+
+pub fn validate_vvd(data: &[u8], checksum: i32) -> io::Result<()> {
+    let reader = Reader::new(data, HEADER_BYTES)?;
+    let layout = layout(&reader, checksum, MAX_VERTICES)?;
+    if layout.fixups.len != 0 {
+        fixed_vertex_order(&reader, &layout, true, &mut Budget::ordinary())?;
+    }
+    if reader.int(60)? != 0 {
+        tangent_start(&reader, &layout)?;
+    }
+    Ok(())
+}
+
 pub fn parse(
     data: &[u8],
     checksum: i32,
@@ -126,19 +168,16 @@ pub fn parse(
     preview_tangents: bool,
 ) -> io::Result<Vertices> {
     let reader = Reader::new(data, HEADER_BYTES)?;
-    let (lods, counts) = vertex_counts(&reader, checksum, MAX_VERTICES)?;
-    let count = counts[0];
-    let start = reader.count(56, data.len())?;
-    reader.bytes(start, count * VERTEX_BYTES)?;
-    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, MAX_VERTICES)?;
+    let layout = layout(&reader, checksum, MAX_VERTICES)?;
+    let count = layout.counts[0];
     budget.array::<usize>(count)?;
     budget.array::<Vertex>(count)?;
-    budget.charge(0, fixups.len)?;
-    let order = fixed_vertex_order(&reader, &fixups, lods, count, budget.enabled(), budget)?;
+    budget.charge(0, layout.fixups.len)?;
+    let order = fixed_vertex_order(&reader, &layout, budget.enabled(), budget)?;
     let mut vertices = Vec::with_capacity(count);
     for (work, &index) in order.iter().enumerate() {
         budget.checkpoint(work)?;
-        let offset = start + index * VERTEX_BYTES;
+        let offset = layout.start + index * VERTEX_BYTES;
         let mut vertex = bind_vertex(&reader, offset)?;
         if let Some(transforms) = reference {
             let weights = VertexWeights::read(&reader, offset, transforms.len())?;
@@ -147,12 +186,11 @@ pub fn parse(
         }
         vertices.push(vertex);
     }
-    let tangents =
-        preview_tangents.then(|| read_tangents(&reader, start, &fixups, &order, reference));
+    let tangents = preview_tangents.then(|| read_tangents(&reader, &layout, &order, reference));
     Ok(Vertices {
         vertices,
-        lods,
-        counts,
+        lods: layout.lods,
+        counts: layout.counts,
         tangents,
     })
 }
@@ -162,10 +200,14 @@ fn vertex_counts(
     checksum: i32,
     limit: usize,
 ) -> io::Result<(usize, [usize; super::MAX_LODS])> {
-    if reader.bytes(0, 4)? != b"IDSV" || reader.int(4)? != 4 || reader.int(8)? != checksum {
-        return Err(invalid(
-            "VVD magic, version or model checksum does not match",
-        ));
+    if reader.bytes(0, 4)? != b"IDSV" || reader.int(4)? != 4 {
+        return Err(invalid("Expected an IDSV version 4 vertex file"));
+    }
+    let actual = reader.int(8)?;
+    if actual != checksum {
+        return Err(invalid(&format!(
+            "VVD checksum {actual:08x} does not match MDL checksum {checksum:08x}"
+        )));
     }
     let lods = reader.count(12, super::MAX_LODS)?;
     if lods == 0 {
@@ -190,12 +232,12 @@ fn vertex_counts(
 
 fn fixed_vertex_order(
     reader: &Reader<'_>,
-    fixups: &Table,
-    lods: usize,
-    count: usize,
+    layout: &Layout,
     check_lods: bool,
     budget: &mut Budget<'_>,
 ) -> io::Result<Vec<usize>> {
+    let fixups = &layout.fixups;
+    let count = layout.counts[0];
     let mut order = Vec::with_capacity(count);
     let mut fixed_counts = [0usize; super::MAX_LODS];
     if fixups.len == 0 {
@@ -205,7 +247,7 @@ fn fixed_vertex_order(
             budget.checkpoint(index)?;
             let fixup = fixups.at(index)?;
             let lod = reader.count(fixup, super::MAX_LODS - 1)?;
-            if lod >= lods {
+            if lod >= layout.lods {
                 return Err(invalid("VVD fixup references an unavailable LOD"));
             }
             let source = reader.count(fixup + 4, count)?;
@@ -229,14 +271,10 @@ fn fixed_vertex_order(
         if order.len() != count {
             return Err(invalid("VVD fixups do not cover the root vertex count"));
         }
-        if check_lods {
-            for (lod, &fixed_count) in fixed_counts[..lods].iter().enumerate() {
-                if fixed_count != reader.count(16 + lod * 4, MAX_VERTICES)? {
-                    return Err(invalid(
-                        "VVD fixups do not match declared LOD vertex counts",
-                    ));
-                }
-            }
+        if check_lods && fixed_counts[..layout.lods] != layout.counts[..layout.lods] {
+            return Err(invalid(
+                "VVD fixups do not match declared LOD vertex counts",
+            ));
         }
     }
     Ok(order)
@@ -249,31 +287,16 @@ pub(super) fn animation_mesh(
     reference_skinning: Vec<DAffine3>,
 ) -> io::Result<AnimationMesh> {
     let reader = Reader::new(data, HEADER_BYTES)?;
-    let (lods, counts) = vertex_counts(&reader, checksum, limit)?;
-    let count = counts[0];
-    let start = reader.count(56, data.len())?;
-    if start < HEADER_BYTES {
-        return Err(invalid(
-            "Animated mesh needs a bounded VVD root vertex stream",
-        ));
-    }
-    reader.bytes(start, count * VERTEX_BYTES)?;
-    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, limit)?;
-    if fixups.len != 0
-        && (fixups.start < HEADER_BYTES
-            || (fixups.start < start + count * VERTEX_BYTES
-                && start < fixups.start + fixups.len * FIXUP_BYTES))
-    {
-        return Err(invalid("VVD fixups overlap the vertex stream or header"));
-    }
-    let order = fixed_vertex_order(&reader, &fixups, lods, count, true, &mut Budget::ordinary())?;
+    let layout = layout(&reader, checksum, limit)?;
+    let count = layout.counts[0];
+    let order = fixed_vertex_order(&reader, &layout, true, &mut Budget::ordinary())?;
     let mut seen = vec![false; count];
     let mut vertices = Vec::with_capacity(count);
     for &index in &order {
         if std::mem::replace(&mut seen[index], true) {
             return Err(invalid("Animated VVD fixups repeat a root vertex"));
         }
-        let offset = start + index * VERTEX_BYTES;
+        let offset = layout.start + index * VERTEX_BYTES;
         let Vertex {
             position, normal, ..
         } = bind_vertex(&reader, offset)?;
@@ -284,8 +307,7 @@ pub(super) fn animation_mesh(
                 .for_animation()?,
         });
     }
-    let tangents =
-        read_tangents(&reader, start, &fixups, &order, None).map_err(|error| error.to_string());
+    let tangents = read_tangents(&reader, &layout, &order, None).map_err(|error| error.to_string());
     Ok(AnimationMesh {
         vertices: vertices.into_boxed_slice(),
         tangents,
@@ -308,19 +330,24 @@ fn bind_vertex(reader: &Reader<'_>, offset: usize) -> io::Result<Vertex> {
     })
 }
 
-fn tangent_start(reader: &Reader<'_>, vertex_start: usize, count: usize) -> io::Result<usize> {
+fn tangent_start(reader: &Reader<'_>, layout: &Layout) -> io::Result<usize> {
+    let count = layout.counts[0];
+    let fixups = &layout.fixups;
     let start = usize::try_from(reader.int(60)?)
         .map_err(|_| invalid("VVD tangent stream has a negative offset"))?;
     if start == 0 {
         return Err(invalid("VVD has no tangent stream"));
     }
-    let vertex_end = vertex_start
-        .checked_add(count * VERTEX_BYTES)
-        .ok_or_else(|| invalid("VVD vertex range overflow"))?;
-    if vertex_start < HEADER_BYTES || start < vertex_end {
+    if start < layout.start + count * VERTEX_BYTES {
         return Err(invalid("VVD needs a complete separate tangent stream"));
     }
     reader.bytes(start, count * TANGENT_BYTES)?;
+    if fixups.len != 0
+        && start < fixups.start + fixups.len * FIXUP_BYTES
+        && fixups.start < start + count * TANGENT_BYTES
+    {
+        return Err(invalid("VVD tangent stream overlaps the fixup table"));
+    }
     Ok(start)
 }
 
@@ -336,28 +363,20 @@ fn tangent(reader: &Reader<'_>, start: usize, index: usize) -> io::Result<[f32; 
 
 fn read_tangents(
     reader: &Reader<'_>,
-    vertex_start: usize,
-    fixups: &Table,
+    layout: &Layout,
     order: &[usize],
     reference: Option<&[DAffine3]>,
 ) -> io::Result<Box<[[f32; 4]]>> {
-    let count = order.len();
-    let start = tangent_start(reader, vertex_start, count)?;
-    if fixups.len != 0
-        && start < fixups.start + fixups.len * FIXUP_BYTES
-        && fixups.start < start + count * TANGENT_BYTES
-    {
-        return Err(invalid("VVD tangent stream overlaps the fixup table"));
-    }
+    let start = tangent_start(reader, layout)?;
     let mut tangents = Vec::new();
     tangents
-        .try_reserve_exact(count)
+        .try_reserve_exact(order.len())
         .map_err(|_| invalid("VVD tangent preview allocation failed"))?;
     for &index in order {
         let tangent = tangent(reader, start, index)?;
         tangents.push(match reference {
             Some(transforms) => {
-                let offset = vertex_start + index * VERTEX_BYTES;
+                let offset = layout.start + index * VERTEX_BYTES;
                 VertexWeights::read(reader, offset, transforms.len())?
                     .tangent(transforms, tangent)?
             }
@@ -367,10 +386,15 @@ fn read_tangents(
     Ok(tangents.into_boxed_slice())
 }
 
-pub(super) fn validate_tangents(data: &[u8], budget: &mut Budget<'_>) -> io::Result<()> {
+pub(super) fn validate_tangents(
+    data: &[u8],
+    checksum: i32,
+    budget: &mut Budget<'_>,
+) -> io::Result<()> {
     let reader = Reader::new(data, HEADER_BYTES)?;
-    let count = reader.count(16, MAX_VERTICES)?;
-    let start = tangent_start(&reader, reader.count(56, data.len())?, count)?;
+    let layout = layout(&reader, checksum, MAX_VERTICES)?;
+    let count = layout.counts[0];
+    let start = tangent_start(&reader, &layout)?;
     budget.charge(0, count * 5)?;
     for index in 0..count {
         budget.checkpoint(index)?;

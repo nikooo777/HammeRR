@@ -26,6 +26,14 @@ use crate::bounded_file::Source;
 mod particles;
 mod soundscapes;
 
+fn companion_stem(path: &str) -> Option<&str> {
+    REQUIRED_MESH
+        .into_iter()
+        .chain(LEGACY_VTX)
+        .chain([".phy"])
+        .find_map(|suffix| path.strip_suffix(suffix))
+}
+
 fn effect_field(class: &str, key: &str) -> Option<&'static str> {
     match (class, key.to_ascii_lowercase().as_str()) {
         ("env_spritetrail", "spritename") => Some("sprite"),
@@ -209,6 +217,7 @@ pub(in crate::session) struct Collection<'a> {
     queued: BTreeSet<String>,
     pending: VecDeque<(String, String, Location)>,
     entity_models: BTreeMap<String, Location>,
+    model_checksums: BTreeMap<String, i32>,
     emission: Option<String>,
     details: Details,
     surfaces: Option<Result<Surfaces, String>>,
@@ -232,6 +241,7 @@ impl<'a> Collection<'a> {
             queued: BTreeSet::new(),
             pending: VecDeque::new(),
             entity_models: BTreeMap::new(),
+            model_checksums: BTreeMap::new(),
             emission: None,
             details: Details::default(),
             surfaces: None,
@@ -269,6 +279,9 @@ impl<'a> Collection<'a> {
         let path = self.path(&path).map_err(|error| error.to_string())?;
         if self.queued.contains(&path) {
             return Ok(());
+        }
+        if let Some(stem) = companion_stem(&path) {
+            self.enqueue(format!("{stem}.mdl"), path.as_str())?;
         }
         if self.queued.len() >= PakLimits::default().max_entries {
             return Err("Dependency graph exceeds 4096 resources".into());
@@ -1122,7 +1135,7 @@ impl<'a> Collection<'a> {
         if matches!(self.input, Input::Mounted { .. })
             && matches!(
                 path.rsplit_once('.').map(|(_, ext)| ext),
-                Some("vtf" | "vvd" | "wav" | "mp3" | "raw" | "rad")
+                Some("vtf" | "wav" | "mp3" | "raw" | "rad")
             )
         {
             return if self.exists(path, from)? {
@@ -1132,15 +1145,16 @@ impl<'a> Collection<'a> {
             };
         }
         let bytes = self.read(path, from)?;
-        if path.ends_with(".mdl") {
-            let (materials, directories) =
+        if let Some(stem) = path.strip_suffix(".mdl") {
+            let resources =
                 model::material_resources(&bytes).map_err(|error| format!("{path}: {error}"))?;
+            self.model_checksums
+                .insert(stem.into(), resources.header.checksum);
             if let Some(surface) =
                 model::surface_property_name(&bytes).map_err(|e| format!("{path}: {e}"))?
             {
                 self.surface_property(&surface, path)?;
             }
-            let stem = path.strip_suffix(".mdl").ok_or("Invalid model suffix")?;
             for suffix in REQUIRED_MESH {
                 self.enqueue(format!("{stem}{suffix}"), path)?;
             }
@@ -1150,9 +1164,9 @@ impl<'a> Collection<'a> {
                     self.enqueue(companion, path)?;
                 }
             }
-            for material in materials {
+            for material in resources.names {
                 let mut winner = None;
-                for name in model::material_candidates(&material, &directories) {
+                for name in model::material_candidates(&material, &resources.directories) {
                     let candidate = vmt::material_path(&name);
                     if self.exists(&candidate, path)? {
                         winner = Some(candidate);
@@ -1176,29 +1190,26 @@ impl<'a> Collection<'a> {
                     self.particle(&effect, &source)?;
                 }
             }
-        } else if path.ends_with(".vtx") || path.ends_with(".phy") {
-            let stem = LEGACY_VTX
-                .into_iter()
-                .chain([".dx90.vtx", ".phy"])
-                .find_map(|suffix| path.strip_suffix(suffix))
-                .ok_or_else(|| format!("Unsupported model companion: {path}"))?;
-            let model_path = format!("{stem}.mdl");
-            let mdl = self.read(&model_path, path)?;
-            let header = source_formats::mdl::ModelHeader::parse(&mdl)
-                .map_err(|e| format!("{path}: {e}"))?;
+        } else if let Some(stem) = companion_stem(path) {
+            let &checksum = self
+                .model_checksums
+                .get(stem)
+                .ok_or_else(|| format!("Cannot check {path} without a valid {stem}.mdl"))?;
             if path.ends_with(".phy") {
-                let resources = source_formats::mdl::physics_resources(&bytes, header.checksum)
+                let resources = source_formats::mdl::physics_resources(&bytes, checksum)
                     .map_err(|e| format!("{path}: {e}"))?;
                 self.script_nodes(&resources.properties, path)?;
                 for model in resources.break_models {
                     self.enqueue(model, path)?;
                 }
-                Ok(())
+            } else if path.ends_with(".vvd") {
+                model::validate_vvd(&bytes, checksum).map_err(|e| format!("{path}: {e}"))?;
             } else {
-                model::validate_vtx_material_dependencies(&bytes, header.checksum)
+                model::validate_vtx_material_dependencies(&bytes, checksum)
+                    .map_err(|e| format!("{path}: {e}"))?;
             }
-            .map_err(|e| format!("Unsupported model dependencies in {path}: {e}"))?;
-            self.enqueue(model_path, path)?;
+        } else if path.ends_with(".vtx") {
+            return Err(format!("Unsupported model companion: {path}"));
         } else if path.ends_with(".pcf") || path.ends_with(".vcd") || path.ends_with(".res") {
             return Err(format!("Cannot resolve dependencies of {path} from {from}"));
         } else if self.emission.as_deref() != Some(path)

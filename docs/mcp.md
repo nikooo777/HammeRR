@@ -360,7 +360,8 @@ Call `portable_map` with one `action`:
 An omitted `source_vmf` uses the open map. Exports require a different path and
 preserve the source. An explicit source can be packaged without opening its
 geometry; this does not validate or repair that geometry. No BSP is inferred.
-Open mounts verified assets before configured content. A base-game model with
+Open mounts verified assets before configured content. Map checks and sharing
+verify VVD and VTX model checksums against the MDL. A base-game model with
 its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
 Save and Compile refresh dependencies. An attached BSP cannot be an output
 in any open document. Use a distinct `path` for `compile_map` or `start_compile`.

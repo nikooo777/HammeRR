@@ -54,7 +54,8 @@ If a VPK file fails its checksum, sharing stops. Restore the matching
 archive parts before you try again.
 Explicitly imported BSP assets are retained, including unused files.
 
-For a base-game model, install the matching `.mdl`, `.vvd` and `.dx90.vtx`.
+Use the `.mdl`, `.vvd` and `.dx90.vtx` from the same model build.
+Sharing stops if their model checksums differ or a vertex stream is truncated.
 With this set, older VMFs can open without the game's `.dx80.vtx` and
 `.sw.vtx` files. Packaged files stay in the VMF.
 

@@ -14,7 +14,8 @@ Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksu
 the VMF. Save updates the package atomically. Export a plain VMF or a ZIP of
 assets. Checks and sharing follow physics break models, ragdolls and
 animation sounds and particles. Checks flag missing or truncated VPK parts.
-Full VPK reads reject checksum mismatches.
+Full VPK reads reject checksum mismatches. Checks and sharing also detect
+vertex files from a different model build.
 Older packages with complete DX9 base models can open without legacy mesh files.
 Portable maps include water links, brush details, named HDR cubemaps and
 level sound overrides. The standalone compiler uses embedded content first.

@@ -47,6 +47,8 @@ the SDK reference. Live entity use depends on the game.
 Checks follow materials and textures, sky faces, models, physics
 break models, sprites, ropes, detail scripts, surface properties and sound cues.
 They also follow sounds and particles in local animations of entity models.
+If a VVD checksum differs from the MDL checksum, install the vertex file
+from the same model build. Check the first content folder for an old copy.
 If a VPK part is missing or too short, restore the named file and run checks again.
 For [soundscapes](sounds.md#set-a-soundscape), checks follow loops, random
 waves and nested soundscapes. Save the map to include its local script.

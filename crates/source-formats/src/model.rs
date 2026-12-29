@@ -32,7 +32,7 @@ pub use rigid_animation::{
     AnimationSampler, MAX_RIGID_ANIMATION_FRAMES, PoseParameter, RigidAnimation, RigidBone,
     TransitionStep,
 };
-pub use vvd::AnimationMesh;
+pub use vvd::{AnimationMesh, validate_vvd};
 
 pub fn material_candidates<'a>(
     name: &'a str,
@@ -724,8 +724,14 @@ pub fn model_metadata(mdl: &[u8]) -> io::Result<Option<&str>> {
     reader::Reader::new(mdl, 320)?.metadata(256 * 1024)
 }
 
-pub fn material_resources(mdl: &[u8]) -> io::Result<(Vec<String>, Vec<String>)> {
-    ModelHeader::parse(mdl)?;
+pub struct MaterialResources {
+    pub header: ModelHeader,
+    pub names: Vec<String>,
+    pub directories: Vec<String>,
+}
+
+pub fn material_resources(mdl: &[u8]) -> io::Result<MaterialResources> {
+    let header = ModelHeader::parse(mdl)?;
     let reader = reader::Reader::new(mdl, 408)?;
     for offset in [336, 352] {
         if reader.int(offset)? != 0 {
@@ -740,14 +746,20 @@ pub fn material_resources(mdl: &[u8]) -> io::Result<(Vec<String>, Vec<String>)> 
             "Portable sharing cannot resolve an external animation name",
         ));
     }
-    material_names(&reader, mdl.len(), &mut hardware::Budget::ordinary())
+    let (names, directories) =
+        material_names(&reader, mdl.len(), &mut hardware::Budget::ordinary())?;
+    Ok(MaterialResources {
+        header,
+        names,
+        directories,
+    })
 }
 
 pub fn validate_vtx_material_dependencies(data: &[u8], checksum: i32) -> io::Result<()> {
     vtx::validate_material_dependencies(data, checksum)
 }
 
-pub fn capture_material_resources(mdl: &[u8]) -> io::Result<(Vec<String>, Vec<String>)> {
+pub fn capture_material_resources(mdl: &[u8]) -> io::Result<MaterialResources> {
     let resources = material_resources(mdl)?;
     let reader = reader::Reader::new(mdl, 408)?;
     let sequences = reader.sequences(events::MAX_LOCAL_SEQUENCES)?;

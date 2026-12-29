@@ -109,7 +109,9 @@ impl Session {
         if catalog::packed_manifest(self.document.vmf()) {
             return Ok(Some(source_formats::particle::PACKED_MANIFEST.into()));
         }
-        self.path().map(catalog::map_manifest_path).transpose()
+        self.map_script_source()
+            .map(catalog::map_manifest_path)
+            .transpose()
     }
 
     fn refresh_particle_catalog_scope(&mut self) -> Result<(), String> {

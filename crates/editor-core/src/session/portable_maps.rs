@@ -116,7 +116,7 @@ impl Session {
             &self.portable_base_game()?,
             &self.definitions,
             &self.portable_sources,
-            self.path(),
+            self.map_script_source(),
             Some(destination),
         )?;
         vmf.assets = Some(prepared.assets.clone());
@@ -229,7 +229,7 @@ impl Session {
                 &self.portable_base_game()?,
                 &self.definitions,
                 &sources,
-                options.source_vmf.as_deref().or(self.path()),
+                options.source_vmf.as_deref().or(self.map_script_source()),
                 options.destination.as_deref(),
             )?;
             vmf.assets = Some(prepared.assets.clone());

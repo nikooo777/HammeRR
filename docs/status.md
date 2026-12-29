@@ -19,6 +19,7 @@ vertex files from a different model build.
 Older packages with complete DX9 base models can open without legacy mesh files.
 Portable maps include water links, brush details, named HDR cubemaps and
 level sound overrides. The standalone compiler uses embedded content first.
+Recovery keeps the map script names until you save the copy under a new name.
 An attached BSP is protected from build output across open documents.
 
 **Not yet:** portable external instances, arbitrary dynamic resource discovery,

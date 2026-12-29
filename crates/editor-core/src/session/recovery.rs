@@ -311,7 +311,7 @@ impl PathMetadata {
     pub(super) fn from_destination(
         destination: &source_formats::file_publication::BoundDestination,
     ) -> Result<Self, String> {
-        let source_path = [destination.physical_path(), destination.authored_path()]
+        let source_path = [destination.authored_path(), destination.physical_path()]
             .into_iter()
             .find(|path| path.to_str().is_some())
             .ok_or("Recovery source path must be valid UTF-8; use a UTF-8 alias to open or save this map")?
@@ -330,6 +330,10 @@ impl PathMetadata {
 }
 
 impl Session {
+    pub(super) fn map_script_source(&self) -> Option<&Path> {
+        self.path().or(self.recovery.source_path.as_deref())
+    }
+
     pub fn configure_recovery(&mut self, directory: Result<PathBuf, String>) {
         let directory = directory.and_then(crate::recovery::admit_directory);
         self.configure_prefabs(directory.clone());

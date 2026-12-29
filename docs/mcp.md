@@ -1030,6 +1030,8 @@ Call `save_all_named_maps {}` without a document selector.
 Inspect every document result.
 `complete:false` means at least one map needs attention; successful peer saves remain saved.
 Unnamed dirty maps need `save_map` with a destination.
+A recovered map uses its recorded source name for map scripts. Its
+`path` stays null until you save it.
 Pending previews must be applied or cancelled first. `typed_value` in
 `pending_reviews` means that the user is typing in the Inspector of that map. The map
 gets the value when the user leaves the field or `show_document` shows another map.

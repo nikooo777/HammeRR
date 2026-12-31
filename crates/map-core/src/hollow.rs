@@ -11,6 +11,7 @@ pub use passages::{Passage, PassageSize, Passages, corridor, corridor_walls};
 
 pub const MAX_BRUSHES: usize = 16;
 pub const MAX_PARTS: usize = 256;
+const AXIS_EPSILON: f64 = 1e-12;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
@@ -24,10 +25,33 @@ pub struct Spec {
 pub struct Result {
     pub objects: Vec<ObjectId>,
     pub brushes: Vec<u32>,
+    pub interior: Vec<(FaceId, Interior)>,
     pub sources: usize,
     pub cavities: Vec<Cavity>,
     pub passages: Vec<Passage>,
     pub side_mapping: BTreeMap<u32, Vec<u32>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interior {
+    Floor,
+    Ceiling,
+    Wall,
+    Slope,
+}
+
+impl Interior {
+    fn from_normal(normal: DVec3) -> Self {
+        if normal.z.abs() <= AXIS_EPSILON {
+            Self::Wall
+        } else if normal.truncate().length() > AXIS_EPSILON {
+            Self::Slope
+        } else if normal.z > 0.0 {
+            Self::Floor
+        } else {
+            Self::Ceiling
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +74,7 @@ struct Shell {
     owner: ObjectId,
     source: u32,
     parts: Vec<Solid>,
+    interior: BTreeMap<usize, (usize, Interior)>,
     cavity: Cavity,
 }
 
@@ -63,6 +88,33 @@ struct SourceFace {
     id: FaceId,
     plane: Plane,
     ring: Vec<DVec3>,
+}
+
+fn face_ring(shape: &subobject::Topology, face: &subobject::Face) -> Vec<DVec3> {
+    face.vertices
+        .iter()
+        .map(|&i| shape.vertices[i].position)
+        .collect()
+}
+
+fn meets_cavity(piece: &Solid, cap: usize, ring: &[DVec3]) -> std::result::Result<bool, EditError> {
+    let epsilon = subobject::roundoff_tolerance(crate::plane::BASE_WINDING_EXTENT);
+    let mut overlap = ring.to_vec();
+    for (index, side) in piece.sides.iter().enumerate() {
+        if index != cap {
+            let plane = Plane::from_points(side.plane.0)
+                .ok_or_else(|| invalid("Invalid wall plane in the hollow result"))?;
+            overlap = plane.clip_behind_with_epsilon(&overlap, epsilon);
+            if overlap.len() < 3 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(overlap[1..].windows(2).any(|pair| {
+        let a = pair[0] - overlap[0];
+        let b = pair[1] - overlap[0];
+        a.cross(b).length() > epsilon * a.length().max(b.length())
+    }))
 }
 
 fn source(document: &Document, id: u32) -> std::result::Result<Source<'_>, EditError> {
@@ -83,11 +135,7 @@ fn source(document: &Document, id: u32) -> std::result::Result<Source<'_>, EditE
                     side: face.side,
                 },
                 plane: Plane::from_points(side.plane.0).unwrap(),
-                ring: face
-                    .vertices
-                    .iter()
-                    .map(|&i| shape.vertices[i].position)
-                    .collect(),
+                ring: face_ring(&shape, face),
             }
         })
         .collect();
@@ -310,6 +358,7 @@ fn plan(
         }
         let mut remainder = outer;
         let mut parts = Vec::new();
+        let mut interior = BTreeMap::new();
         for side in &inner.sides {
             if openings.contains(&side.id) {
                 continue;
@@ -323,8 +372,25 @@ fn plan(
                 },
                 &side.material,
             )?;
-            inherit_cap(&mut part, side)?;
+            let cap = inherit_cap(&mut part, side)?;
+            let start = parts.len();
             passages::cut_wall(part, side, &passages, &mut parts, MAX_PARTS - total)?;
+            let kind = Interior::from_normal(-plane.normal);
+            let inner_face = inner_shape
+                .faces
+                .iter()
+                .find(|face| face.side == side.id)
+                .ok_or_else(|| {
+                    invalid(format!("Brush {id} has no inner face for side {}", side.id))
+                })?;
+            let ring = face_ring(&inner_shape, inner_face);
+            for (index, piece) in parts.iter().enumerate().skip(start) {
+                if let Some(side) = piece.sides.iter().position(|side| side.plane == cap)
+                    && meets_cavity(piece, side, &ring)?
+                {
+                    interior.insert(index, (side, kind));
+                }
+            }
             remainder = clip::half(&remainder, plane, &side.material)?;
             inherit_cap(&mut remainder, side)?;
         }
@@ -336,6 +402,7 @@ fn plan(
             owner,
             source: id,
             parts,
+            interior,
             cavity,
         });
     }
@@ -345,11 +412,11 @@ fn plan(
 fn inherit_cap(
     solid: &mut Solid,
     source: &source_formats::vmf::Side,
-) -> std::result::Result<(), EditError> {
+) -> std::result::Result<source_formats::vmf::Plane, EditError> {
     let cap = solid.sides.last_mut().unwrap();
     *cap = crate::brush::precise::inherit_surface(source, cap)?;
     cap.id = 0;
-    Ok(())
+    Ok(cap.plane)
 }
 
 pub fn hollow(
@@ -361,6 +428,7 @@ pub fn hollow(
     let mut result = Result {
         objects: Vec::new(),
         brushes: Vec::new(),
+        interior: Vec::new(),
         sources: shells.len(),
         cavities: Vec::new(),
         passages,
@@ -392,6 +460,13 @@ pub fn hollow(
                 }
             }
             subobject::topology(part)?;
+            if let Some(&(side, kind)) = shell.interior.get(&index) {
+                let face = FaceId {
+                    solid: part.id,
+                    side: part.sides[side].id,
+                };
+                result.interior.push((face, kind));
+            }
             result.brushes.push(part.id);
         }
         match shell.owner {

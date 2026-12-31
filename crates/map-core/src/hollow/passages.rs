@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use glam::{DVec2, DVec3};
 use source_formats::vmf::{Side, Solid};
 
-use super::{Opening, Source, SourceFace, Spec, invalid};
+use super::{AXIS_EPSILON, Interior, Opening, Source, SourceFace, Spec, invalid};
 use crate::primitive::{Axis, MAX_COORDINATE, MIN_SIZE, PolygonSpec};
 use crate::subobject::{EPSILON, MIN_EDGE, roundoff_tolerance};
 use crate::surface::FaceId;
@@ -111,10 +111,8 @@ pub struct Passage {
     across: DVec3,
 }
 
-const AXIS_EPSILON: f64 = 1e-12;
-
 fn is_vertical_wall(normal: DVec3) -> bool {
-    normal.z.abs() <= AXIS_EPSILON
+    Interior::from_normal(normal) == Interior::Wall
 }
 
 impl Passage {
@@ -151,10 +149,11 @@ fn bounds(ring: &[DVec3], across: DVec3) -> (DVec2, DVec2) {
 }
 
 fn require_upright(room: &Source) -> Result<(), EditError> {
-    if room.faces.iter().any(|face| {
-        let n = face.plane.normal;
-        !is_vertical_wall(n) && n.truncate().length() > AXIS_EPSILON
-    }) {
+    if room
+        .faces
+        .iter()
+        .any(|face| Interior::from_normal(face.plane.normal) == Interior::Slope)
+    {
         return Err(invalid(format!(
             "Brush {} needs vertical walls and a flat top and bottom.",
             room.solid.id

@@ -22,6 +22,9 @@ export global HollowTool {
     in-out property <int> cavity;
     in-out property <int> opening;
     in-out property <int> direction;
+    in-out property <int> select-after;
+    in property <[string]> selection-errors;
+    out property <string> selection-error: ready && select-after >= 0 && select-after < selection-errors.length ? selection-errors[select-after] : "";
     in-out property <string> thickness: "16";
     in-out property <bool> cut-passages;
     in-out property <[PassageRow]> passages;
@@ -57,9 +60,9 @@ export component HollowPanel inherits ToolPanel {
     title: "Hollow";
     hint: HollowTool.faces.length == 0 ? "Select the brushes to hollow." : "";
     summary: HollowTool.summary;
-    message: HollowTool.message;
+    message: HollowTool.selection-error != "" ? HollowTool.selection-error : HollowTool.message;
     apply-text: "Create walls";
-    ready: HollowTool.ready;
+    ready: HollowTool.ready && HollowTool.selection-error == "";
     preview-due <=> HollowTool.preview-due;
     preview => { HollowTool.preview-edit(); }
     apply => { HollowTool.apply(); }
@@ -78,6 +81,14 @@ export component HollowPanel inherits ToolPanel {
             activated(index) => { HollowTool.direction = index; HollowTool.edited(); }
         }
         Rectangle { horizontal-stretch: 1; }
+    }
+    if HollowTool.faces.length > 0: FieldRow {
+        label: "Select after"; inset: false;
+        ComboBox {
+            horizontal-stretch: 1; min-width: 0px; accessible-label: "Select after";
+            model: ["Wall objects", "Floors", "Ceilings", "Vertical walls", "Sloped faces", "All inside faces"];
+            current-index <=> HollowTool.select-after;
+        }
     }
     if root.several: CheckBox {
         text: "Cut connecting passages";

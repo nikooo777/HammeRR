@@ -84,6 +84,15 @@ pub(in crate::mcp) struct HollowArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(in crate::mcp) struct CommitHollowArgs {
+    pub(in crate::mcp) token: String,
+    /// Select wall objects (default) or the requested inner faces, excluding jambs.
+    #[serde(default)]
+    pub(in crate::mcp) select: crate::session::hollowing::HollowSelection,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct HollowInsideArgs {
     pub(in crate::mcp) token: String,
     /// Zero-based cavity index from the preview result. Default: first cavity.

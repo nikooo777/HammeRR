@@ -409,6 +409,14 @@ The request fails if no pair matches or a face has several matches. Check
 `preview.open_faces` before `commit_hollow`. To change the list, preview
 again with the new stamp and only the `open_faces` you want.
 
+`commit_hollow` selects wall objects by default (`select:"objects"`).
+For face selection, set `select` to `floors`,
+`ceilings`, `walls` (vertical), `slopes` or `interior`.
+`selected_faces` contains the new face IDs. It excludes jambs and faces
+entirely behind other walls of the room. If no face matches, use the same
+token with another choice. For a continuous floor, use `select:"floors"`
+then call `project_face_group` without `faces`.
+
 For [doorways](brush-tools.md#cut-a-doorway), use `passages: {}` to fit
 each contact, or set `passages: {"width":48,"height":96}`. Omit either
 dimension to fit it. Use inset walls and keep the contact faces out of

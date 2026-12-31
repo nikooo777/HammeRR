@@ -17,11 +17,16 @@ applies the tool and <kbd>Escape</kbd> cancels it.
 3. Under **Leave open**, check the faces to omit. Each selected brush has its own list.
 4. Select a **Room**. For several exits, use **Look at** to choose one.
    Click **Move the camera inside**. A single exit sets the direction automatically.
-5. Click **Create walls**.
+5. Set **Select after**, then click **Create walls**. Keep **Wall objects**
+   to move the result as brushes. To texture the room, choose **Floors**,
+   **Ceilings**, **Vertical walls**, **Sloped faces** or **All inside faces**.
 
 ![A hollow brick room with its roof and front left open](images/hollow-room.png)
 
 Walls inside keep the outer size. Walls outside keep the size of the room.
+Face selection includes only surfaces with some area inside the room.
+It skips the sides of openings. If no face matches, change **Select after**.
+You can keep the same preview.
 Each brush needs at least one wall. Open shells need other geometry to seal a playable map.
 Check overlay and manual cubemap bindings before you remove a wall.
 If a binding has no valid receiver, change the binding or keep the wall.
@@ -48,6 +53,9 @@ other openings. Clear a checkbox to keep a wall.
 For an angled wall, use [**From wall**](polygon-brushes.md#extend-a-corridor-from-a-wall)
 in **Draw polygon**. Leave **Width** empty to match the wall. For a narrower
 corridor, set the width and cut a doorway.
+
+For one continuous floor, set **Select after** to **Floors**. Click
+**Create walls**, then [map the selected faces together](textures.md#map-faces-together).
 
 ### Cut a doorway
 

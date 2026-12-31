@@ -12,8 +12,20 @@ use crate::docked_tool::{
     Link, face_label, has_same_selection, number, optional_number, selection_stamp,
 };
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, Session, hollowing::Preview};
+use crate::session::{
+    Actor, Session,
+    hollowing::{HollowSelection, Preview},
+};
 use crate::{AppWindow, HollowTool, OpeningRow, PassageRow};
+
+const SELECTIONS: [HollowSelection; 6] = [
+    HollowSelection::Objects,
+    HollowSelection::Floors,
+    HollowSelection::Ceilings,
+    HollowSelection::Walls,
+    HollowSelection::Slopes,
+    HollowSelection::Interior,
+];
 
 fn key(face: FaceId) -> String {
     format!("{}:{}", face.solid, face.side)
@@ -128,6 +140,7 @@ fn spec(tool: &HollowTool) -> Result<Spec, String> {
 
 pub fn open(tool: &HollowTool, session: &mut Session) {
     tool.set_source("".into());
+    tool.set_select_after(0);
     refresh(tool, session);
 }
 
@@ -203,6 +216,10 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     tool.set_token(preview.token.to_string().into());
     tool.set_ready(spec(tool).is_ok_and(|request| request == preview.spec));
     let result = &preview.result;
+    let errors = SELECTIONS
+        .into_iter()
+        .map(|choice| choice.faces(result).err().unwrap_or_default().into());
+    tool.set_selection_errors(ModelRc::new(VecModel::from_iter(errors)));
     let rooms = result
         .cavities
         .iter()
@@ -426,10 +443,16 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             let applied = link.with(|app, session| {
                 let tool = &app.global::<HollowTool>();
-                if !tool.get_ready() {
+                if !tool.get_ready() || !tool.get_selection_error().is_empty() {
                     return false;
                 }
-                match token(tool).and_then(|token| session.commit_hollow(Actor::User, token)) {
+                let Some(&selection) = SELECTIONS.get(tool.get_select_after() as usize) else {
+                    tool.set_message("Choose what to select after creating the walls.".into());
+                    return false;
+                };
+                match token(tool)
+                    .and_then(|token| session.commit_hollow(Actor::User, token, selection))
+                {
                     Ok(_) => true,
                     Err(error) => {
                         refresh(tool, session);

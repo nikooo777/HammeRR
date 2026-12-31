@@ -317,18 +317,27 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the exact hollow preview as one undo step. Selects generated wall objects, preserves entity ownership and verifies generated geometry/IDs match the preview. Source edits, selection changes and other geometry tools invalidate the token."
+        description = "Apply the exact hollow preview as one undo step. Select generated objects (default) or interior faces for texturing. An empty requested face set keeps the preview. Source edits, selection changes and other geometry tools invalidate the token."
     )]
     pub(in crate::mcp) fn commit_hollow(
         &self,
-        Parameters(args): Parameters<VolumeTokenArgs>,
+        Parameters(args): Parameters<CommitHollowArgs>,
     ) -> ToolResult {
         run(|| {
-            let result = self.session().commit_hollow(
+            let mut session = self.session();
+            let result = session.commit_hollow(
                 Actor::Agent,
                 args.token.parse().map_err(|_| "Invalid hollow token")?,
+                args.select,
             )?;
             let mut report = crate::session::hollowing::result_json(&result);
+            report["selected_faces"] = Value::Array(
+                session
+                    .selected_faces()
+                    .into_iter()
+                    .map(crate::identity::face_json)
+                    .collect(),
+            );
             report["handle"] = Value::Null;
             Ok(report)
         })

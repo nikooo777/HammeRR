@@ -199,6 +199,8 @@ input and click **Shuffle** again to start the variation.
 
 ## Map faces together
 
+If you chose **Floors** in [Hollow](brush-tools.md#hollow), start at step 3.
+
 1. In **Faces** mode, click one floor or wall face.
 2. Choose **Brush → Materials → Select connected flat faces**. To choose the
    other faces yourself, hold <kbd>Ctrl</kbd> and click each one instead.
@@ -207,9 +209,11 @@ input and click **Shuffle** again to start the variation.
 5. Choose a material and the number of **Tiles** across and down.
 6. Check the preview, then click **Apply**.
 
-![The wood pattern crosses the doorway. Thin outlines show the three selected floor faces.](images/connected-floors.png)
+| Editor with ceilings hidden | CS:S from the corridor |
+| --- | --- |
+| ![Thin outlines show the three selected floor faces.](images/connected-floors.png) | ![The wood pattern continues through the doorway into the brick room.](images/floor-through-door.png) |
 
-Selection follows full or partial edges in one plane, across material changes.
+**Select connected flat faces** follows full or partial edges in one plane, across material changes.
 It stops at corners, gaps, hidden faces, terrain brushes and entity boundaries.
 Hide a branch first to leave it out. The limit is 256 faces.
 

@@ -9,6 +9,46 @@ use std::collections::BTreeSet;
 use super::{Actor, SelectMode, Session};
 use crate::identity::{face_json, id_string};
 
+#[derive(
+    Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HollowSelection {
+    #[default]
+    Objects,
+    Floors,
+    Ceilings,
+    Walls,
+    Slopes,
+    Interior,
+}
+
+impl HollowSelection {
+    pub fn faces(self, result: &hollow::Result) -> Result<Option<Vec<FaceId>>, String> {
+        use hollow::Interior;
+        let (kind, label) = match self {
+            Self::Objects => return Ok(None),
+            Self::Floors => (Some(Interior::Floor), "floor"),
+            Self::Ceilings => (Some(Interior::Ceiling), "ceiling"),
+            Self::Walls => (Some(Interior::Wall), "vertical wall"),
+            Self::Slopes => (Some(Interior::Slope), "sloped"),
+            Self::Interior => (None, "interior"),
+        };
+        let faces: Vec<_> = result
+            .interior
+            .iter()
+            .filter(|(_, surface)| kind.is_none_or(|wanted| *surface == wanted))
+            .map(|(face, _)| *face)
+            .collect();
+        if faces.is_empty() {
+            return Err(format!(
+                "No {label} faces to select. Choose another surface or change the openings."
+            ));
+        }
+        Ok(Some(faces))
+    }
+}
+
 pub struct OpeningFace {
     pub id: FaceId,
     pub normal: glam::DVec3,
@@ -203,9 +243,14 @@ impl Session {
         Ok(preview)
     }
 
-    pub fn commit_hollow(&mut self, actor: Actor, token: u64) -> Result<hollow::Result, String> {
-        self.applied_draft = Some("hollow");
+    pub fn commit_hollow(
+        &mut self,
+        actor: Actor,
+        token: u64,
+        select: HollowSelection,
+    ) -> Result<hollow::Result, String> {
         let preview = self.checked_hollow(token)?;
+        let faces = select.faces(&preview.result)?;
         let cubemap_bindings = preview
             .cubemap_bindings
             .checked_mapping(self, &preview.result.side_mapping)?;
@@ -221,6 +266,7 @@ impl Session {
             .map(|id| subobject::solid(&preview.document, *id).map(|(_, solid)| solid.clone()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
+        self.applied_draft = Some("hollow");
         let result = self.edit(actor, "hollow brushes", |tx| {
             let result = hollow::hollow(tx, &ids, &spec)?;
             if result != expected
@@ -236,7 +282,11 @@ impl Session {
             cubemap_bindings.apply_verified(tx, &game)?;
             Ok(result)
         })?;
-        self.select(&result.objects, SelectMode::Replace)?;
+        if let Some(faces) = faces {
+            self.select_faces(&faces, SelectMode::Replace)?;
+        } else {
+            self.select(&result.objects, SelectMode::Replace)?;
+        }
         Ok(result)
     }
 

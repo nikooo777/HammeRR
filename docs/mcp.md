@@ -402,6 +402,13 @@ unknown argument names. `move_objects` moves each distinct ID once.
 Merge and Hollow previews include `result.side_mapping` and `cubemap_bindings`.
 Resolve ambiguous bindings before you apply the edit.
 
+Use the stamp from `get_hollow_preview`. In `preview_hollow`, set
+`open_shared: true` to add both sides of each matching wall to `open_faces`.
+The faces must point in opposite directions and share the full outline.
+The request fails if no pair matches or a face has several matches. Check
+`preview.open_faces` before `commit_hollow`. To change the list, preview
+again with the new stamp and only the `open_faces` you want.
+
 Use `get_object_selection_mode` and `set_object_selection_mode` with
 `mode:"groups"`, `"objects"` or `"solids"` for the shared click, overlap, area,
 volume and paint rules. Type filters still classify each seed by its owning type.

@@ -266,7 +266,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview hollowing selected brushes or brush entities into convex wall pieces. Optional open_faces leaves those source boundaries open and unexpanded; each source must retain at least one wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls inside the source bounds; true expands outside and preserves the original cavity. Requires latest stamp from get_hollow_preview. At most 16 source brushes, 64 sides each and 256 output walls; displacements, ambiguous IDs and invalid/thin inner geometry reject atomically. Existing surfaces retain metadata; generated inner faces inherit their corresponding source face's material, world projection and lighting. render_view uses the draft. Apply/Cancel use its token. Returns handle with kind and decimal-string token, separate from the required stamp. Changed selection and competing geometry previews invalidate it; repeating the current object selection preserves it. Closed or stale reports have handle=null."
+        description = "Preview hollowing selected brushes or brush entities into convex wall pieces. Use open_faces for manual openings. open_shared adds both sides of every complete opposing face pair. Each brush must keep a wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls inside the source bounds; true expands outside and preserves the original cavity. Requires latest stamp from get_hollow_preview. At most 16 source brushes, 64 sides each and 256 output walls; displacements, ambiguous IDs and invalid/thin inner geometry reject atomically. Existing surfaces retain metadata; generated inner faces inherit their corresponding source face's material, world projection and lighting. render_view uses the draft. Apply/Cancel use its token. Returns handle with kind and decimal-string token, separate from the required stamp. Changed selection and competing geometry previews invalidate it; repeating the current object selection preserves it. Closed or stale reports have handle=null."
     )]
     pub(in crate::mcp) fn preview_hollow(
         &self,
@@ -282,6 +282,7 @@ impl EditorServer {
                     outward: args.outward,
                     open_faces: args.open_faces.iter().map(face_id).collect(),
                 },
+                args.open_shared,
                 &args.stamp,
             )?;
             Ok(session.hollow_report())

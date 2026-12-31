@@ -44,16 +44,10 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
-fn plan(
+pub fn source_ids(
     document: &Document,
     ids: &[ObjectId],
-    spec: &Spec,
-) -> std::result::Result<Vec<Shell>, EditError> {
-    if !spec.thickness.is_finite() || !(0.125..=4096.0).contains(&spec.thickness) {
-        return Err(invalid(
-            "Wall thickness must be between 0.125 and 4096 units",
-        ));
-    }
+) -> std::result::Result<BTreeSet<u32>, EditError> {
     let mut sources = BTreeSet::new();
     for id in ids {
         match id {
@@ -74,6 +68,79 @@ fn plan(
     if sources.is_empty() || sources.len() > MAX_BRUSHES {
         return Err(invalid("Hollow between 1 and 16 brushes at a time"));
     }
+    Ok(sources)
+}
+
+fn opposite_rings(a: &[DVec3], b: &[DVec3]) -> bool {
+    let same = |p: DVec3, q: DVec3| p.distance_squared(q) < subobject::EPSILON.powi(2);
+    if a.len() < 3 || a.len() != b.len() {
+        return false;
+    }
+    let Some(start) = b.iter().position(|&point| same(point, a[0])) else {
+        return false;
+    };
+    a.iter()
+        .enumerate()
+        .all(|(i, &point)| same(point, b[(start + b.len() - i) % b.len()]))
+}
+
+pub fn shared_openings(
+    document: &Document,
+    ids: &[ObjectId],
+) -> std::result::Result<BTreeSet<FaceId>, EditError> {
+    let mut rings = Vec::new();
+    for solid in source_ids(document, ids)? {
+        let shape = subobject::topology(subobject::solid(document, solid)?.1)?;
+        for face in shape.faces {
+            let points = face
+                .vertices
+                .iter()
+                .map(|&i| shape.vertices[i].position)
+                .collect::<Vec<_>>();
+            rings.push((
+                FaceId {
+                    solid,
+                    side: face.side,
+                },
+                points,
+            ));
+        }
+    }
+    let mut openings = BTreeSet::new();
+    for (index, (a, first)) in rings.iter().enumerate() {
+        for (b, second) in &rings[index + 1..] {
+            if a.solid == b.solid || !opposite_rings(first, second) {
+                continue;
+            }
+            for &face in [a, b] {
+                if !openings.insert(face) {
+                    return Err(invalid(format!(
+                        "Brush {} face {} matches more than one neighbor. Select one neighbor.",
+                        face.solid, face.side
+                    )));
+                }
+            }
+        }
+    }
+    if openings.is_empty() {
+        return Err(invalid(
+            "No shared faces. Match the full outlines or choose the openings manually.",
+        ));
+    }
+    Ok(openings)
+}
+
+fn plan(
+    document: &Document,
+    ids: &[ObjectId],
+    spec: &Spec,
+) -> std::result::Result<Vec<Shell>, EditError> {
+    if !spec.thickness.is_finite() || !(0.125..=4096.0).contains(&spec.thickness) {
+        return Err(invalid(
+            "Wall thickness must be between 0.125 and 4096 units",
+        ));
+    }
+    let sources = source_ids(document, ids)?;
     if spec.open_faces.len() > MAX_BRUSHES * subobject::MAX_SIDES {
         return Err(invalid("Too many opening faces"));
     }

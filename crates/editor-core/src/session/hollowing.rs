@@ -1,13 +1,15 @@
 use super::components::ridge_bindings;
 use super::previews;
 use map_core::hollow::{self, Spec};
+use map_core::surface::FaceId;
 use map_core::{Document, EditError, ObjectId, subobject};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::{Actor, SelectMode, Session};
 
 pub struct OpeningFace {
-    pub id: map_core::surface::FaceId,
+    pub id: FaceId,
     pub normal: glam::DVec3,
     pub center: glam::DVec3,
     pub material: String,
@@ -37,13 +39,11 @@ pub fn result_json(result: &hollow::Result) -> Value {
 
 impl Session {
     pub fn hollow_faces(&self) -> Result<Vec<OpeningFace>, String> {
-        let ids = self
-            .component_solids()
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>();
-        if ids.len() > hollow::MAX_BRUSHES {
-            return Err("Hollow at most 16 brushes at a time".into());
+        let selection = self.selected_ids();
+        if selection.is_empty() {
+            return Ok(Vec::new());
         }
+        let ids = hollow::source_ids(&self.document, &selection).map_err(|e| e.to_string())?;
         let mut faces = Vec::new();
         for id in ids {
             let (_, solid) =
@@ -56,7 +56,7 @@ impl Session {
                     .find(|side| side.id == face.side)
                     .unwrap();
                 faces.push(OpeningFace {
-                    id: map_core::surface::FaceId {
+                    id: FaceId {
                         solid: id,
                         side: side.id,
                     },
@@ -105,14 +105,27 @@ impl Session {
         }
     }
 
+    pub fn add_shared_hollow_openings(
+        &self,
+        ids: &[ObjectId],
+        openings: &mut BTreeSet<FaceId>,
+    ) -> Result<(), String> {
+        openings.extend(hollow::shared_openings(&self.document, ids).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
     pub fn preview_hollow(
         &mut self,
         ids: &[ObjectId],
-        spec: Spec,
+        mut spec: Spec,
+        open_shared: bool,
         stamp: &str,
     ) -> Result<u64, String> {
         if stamp != self.hollow_stamp() {
             return Err("Map, selection or preview changed; inspect the hollow state again".into());
+        }
+        if open_shared {
+            self.add_shared_hollow_openings(ids, &mut spec.open_faces)?;
         }
         let mut document = self.document.preview_snapshot();
         let result = document

@@ -71,14 +71,10 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     } else {
         BTreeSet::new()
     };
-    let faces = if session.can_clip_selection() {
-        session.hollow_faces().unwrap_or_else(|error| {
-            tool.set_message(error.into());
-            Vec::new()
-        })
-    } else {
+    let faces = session.hollow_faces().unwrap_or_else(|error| {
+        tool.set_message(error.into());
         Vec::new()
-    };
+    });
     let mut rows = Vec::with_capacity(faces.len());
     for brush in faces.chunk_by(|a, b| a.id.solid == b.id.solid) {
         for (index, face) in brush.iter().enumerate() {
@@ -141,16 +137,16 @@ fn edited(tool: &HollowTool) {
     tool.set_preview_due(true);
 }
 
-fn close_openings(tool: &HollowTool) {
-    let rows = tool
-        .get_faces()
-        .iter()
-        .map(|mut row| {
-            row.open = false;
-            row
-        })
-        .collect::<Vec<_>>();
-    tool.set_faces(Rc::new(VecModel::from(rows)).into());
+fn set_openings(tool: &HollowTool, chosen: BTreeSet<FaceId>) {
+    let keys = chosen.into_iter().map(key).collect::<BTreeSet<_>>();
+    let faces = tool.get_faces();
+    for (index, mut row) in faces.iter().enumerate() {
+        let open = keys.contains(row.key.as_str());
+        if row.open != open {
+            row.open = open;
+            faces.set_row_data(index, row);
+        }
+    }
     edited(tool);
 }
 
@@ -168,7 +164,7 @@ fn choose_opening(tool: &HollowTool, key: &str) {
 fn preview(tool: &HollowTool, session: &mut Session) -> Result<(), String> {
     let ids = session.selected_ids();
     let stamp = session.hollow_stamp();
-    let token = session.preview_hollow(&ids, spec(tool)?, &stamp)?;
+    let token = session.preview_hollow(&ids, spec(tool)?, false, &stamp)?;
     tool.set_token(token.to_string().into());
     Ok(())
 }
@@ -185,7 +181,32 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
     tool.on_close_openings({
         let link = link.clone();
         move || {
-            link.with(|app, _| close_openings(&app.global::<HollowTool>()));
+            link.with(|app, _| set_openings(&app.global::<HollowTool>(), BTreeSet::new()));
+        }
+    });
+    tool.on_open_shared({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let tool = &app.global::<HollowTool>();
+                if tool.get_source() != selection_stamp(session)
+                    || tool.get_stamp() != session.hollow_stamp()
+                {
+                    refresh(tool, session);
+                    tool.set_message(
+                        "The selection or preview changed. Check the faces and try again.".into(),
+                    );
+                    return;
+                }
+                let result = openings(tool).and_then(|mut chosen| {
+                    session.add_shared_hollow_openings(&session.selected_ids(), &mut chosen)?;
+                    Ok(chosen)
+                });
+                match result {
+                    Ok(chosen) => set_openings(tool, chosen),
+                    Err(error) => tool.set_message(error.into()),
+                }
+            });
         }
     });
     tool.on_choose_opening({

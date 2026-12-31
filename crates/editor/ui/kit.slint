@@ -700,9 +700,12 @@ export component ToolPanel inherits VerticalLayout {
         DuePreview.finished();
         return true;
     }
+    public function settle-preview() -> bool {
+        if (root.preview-due || DuePreview.follows) && !root.show-due() { return false; }
+        return !DuePreview.paused;
+    }
     function apply-shown() {
-        if (root.preview-due || DuePreview.follows) && !root.show-due() { return; }
-        if root.ready && root.held == 0 && !DuePreview.paused { root.apply(); }
+        if root.settle-preview() && root.ready && root.held == 0 { root.apply(); }
     }
     keys := FocusScope {
         vertical-stretch: 1;

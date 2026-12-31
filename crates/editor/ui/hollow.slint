@@ -19,6 +19,7 @@ export global HollowTool {
     in-out property <string> thickness: "16";
     callback edited();
     callback choose-opening(string);
+    callback open-shared();
     callback close-openings();
     callback preview-edit();
     callback look-inside();
@@ -53,8 +54,17 @@ export component HollowPanel inherits ToolPanel {
         Rectangle { horizontal-stretch: 1; }
     }
     if HollowTool.faces.length > 0: HorizontalLayout {
+        spacing: Theme.space;
         SectionHeader { text: "Leave open"; collapsible: false; inset: false; horizontal-stretch: 1; }
         Button { text: "Close all"; clicked => { HollowTool.close-openings(); } }
+    }
+    if HollowTool.faces.length > 0 && HollowTool.faces[0].heading != "": HorizontalLayout {
+        spacing: Theme.space;
+        Button {
+            text: "Open shared faces";
+            clicked => { if root.settle-preview() { HollowTool.open-shared(); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
     }
     if HollowTool.faces.length > 0: VerticalLayout {
         spacing: Theme.space-sm;

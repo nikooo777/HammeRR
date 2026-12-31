@@ -5,6 +5,10 @@ pub(in crate::mcp) struct HollowArgs {
     /// Source faces to leave open; each source brush must keep at least one wall.
     #[serde(default)]
     pub(in crate::mcp) open_faces: Vec<FaceRef>,
+    /// Add both faces of each complete, opposite pair to open_faces.
+    /// Reject if no pair matches or a face has multiple matches.
+    #[serde(default)]
+    pub(in crate::mcp) open_shared: bool,
     pub(in crate::mcp) ids: Option<Vec<String>>,
     /// Wall thickness along each face normal, from 0.125 to 4096 units.
     pub(in crate::mcp) thickness: f64,

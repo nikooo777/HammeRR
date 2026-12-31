@@ -27,15 +27,23 @@ If a binding has no valid receiver, change the binding or keep the wall.
 
 ### Connect a room and a corridor
 
-1. In **Top**, use [Draw polygon](polygon-brushes.md) for the room. Leave
-   a straight edge on the right for the full width of the corridor.
-2. Use [Draw brush](brushes.md#drawing-brushes) for the corridor. Start at
-   that edge. Match both endpoints, the start height and the depth.
-3. Select both brushes. Open **Hollow brushes…** and select **Inside**.
-4. Under **Leave open**, check **Right (+X)** on the room and **Left (−X)**
-   on the corridor. Check both rooms, then click **Create walls**.
+1. In **Top**, use [Draw polygon](polygon-brushes.md) for the room. Make
+   the right edge 128 units long. Set **Starts at** to −16 and **Depth** to 192.
+2. Use [Draw brush](brushes.md#drawing-brushes) for the corridor. Match
+   both ends of that edge. Use the same start height and depth.
+3. Select both brushes. Open **Hollow brushes…**. Select **Inside** and
+   set **Thickness** to 16.
+4. Click **Open shared faces**. Check that **Right (+X)** on the room and
+   **Left (−X)** on the corridor are selected. Use **Move the camera inside**
+   to check the passage. Click **Create walls**.
 5. [Sample and wrap](textures.md#sample-and-wrap) a wall texture around the corners.
-   One **Undo** removes the wrap and keeps the walls.
+   Use **Undo** to remove the wrap and **Redo** to restore it.
+
+![Editor cutaway with the ceilings hidden. The brick room opens into the corridor on the right.](images/hollow-corridor.png)
+
+**Open shared faces** selects both sides of each full match. It keeps your
+other openings. Clear a checkbox to keep a wall. If the corridor covers
+only part of the wall, keep both walls and [carve](#carve) the doorway.
 
 ## Carve
 

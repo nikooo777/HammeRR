@@ -32,8 +32,10 @@ to the grid while snapping is on.
    smaller width. A positive **Offset** moves the corridor to your right
    as you look out of the room.
 4. Set **Material**. Click **Use wall**. Check the four corners.
-5. Click **Create brushes**. Select the room and the new corridor.
-   [Open the shared faces or cut a doorway](brush-tools.md#connect-a-room-and-a-corridor).
+5. Click **Create brushes**. For each additional corridor, select the
+   original room again and repeat steps 1–5.
+6. Select the room and its corridors. [Open the shared faces](brush-tools.md#connect-a-room-and-a-corridor)
+   or [cut doors and windows](brush-tools.md#cut-a-window-beside-a-door).
 
 ![Editor cutaway of a room with a diagonal corridor and a straight corridor. The ceilings and lintels are hidden.](images/corridors-from-walls.png)
 

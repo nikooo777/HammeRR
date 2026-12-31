@@ -75,17 +75,46 @@ space clear through both walls. Use the same floor height for a level passage.
 
 ### Cut a window beside a door
 
-1. Connect two corridors to a room. Under **Passage**, select **Shared**.
-   Set **Width** to 56 and **Height** to 104.
-2. Select the brush pair for the window. Check **Use separate settings**.
-3. Set **Height** to 48 and **Sill** to 56. The opening now starts 56 units
-   above the higher floor. Leave **Height** blank to reach the lower ceiling.
-4. Check the opening. Click **Create walls**.
+1. [Draw a corridor](polygon-brushes.md#extend-a-corridor-from-a-wall)
+   from one wall. Select the original room again and draw a second corridor
+   from another wall. Keep all three brushes solid.
+2. Select all three. Open **Hollow brushes…**. Select **Inside** and set
+   **Thickness** to 16. Check **Cut connecting passages**.
+3. Under **Passage**, select **Shared**. Set **Width** to 56 and **Height** to 104.
+4. Select the brush pair for the window. Check **Use separate settings**.
+   Set **Width** and **Height** to 48, **Sill** to 56 and **Offset** to 12.
+5. Under **Room**, select the original room. Choose an opening under
+   **Look at**. Click **Move the camera inside**. Repeat for the other opening.
+6. Set **Select after** to **Floors** and click **Create walls**.
+7. [Map the floors together](textures.md#map-faces-together).
+   Use `de_cbble/woodfloor01` and set **Tiles** to 4 × 3.
 
 ![Editor view of a raised opening into the orange corridor and a full door into the blue corridor.](images/hollow-window.png)
 
-This cuts the opening. Add glass or a frame separately. Clear
-**Use separate settings** to use the shared dimensions again.
+<details>
+<summary>Room and corridor dimensions for this example</summary>
+
+In **Top**, set **Grid** to 16. Use [Draw polygon](polygon-brushes.md)
+with **Starts at** −16, **Depth** 192 and material `brick/brickwall001a`.
+Place these X, Y corners in order.
+
+```text
+(-352, -96)  (-272, -176)  (-112, -176)  (0, -64)
+(   0,  64)  (-112,  176)  (-272,  176)  (-352, 96)
+```
+
+Use **From wall** for both corridors. Cut the window in the diagonal wall.
+
+| Wall endpoints | Length | Width | Offset |
+| --- | ---: | ---: | ---: |
+| (0, 64) to (−112, 176) | 256 | 112 | −8 |
+| (0, −64) to (0, 64) | 304 | Leave blank | 0 |
+
+</details>
+
+**Sill** sets the height above the higher floor. Leave **Height** blank
+to reach the lower ceiling. Clear **Use separate settings** to use the
+shared dimensions again. Add glass or a frame separately.
 
 For several rooms, select one connected set. Each vertical contact gets a
 passage. All brushes need flat tops, flat bottoms and vertical sides.

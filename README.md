@@ -78,10 +78,10 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 
 ### Shapes and textures
 
-| [Brush shapes](docs/brushes.md) | [Hollow rooms](docs/brush-tools.md) |
+| [Brush shapes](docs/brushes.md) | [Connected rooms](docs/brush-tools.md#cut-a-window-beside-a-door) |
 | --- | --- |
-| ![An arch, cylinder, cone, sphere, wedge and prism under colored lights](docs/images/primitive-gallery.png) | ![A lit hollow brick room with props inside](docs/images/hollow-room.png) |
-| Build exact shapes or import block batches. | Turn touching solids into rooms with fitted or sized doorways. |
+| ![An arch, cylinder, cone, sphere, wedge and prism under colored lights](docs/images/primitive-gallery.png) | ![A brick room with a raised opening to the left and a doorway into a blue corridor to the right](docs/images/hollow-window.png) |
+| Build exact shapes or import block batches. | Cut doors and windows through both walls in one edit. |
 
 | [Clip planes](docs/brush-tools.md#clip) | [Grid snapping](docs/brushes.md#snap-objects-to-grid) |
 | --- | --- |

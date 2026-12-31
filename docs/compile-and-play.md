@@ -553,17 +553,14 @@ Use `--radar-overview auto` to pack an overview, or pass a whole-number Z
 instead. Use `--help` for all settings. CLI, editor and MCP builds use the
 same compiler.
 
-For a [portable VMF](portable-maps.md), the compiler mounts the embedded
-files first. It checks the listed base files against the CS:S archives.
-The CLI stops if a loose file overrides a base file. It checks the file list
-for brush and entity materials, sky faces, detail files, models, sprites,
-physics break models and direct sound files. Use `--fgd` for fields defined
-by your game. Each model needs matching VVD and DX90 VTX files.
-Physics files must also match the model build.
+For a [portable VMF](portable-maps.md), the CLI reads embedded files first.
+It follows dependencies through materials, models, particles, named sounds
+and soundscapes. Use `--fgd` for asset fields defined by your game.
+Each model needs matching VVD, DX90 VTX and, if present, physics files.
 
-After an external edit, open and save the VMF in HammeRR before you compile.
-Save also resolves named sounds, particles and their dependencies.
-The CLI does not rebuild these catalogs.
+The CLI stops if a required file is missing from the package and its base
+list, or if mounted content differs from a listed CS:S archive file.
+Open and save the VMF in HammeRR to refresh the package after external edits.
 Use `-o` to rename the BSP and its map scripts together. A script conflict
 stops the build.
 

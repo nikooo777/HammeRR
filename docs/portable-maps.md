@@ -69,8 +69,10 @@ package and configured content in that order. Two names that differ only
 in case in the selected folder stop sharing. Lower-priority copies do
 not affect the selected file.
 
-Save and Compile refresh the dependencies. HammeRR reuses unchanged
+In the editor, Save and Compile refresh the dependencies. HammeRR reuses unchanged
 compressed data. A failed refresh leaves the previous file intact.
+The [standalone compiler](compile-and-play.md) checks the same dependencies
+against the saved package. Supply `--fgd` for game-specific asset fields.
 
 If a cached file changes or disappears, HammeRR stops reading that asset.
 Select **File → Content refresh… → Reload content** to restore the files
@@ -79,7 +81,9 @@ from the open map. Save and Compile also rebuild a stale cache.
 Use a different build path from the attached BSP. This applies to all open
 documents. To build with the original name, save the portable VMF and reopen
 it without the import paths. An alternate BSP name changes only the build's
-map scripts. The open map keeps its own scripts.
+map scripts. The open map keeps its own scripts. A map script cannot replace
+a global script. For example, if you use a local soundscape file, do not
+name the new map `manifest`.
 
 Attach changes the content attachment. Geometry Undo retains attached assets.
 Selected import paths belong to the current session. The VMF carries asset bytes,

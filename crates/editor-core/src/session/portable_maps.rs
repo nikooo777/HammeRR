@@ -16,7 +16,7 @@ use super::{Actor, Session};
 use crate::{bounded_file::Source, path_claims::overlaps};
 
 mod dependencies;
-pub(super) use dependencies::{Collection, Prepared, Sources};
+pub(super) use dependencies::{Prepared, Sources};
 
 impl Sources {
     fn companion_path(&self) -> Option<PathBuf> {
@@ -136,7 +136,7 @@ impl Session {
             self.map_script_source(),
             Some(destination),
         )?;
-        vmf.assets = Some(prepared.assets.clone());
+        vmf.assets = Some(prepared.package.assets.clone());
         Ok(Some(prepared))
     }
 
@@ -252,7 +252,7 @@ impl Session {
                 options.source_vmf.as_deref().or(self.map_script_source()),
                 options.destination.as_deref(),
             )?;
-            vmf.assets = Some(prepared.assets.clone());
+            vmf.assets = Some(prepared.package.assets.clone());
             if matches!(options.action, Action::Attach) {
                 let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
                 prepared.verify()?;

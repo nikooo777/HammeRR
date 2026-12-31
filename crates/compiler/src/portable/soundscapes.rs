@@ -162,7 +162,7 @@ impl Collection<'_> {
     fn load_soundscapes(&mut self) -> Result<Arc<Catalog>, String> {
         let data = self.read_required(MANIFEST, "soundscapes", sound::MAX_SCRIPT_BYTES)?;
         let text = std::str::from_utf8(&data).map_err(|e| format!("{MANIFEST}: {e}"))?;
-        let files = sound::soundscape_files(text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let mut files = sound::soundscape_files(text).map_err(|e| format!("{MANIFEST}: {e}"))?;
         self.registry_sources.insert(MANIFEST.into());
         let mut catalog = Catalog {
             remaining: 8 * 1024 * 1024,
@@ -173,6 +173,7 @@ impl Collection<'_> {
             catalog.add(file, &data)?;
             self.registry_sources.insert(file.clone());
         }
+        files.push(MANIFEST.into());
         if let Some((path, data)) =
             self.map_script(sound::soundscape_path, &files, sound::MAX_SCRIPT_BYTES)?
         {

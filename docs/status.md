@@ -20,9 +20,9 @@ Map Checks, sharing and portable builds check model identity and mesh
 tables across levels of detail.
 Older packages with complete DX9 base models can open without legacy mesh files.
 Portable maps include water links, brush details, named HDR cubemaps and
-level sound overrides. The standalone compiler reads embedded files first
-and checks direct file references against the package. Save external edits
-in HammeRR to refresh dependencies.
+level sound overrides. The standalone compiler checks the dependency chain,
+including named sounds, soundscapes and particles. Use `--fgd` for game-specific
+asset fields. Save external edits in HammeRR to refresh dependencies.
 Exports protect open maps and attached BSPs, including links to them.
 Builds cannot overwrite an attached BSP in another tab.
 Recovery checks new snapshots on restore and keeps the original map script

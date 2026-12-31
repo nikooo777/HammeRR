@@ -685,6 +685,14 @@ impl GameFs {
     }
 
     pub fn css_base_game(&self) -> Result<Self, String> {
+        let archives = self.css_archives();
+        if archives.mounts.is_empty() {
+            return Err("No official base-game VPKs are mounted; portable sharing cannot distinguish custom assets".into());
+        }
+        Ok(archives)
+    }
+
+    pub fn css_archives(&self) -> Self {
         let directories = [
             self.base_dir.join("cstrike"),
             self.base_dir.join("hl2"),
@@ -721,15 +729,12 @@ impl GameFs {
             })
             .cloned()
             .collect();
-        if mounts.is_empty() {
-            return Err("No official base-game VPKs are mounted; portable sharing cannot distinguish custom assets".into());
-        }
-        Ok(Self {
+        Self {
             game_dir: self.game_dir.clone(),
             base_dir: self.base_dir.clone(),
             mounts,
             ..Self::default()
-        })
+        }
     }
 
     pub fn prepare_map_assets(

@@ -59,25 +59,22 @@ pub fn check_model_companion(
     .map_err(|error| format!("{path}: {error}"))
 }
 
-pub fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
-    paths.iter().filter(|path| {
-        let Some(stem) = LEGACY_VTX
+pub fn optional_base_mesh(path: &str, paths: &BTreeSet<String>) -> bool {
+    let Some(stem) = LEGACY_VTX
+        .iter()
+        .find_map(|suffix| path.strip_suffix(suffix))
+    else {
+        return false;
+    };
+    stem.starts_with("models/")
+        && paths.contains(&format!("{stem}.mdl"))
+        && crate::mdl::REQUIRED_MESH
             .iter()
-            .find_map(|suffix| path.strip_suffix(suffix))
-        else {
-            return true;
-        };
-        !stem.starts_with("models/")
-            || !paths.contains(&format!("{stem}.mdl"))
-            || !crate::mdl::REQUIRED_MESH
-                .iter()
-                .all(|suffix| paths.contains(&format!("{stem}{suffix}")))
-    })
+            .all(|suffix| paths.contains(&format!("{stem}{suffix}")))
 }
 
-pub struct MapScript {
-    pub bytes: Vec<u8>,
-    pub copy_to_target: bool,
+pub fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    paths.iter().filter(|path| !optional_base_mesh(path, paths))
 }
 
 pub fn uses_soundscapes(
@@ -104,14 +101,13 @@ pub fn map_script(
     target: &str,
     global: &[String],
     mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, String>,
-) -> Result<Option<MapScript>, String> {
+) -> Result<Option<Vec<u8>>, String> {
     let is_global = |path: &str| global.iter().any(|name| name == path);
     let bytes = if is_global(source) {
         None
     } else {
         read(source)?
     };
-    let mut copy_to_target = false;
     if source != target {
         if is_global(target) {
             if bytes.is_some() {
@@ -126,13 +122,9 @@ pub fn map_script(
                     "The destination loads a different {target}. Choose another map name."
                 ));
             }
-            copy_to_target = existing.is_none();
         }
     }
-    Ok(bytes.map(|bytes| MapScript {
-        bytes,
-        copy_to_target,
-    }))
+    Ok(bytes)
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {

@@ -374,7 +374,8 @@ in any open document. Use a distinct `path` for `compile_map` or `start_compile`
 An alternate BSP name leaves the open map's package unchanged.
 For a renamed map, the package uses the destination name for level sounds,
 soundscapes and map particle manifests. A different script at a destination
-path blocks export. A level sound override must include all its waves.
+path blocks export. A local script cannot replace a global script, including
+`scripts/soundscapes_manifest.txt`. A level sound override must include all its waves.
 See [limits and external-tool steps](portable-maps.md).
 
 ## Start a task

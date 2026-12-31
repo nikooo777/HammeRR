@@ -7,7 +7,6 @@ use source_formats::gamefs::{AssetSourcePaths, GameFs};
 use crate::{Control, FileStamp};
 
 mod build_materials;
-pub mod map_references;
 mod material_inspection;
 
 pub use build_materials::{

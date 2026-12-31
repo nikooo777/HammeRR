@@ -82,15 +82,6 @@ pub enum Resource {
     Particle,
 }
 
-impl Resource {
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::File(path) | Self::Model(path) | Self::Smoke { material: path, .. } => Some(path),
-            Self::SoundCue | Self::Soundscape | Self::Particle => None,
-        }
-    }
-}
-
 pub fn entity_materials(entity: &Entity, class: &str, atlas: &str) -> Result<Vec<String>, String> {
     if class == "prop_detail_sprite" {
         return Ok(vec![atlas.to_owned()]);

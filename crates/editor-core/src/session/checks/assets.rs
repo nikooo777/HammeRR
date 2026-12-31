@@ -5,8 +5,8 @@ use map_core::checks::{Location, Report, Severity};
 use source_formats::vmf::{Entity, Side};
 use source_formats::vmt::material_path;
 
-use super::super::portable_maps::Collection;
 use super::{Session, instances::Scene, props, spawns};
+use compiler::portable::Collection;
 
 pub(super) struct Checks<'a> {
     session: &'a Session,

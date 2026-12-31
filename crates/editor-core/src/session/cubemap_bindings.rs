@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use source_formats::vmf::{Entity, Vmf};
 
 use super::{Actor, Session};
+use crate::identity::face_json;
 
 pub const MAX_FACES: usize = 1024;
 pub const MAX_PAGE: usize = 256;
@@ -164,10 +165,6 @@ fn source_faces(vmf: &Vmf) -> BTreeMap<u32, Vec<(FaceId, bool)>> {
         }
     }
     faces
-}
-
-fn face_json(face: FaceId) -> Value {
-    json!({"solid":face.solid,"side":face.side})
 }
 
 fn helpers_json(vmf: &Vmf, report: Option<&CubemapBindingReport>) -> Vec<Value> {

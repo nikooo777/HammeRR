@@ -6,6 +6,9 @@ use source_formats::vmf::Solid;
 use crate::surface::FaceId;
 use crate::{Document, EditError, ObjectId, Plane, Transaction, clip, subobject};
 
+mod passages;
+pub use passages::{Passage, PassageSize};
+
 pub const MAX_BRUSHES: usize = 16;
 pub const MAX_PARTS: usize = 256;
 
@@ -14,6 +17,7 @@ pub struct Spec {
     pub thickness: f64,
     pub outward: bool,
     pub open_faces: BTreeSet<FaceId>,
+    pub passages: Option<PassageSize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +26,7 @@ pub struct Result {
     pub brushes: Vec<u32>,
     pub sources: usize,
     pub cavities: Vec<Cavity>,
+    pub passages: Vec<Passage>,
     pub side_mapping: BTreeMap<u32, Vec<u32>>,
 }
 
@@ -29,9 +34,16 @@ pub struct Result {
 pub struct Cavity {
     pub source: u32,
     pub center: DVec3,
-    pub single_opening: Option<DVec3>,
+    pub openings: Vec<Opening>,
     pub mins: DVec3,
     pub maxs: DVec3,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opening {
+    pub side: u32,
+    pub center: DVec3,
+    pub to_brush: Option<u32>,
 }
 
 struct Shell {
@@ -39,6 +51,59 @@ struct Shell {
     source: u32,
     parts: Vec<Solid>,
     cavity: Cavity,
+}
+
+struct Source<'a> {
+    owner: ObjectId,
+    solid: &'a Solid,
+    faces: Vec<SourceFace>,
+}
+
+struct SourceFace {
+    id: FaceId,
+    plane: Plane,
+    ring: Vec<DVec3>,
+}
+
+fn sources<'a>(
+    document: &'a Document,
+    ids: &[ObjectId],
+) -> std::result::Result<Vec<Source<'a>>, EditError> {
+    source_ids(document, ids)?
+        .into_iter()
+        .map(|id| {
+            let (owner, solid) = subobject::solid(document, id)?;
+            let shape = subobject::topology(solid)?;
+            let faces = shape
+                .faces
+                .iter()
+                .map(|face| {
+                    let side = solid
+                        .sides
+                        .iter()
+                        .find(|side| side.id == face.side)
+                        .unwrap();
+                    SourceFace {
+                        id: FaceId {
+                            solid: id,
+                            side: face.side,
+                        },
+                        plane: Plane::from_points(side.plane.0).unwrap(),
+                        ring: face
+                            .vertices
+                            .iter()
+                            .map(|&i| shape.vertices[i].position)
+                            .collect(),
+                    }
+                })
+                .collect();
+            Ok(Source {
+                owner,
+                solid,
+                faces,
+            })
+        })
+        .collect()
 }
 
 fn invalid(message: impl Into<String>) -> EditError {
@@ -89,31 +154,17 @@ pub fn shared_openings(
     document: &Document,
     ids: &[ObjectId],
 ) -> std::result::Result<BTreeSet<FaceId>, EditError> {
-    let mut rings = Vec::new();
-    for solid in source_ids(document, ids)? {
-        let shape = subobject::topology(subobject::solid(document, solid)?.1)?;
-        for face in shape.faces {
-            let points = face
-                .vertices
-                .iter()
-                .map(|&i| shape.vertices[i].position)
-                .collect::<Vec<_>>();
-            rings.push((
-                FaceId {
-                    solid,
-                    side: face.side,
-                },
-                points,
-            ));
-        }
-    }
+    let rings = sources(document, ids)?
+        .into_iter()
+        .flat_map(|source| source.faces)
+        .collect::<Vec<_>>();
     let mut openings = BTreeSet::new();
-    for (index, (a, first)) in rings.iter().enumerate() {
-        for (b, second) in &rings[index + 1..] {
-            if a.solid == b.solid || !opposite_rings(first, second) {
+    for (index, a) in rings.iter().enumerate() {
+        for b in &rings[index + 1..] {
+            if a.id.solid == b.id.solid || !opposite_rings(&a.ring, &b.ring) {
                 continue;
             }
-            for &face in [a, b] {
+            for face in [a.id, b.id] {
                 if !openings.insert(face) {
                     return Err(invalid(format!(
                         "Brush {} face {} matches more than one neighbor. Select one neighbor.",
@@ -135,23 +186,20 @@ fn plan(
     document: &Document,
     ids: &[ObjectId],
     spec: &Spec,
-) -> std::result::Result<Vec<Shell>, EditError> {
+) -> std::result::Result<(Vec<Shell>, Vec<Passage>), EditError> {
     if !spec.thickness.is_finite() || !(0.125..=4096.0).contains(&spec.thickness) {
         return Err(invalid(
             "Wall thickness must be between 0.125 and 4096 units",
         ));
     }
-    let sources = source_ids(document, ids)?;
+    let sources = sources(document, ids)?;
     if spec.open_faces.len() > MAX_BRUSHES * subobject::MAX_SIDES {
         return Err(invalid("Too many opening faces"));
     }
     for face in &spec.open_faces {
-        if !sources.contains(&face.solid)
-            || !subobject::solid(document, face.solid)?
-                .1
-                .sides
-                .iter()
-                .any(|side| side.id == face.side)
+        if !sources
+            .iter()
+            .any(|source| source.faces.iter().any(|f| f.id == *face))
         {
             return Err(invalid(format!(
                 "Opening face {} must belong to selected brush {}",
@@ -159,11 +207,19 @@ fn plan(
             )));
         }
     }
+    let passages = match spec.passages {
+        Some(size) => passages::plan(&sources, spec, size)?,
+        None => Vec::new(),
+    };
     let mut shells = Vec::new();
     let mut total = 0;
-    for id in sources {
-        let (owner, source) = subobject::solid(document, id)?;
-        subobject::topology(source)?;
+    for Source {
+        owner,
+        solid: source,
+        ..
+    } in sources
+    {
+        let id = source.id;
         let openings = spec
             .open_faces
             .iter()
@@ -173,11 +229,6 @@ fn plan(
         let walls = source.sides.len() - openings.len();
         if walls == 0 {
             return Err(invalid(format!("Brush {id}: keep at least one wall")));
-        }
-        if total + walls > MAX_PARTS {
-            return Err(invalid(
-                "Hollowing would create more than 256 wall brushes; use a smaller selection",
-            ));
         }
         if source.sides.iter().any(|side| side.displacement.is_some()) {
             return Err(invalid(format!(
@@ -224,24 +275,31 @@ fn plan(
             .fold((DVec3::MAX, DVec3::MIN), |(mins, maxs), vertex| {
                 (mins.min(vertex.position), maxs.max(vertex.position))
             });
-        let single_opening = if openings.len() == 1 {
-            let face = inner_shape
-                .faces
-                .iter()
-                .find(|face| openings.contains(&face.side))
-                .ok_or_else(|| invalid(format!("Brush {id} lost its opening")))?;
-            Some(inner_shape.face_center(face))
-        } else {
-            None
-        };
+        let targets = inner_shape
+            .faces
+            .iter()
+            .filter(|face| openings.contains(&face.side))
+            .map(|face| Opening {
+                side: face.side,
+                center: inner_shape.face_center(face),
+                to_brush: None,
+            })
+            .chain(
+                passages
+                    .iter()
+                    .filter_map(|p| p.opening(id, spec.thickness)),
+            )
+            .collect();
         let cavity = Cavity {
             source: id,
             center,
-            single_opening,
+            openings: targets,
             mins,
             maxs,
         };
-        subobject::topology(&outer)?;
+        if spec.outward {
+            subobject::topology(&outer)?;
+        }
         let mut remainder = outer;
         let mut parts = Vec::new();
         for side in &inner.sides {
@@ -258,16 +316,14 @@ fn plan(
                 &side.material,
             )?;
             inherit_cap(&mut part, side)?;
-            parts.push(part);
+            passages::cut_wall(part, side, &passages, &mut parts, MAX_PARTS - total)?;
             remainder = clip::half(&remainder, plane, &side.material)?;
             inherit_cap(&mut remainder, side)?;
         }
-        total += parts.len();
-        if total > MAX_PARTS {
-            return Err(invalid(
-                "Hollowing would create more than 256 wall brushes; use a smaller selection",
-            ));
+        if parts.is_empty() {
+            return Err(invalid(format!("Brush {id}: the openings leave no walls")));
         }
+        total += parts.len();
         shells.push(Shell {
             owner,
             source: id,
@@ -275,7 +331,7 @@ fn plan(
             cavity,
         });
     }
-    Ok(shells)
+    Ok((shells, passages))
 }
 
 fn inherit_cap(
@@ -293,12 +349,13 @@ pub fn hollow(
     ids: &[ObjectId],
     spec: &Spec,
 ) -> std::result::Result<Result, EditError> {
-    let shells = plan(tx.document(), ids, spec)?;
+    let (shells, passages) = plan(tx.document(), ids, spec)?;
     let mut result = Result {
         objects: Vec::new(),
         brushes: Vec::new(),
         sources: shells.len(),
         cavities: Vec::new(),
+        passages,
         side_mapping: BTreeMap::new(),
     };
     for mut shell in shells {

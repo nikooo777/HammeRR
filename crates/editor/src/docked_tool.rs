@@ -33,6 +33,12 @@ pub fn number(value: &str, name: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("Enter the {name} as a number."))
 }
 
+pub fn optional_number(value: &str, name: &str) -> Result<Option<f64>, String> {
+    (!value.trim().is_empty())
+        .then(|| number(value, name))
+        .transpose()
+}
+
 pub fn check_same_map(session: &Session, generation: u64) -> Result<(), String> {
     if session.document_generation() == generation {
         Ok(())

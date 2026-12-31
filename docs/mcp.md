@@ -409,9 +409,17 @@ The request fails if no pair matches or a face has several matches. Check
 `preview.open_faces` before `commit_hollow`. To change the list, preview
 again with the new stamp and only the `open_faces` you want.
 
-Call `look_inside_hollow` with the preview token and a zero-based cavity
-index. The camera faces the open side if there is only one. Closed rooms
-and rooms with several openings keep the diagonal view.
+For [doorways](brush-tools.md#cut-a-doorway), use `passages: {}` to fit
+each contact, or set `passages: {"width":48,"height":96}`. Omit either
+dimension to fit it. Use inset walls and keep the contact faces out of
+`open_faces`. Omit `open_shared`. All selected brushes must connect.
+Check the face pairs, centers and clear sizes in `preview.result.passages`.
+
+Call `look_inside_hollow` with the token and a zero-based cavity `index`.
+To aim at an exit, set `opening` to its zero-based index in that cavity's
+`openings`. Each entry gives the source side, inside center and connecting
+brush ID (`to_brush`, null for a whole open face). With no index for the
+exit, the camera faces a single opening or keeps the diagonal view.
 
 Use `get_object_selection_mode` and `set_object_selection_mode` with
 `mode:"groups"`, `"objects"` or `"solids"` for the shared click, overlap, area,

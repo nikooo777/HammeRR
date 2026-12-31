@@ -15,8 +15,8 @@ applies the tool and <kbd>Escape</kbd> cancels it.
 1. Select the brushes and open **Hollow brushes…**. The preview appears at once.
 2. Set **Thickness**. Under **Walls**, select **Inside** or **Outside**.
 3. Under **Leave open**, check the faces to omit. Each selected brush has its own list.
-4. If you have several rooms, select a **Room**. Click **Move the camera inside**.
-   If that room has one opening, the camera points at it.
+4. Select a **Room**. For several exits, use **Look at** to choose one.
+   Click **Move the camera inside**. A single exit sets the direction automatically.
 5. Click **Create walls**.
 
 ![A hollow brick room with its roof and front left open](images/hollow-room.png)
@@ -43,8 +43,27 @@ If a binding has no valid receiver, change the binding or keep the wall.
 ![Editor cutaway with the ceilings hidden. The brick room opens into the corridor on the right.](images/hollow-corridor.png)
 
 **Open shared faces** selects both sides of each full match. It keeps your
-other openings. Clear a checkbox to keep a wall. If the corridor covers
-only part of the wall, keep both walls and [carve](#carve) the doorway.
+other openings. Clear a checkbox to keep a wall.
+
+### Cut a doorway
+
+1. Touch the end of a corridor to a room wall. A partial match is enough.
+2. Select both brushes. Open **Hollow brushes…** and select **Inside**.
+3. Check **Cut connecting passages**. Under **Leave open**, leave both
+   contact faces unchecked.
+4. Set **Width** and **Height** in units. Leave either field blank to fit.
+5. Check the view from each **Room**. Click **Create walls**.
+
+![Two doorways in CS:S. The orange corridor meets the room at an angle. The blue corridor runs straight.](images/hollow-passages.png)
+
+The doorway starts at the higher floor. It is centered in the space clear
+through both walls. The floor heights stay as drawn. Use the same start
+height for a level passage.
+
+For several rooms, select one connected set. Each vertical contact gets a
+passage. All brushes need flat tops, flat bottoms and vertical sides.
+Angled corners in **Top** are OK. Overlaps and gaps do not make doorways.
+Use [Carve](#carve) to cut existing walls.
 
 ## Carve
 

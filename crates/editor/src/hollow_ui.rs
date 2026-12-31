@@ -1,11 +1,16 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use map_core::{hollow::Spec, surface::FaceId};
-use slint::{ComponentHandle, Model, VecModel};
+use map_core::{
+    hollow::{PassageSize, Spec},
+    surface::FaceId,
+};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::{Link, face_label, has_same_selection, number, selection_stamp};
+use crate::docked_tool::{
+    Link, face_label, has_same_selection, number, optional_number, selection_stamp,
+};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, HollowTool, OpeningRow};
@@ -33,6 +38,14 @@ fn spec(tool: &HollowTool) -> Result<Spec, String> {
         thickness: number(&tool.get_thickness(), "wall thickness")?,
         outward: tool.get_direction() == 1,
         open_faces: openings(tool)?,
+        passages: if tool.get_cut_passages() {
+            Some(PassageSize {
+                width: optional_number(&tool.get_passage_width(), "passage width")?,
+                height: optional_number(&tool.get_passage_height(), "passage height")?,
+            })
+        } else {
+            None
+        },
     })
 }
 
@@ -57,6 +70,13 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
         tool.set_message("".into());
         tool.set_thickness(new.spec.thickness.to_string().into());
         tool.set_direction(i32::from(new.spec.outward));
+        tool.set_cut_passages(new.spec.passages.is_some());
+        if let Some(size) = new.spec.passages {
+            let field =
+                |value: Option<f64>| value.map(|v| v.to_string()).unwrap_or_default().into();
+            tool.set_passage_width(field(size.width));
+            tool.set_passage_height(field(size.height));
+        }
         new.spec.open_faces.clone()
     } else if has_same_selection(&tool.get_source(), &source) {
         match openings(tool) {
@@ -69,6 +89,7 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
             }
         }
     } else {
+        tool.set_cut_passages(false);
         BTreeSet::new()
     };
     let faces = session.hollow_faces().unwrap_or_else(|error| {
@@ -98,23 +119,43 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     let Some(preview) = preview else {
         tool.set_token("".into());
         tool.set_ready(false);
-        tool.set_cavities(0);
+        tool.set_views(ModelRc::default());
         tool.set_summary("".into());
         return;
     };
     tool.set_token(preview.token.to_string().into());
     tool.set_ready(spec(tool).is_ok_and(|request| request == preview.spec));
     let result = &preview.result;
-    tool.set_cavities(result.cavities.len() as i32);
-    tool.set_cavity(tool.get_cavity().clamp(1, tool.get_cavities().max(1)));
-    tool.set_summary(
-        format!(
-            "{} → {}",
-            count(result.sources, "brush", "brushes"),
-            count(result.brushes.len(), "wall", "walls")
-        )
-        .into(),
+    tool.set_cavity(tool.get_cavity().clamp(1, result.cavities.len() as i32));
+    tool.set_opening(0);
+    let views = result.cavities.iter().map(|room| {
+        let labels = room.openings.iter().map(|opening| match opening.to_brush {
+            Some(id) => format!("To brush {id}").into(),
+            None => format!("Face {}", opening.side).into(),
+        });
+        ModelRc::new(VecModel::from_iter(
+            std::iter::once("Room view".into()).chain(labels),
+        ))
+    });
+    tool.set_views(ModelRc::new(VecModel::from_iter(views)));
+    let mut summary = format!(
+        "{} → {}",
+        count(result.sources, "brush", "brushes"),
+        count(result.brushes.len(), "wall", "walls")
     );
+    match result.passages.as_slice() {
+        [] => {}
+        [p] => summary.push_str(&format!(
+            "\nPassage {} × {} units",
+            crate::components_ui::number(p.width),
+            crate::components_ui::number(p.height)
+        )),
+        passages => summary.push_str(&format!(
+            "\n{}",
+            count(passages.len(), "passage", "passages")
+        )),
+    }
+    tool.set_summary(summary.into());
 }
 
 pub fn refresh_changed(tool: &HollowTool, session: &mut Session) {
@@ -245,7 +286,12 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     return;
                 }
                 let result = token(tool).and_then(|token| {
-                    session.look_inside_hollow(token, tool.get_cavity().saturating_sub(1) as usize)
+                    let opening = (tool.get_opening() as usize).checked_sub(1);
+                    session.look_inside_hollow(
+                        token,
+                        tool.get_cavity().saturating_sub(1) as usize,
+                        opening,
+                    )
                 });
                 tool.set_message(result.err().unwrap_or_default().into());
             });

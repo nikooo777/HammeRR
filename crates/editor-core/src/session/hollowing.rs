@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::{Actor, SelectMode, Session};
+use crate::identity::{face_json, id_string};
 
 pub struct OpeningFace {
     pub id: FaceId,
@@ -33,8 +34,23 @@ pub struct State {
 }
 
 pub fn result_json(result: &hollow::Result) -> Value {
-    json!({"objects":result.objects.iter().map(|id|match id {ObjectId::Solid(id)=>format!("solid:{id}"),ObjectId::Entity(id)=>format!("entity:{id}")}).collect::<Vec<_>>(),"brushes":result.brushes,"sources":result.sources,"side_mapping":result.side_mapping,
-        "cavities":result.cavities.iter().map(|cavity|json!({"source":cavity.source,"center":cavity.center.to_array(),"mins":cavity.mins.to_array(),"maxs":cavity.maxs.to_array()})).collect::<Vec<_>>()})
+    json!({
+        "objects": result.objects.iter().copied().map(id_string).collect::<Vec<_>>(),
+        "brushes": result.brushes,
+        "sources": result.sources,
+        "side_mapping": result.side_mapping,
+        "cavities": result.cavities.iter().map(|cavity| json!({
+            "source": cavity.source, "center": cavity.center.to_array(),
+            "mins": cavity.mins.to_array(), "maxs": cavity.maxs.to_array(),
+            "openings": cavity.openings.iter().map(|opening| json!({
+                "side": opening.side, "center": opening.center.to_array(), "to_brush": opening.to_brush
+            })).collect::<Vec<_>>()
+        })).collect::<Vec<_>>(),
+        "passages": result.passages.iter().map(|passage| json!({
+            "faces": passage.faces.map(face_json), "center": passage.center.to_array(),
+            "width": passage.width, "height": passage.height
+        })).collect::<Vec<_>>()
+    })
 }
 
 impl Session {
@@ -120,6 +136,9 @@ impl Session {
             return Err("Map, selection or preview changed; inspect the hollow state again".into());
         }
         if open_shared {
+            if spec.passages.is_some() {
+                return Err("Choose either full shared faces or connecting passages.".into());
+            }
             self.add_shared_hollow_openings(ids, &mut spec.open_faces)?;
         }
         let mut document = self.document.preview_snapshot();
@@ -210,7 +229,12 @@ impl Session {
         Ok(())
     }
 
-    pub fn look_inside_hollow(&mut self, token: u64, index: usize) -> Result<(), String> {
+    pub fn look_inside_hollow(
+        &mut self,
+        token: u64,
+        index: usize,
+        opening: Option<usize>,
+    ) -> Result<(), String> {
         let cavity = self
             .checked_hollow(token)?
             .result
@@ -218,9 +242,14 @@ impl Session {
             .get(index)
             .ok_or("Cavity index is outside this preview")?;
         let center = cavity.center.as_vec3();
-        let target = match cavity.single_opening {
-            Some(opening) => opening.as_vec3(),
-            None => center + glam::Vec3::new(1.0, 1.0, -0.2),
+        let target = match (opening, cavity.openings.as_slice()) {
+            (Some(i), entries) => entries
+                .get(i)
+                .ok_or("Opening index is outside this room")?
+                .center
+                .as_vec3(),
+            (None, [only]) => only.center.as_vec3(),
+            (None, _) => center + glam::Vec3::new(1.0, 1.0, -0.2),
         };
         let mut camera = render::Camera::checked_looking_at(center, target)?;
         camera.fov_y_degrees = self.camera.fov_y_degrees;
@@ -229,7 +258,21 @@ impl Session {
     }
 
     pub fn hollow_state(&self) -> Value {
-        json!({"handle":self.hollow_handle(),"preview":self.geometry.hollowing.preview.as_ref().map(|preview|json!({"token":preview.token.to_string(),"generation":preview.generation,"revision":preview.revision,"thickness":preview.spec.thickness,"outward":preview.spec.outward,"open_faces":preview.spec.open_faces.iter().map(|face|json!({"solid":face.solid,"side":face.side})).collect::<Vec<_>>(),"result":result_json(&preview.result),"cubemap_bindings":preview.cubemap_bindings.report()})),"limits":{"brushes":hollow::MAX_BRUSHES,"walls":hollow::MAX_PARTS,"minimum_thickness":0.125,"maximum_thickness":4096},"stamp":self.hollow_stamp()})
+        json!({
+            "handle": self.hollow_handle(),
+            "preview": self.hollow_preview().map(|preview| json!({
+                "token": preview.token.to_string(), "generation": preview.generation,
+                "revision": preview.revision, "thickness": preview.spec.thickness,
+                "outward": preview.spec.outward,
+                "open_faces": preview.spec.open_faces.iter().copied().map(face_json).collect::<Vec<_>>(),
+                "passages": preview.spec.passages.map(|size| json!({"width": size.width, "height": size.height})),
+                "result": result_json(&preview.result),
+                "cubemap_bindings": preview.cubemap_bindings.report()
+            })),
+            "limits": {"brushes": hollow::MAX_BRUSHES, "walls": hollow::MAX_PARTS,
+                "minimum_thickness": 0.125, "maximum_thickness": 4096},
+            "stamp": self.hollow_stamp()
+        })
     }
 
     pub(super) fn hollow_handle(&self) -> Value {

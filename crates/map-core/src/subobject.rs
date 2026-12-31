@@ -60,7 +60,7 @@ pub const MAX_SIDES: usize = 64;
 pub const MAX_SOLIDS: usize = 16;
 pub const MAX_COMPONENTS: usize = 512;
 pub(crate) const EPSILON: f64 = 0.000_01;
-const MIN_EDGE: f64 = 0.002;
+pub(crate) const MIN_EDGE: f64 = 0.002;
 const MAX_COORDINATE: f64 = 65_536.0;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

@@ -81,7 +81,7 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 | [Brush shapes](docs/brushes.md) | [Hollow rooms](docs/brush-tools.md) |
 | --- | --- |
 | ![An arch, cylinder, cone, sphere, wedge and prism under colored lights](docs/images/primitive-gallery.png) | ![A lit hollow brick room with props inside](docs/images/hollow-room.png) |
-| Build exact shapes or import block batches. | Turn solids into rooms and open matching walls in one step. |
+| Build exact shapes or import block batches. | Turn touching solids into rooms with fitted or sized doorways. |
 
 | [Clip planes](docs/brush-tools.md#clip) | [Grid snapping](docs/brushes.md#snap-objects-to-grid) |
 | --- | --- |

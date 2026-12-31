@@ -123,23 +123,26 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
-fn position(solid: &Solid, plane: Plane) -> std::result::Result<Position, EditError> {
-    let shape = BrushGeometry::from_solid(solid)
-        .map_err(|error| invalid(format!("Brush {}: {error}", solid.id)))?;
+fn shape(solid: &Solid) -> std::result::Result<BrushGeometry, EditError> {
+    BrushGeometry::from_solid(solid)
+        .map_err(|error| invalid(format!("Brush {}: {error}", solid.id)))
+}
+
+fn position(shape: &BrushGeometry, plane: Plane, epsilon: f64) -> Position {
     let mut front = false;
     let mut back = false;
     for vertex in shape.faces.iter().flat_map(|face| &face.vertices) {
         let distance = plane.distance_to(*vertex);
-        front |= distance > ON_EPSILON;
-        back |= distance < -ON_EPSILON;
+        front |= distance > epsilon;
+        back |= distance < -epsilon;
     }
-    Ok(if !front {
+    if !front {
         Position::Inside
     } else if !back {
         Position::Outside
     } else {
         Position::Crossing
-    })
+    }
 }
 
 fn half(solid: &Solid, plane: Plane, source: &Side) -> std::result::Result<Solid, EditError> {
@@ -160,12 +163,16 @@ fn checked_half(
 
 pub(crate) fn intersects(source: &Solid, cutter: &Solid) -> std::result::Result<bool, EditError> {
     let mut inside = source.clone();
+    let mut geometry = shape(source)?;
     for side in &cutter.sides {
         let plane = Plane::from_points(side.plane.0).unwrap();
-        match position(&inside, plane)? {
+        match position(&geometry, plane, ON_EPSILON) {
             Position::Inside => {}
             Position::Outside => return Ok(false),
-            Position::Crossing => inside = half(&inside, plane, side)?,
+            Position::Crossing => {
+                inside = half(&inside, plane, side)?;
+                geometry = shape(&inside)?;
+            }
         }
     }
     Ok(true)
@@ -175,29 +182,49 @@ pub(crate) fn subtract(
     source: &Solid,
     cutter: &Solid,
 ) -> std::result::Result<Vec<Solid>, EditError> {
+    let planes = cutter
+        .sides
+        .iter()
+        .map(|side| (Plane::from_points(side.plane.0).unwrap(), side));
+    subtract_planes(source, planes, ON_EPSILON, checked_half)
+}
+
+type MakeHalf = fn(&Solid, Plane, &Side) -> std::result::Result<Solid, clip::HalfError>;
+
+pub(crate) fn subtract_planes<'a>(
+    source: &Solid,
+    planes: impl IntoIterator<Item = (Plane, &'a Side)>,
+    epsilon: f64,
+    make_half: MakeHalf,
+) -> std::result::Result<Vec<Solid>, EditError> {
+    let mut geometry = shape(source)?;
+    let mut pending = Vec::new();
+    for (plane, side) in planes {
+        match position(&geometry, plane, epsilon) {
+            Position::Outside => return Ok(vec![source.clone()]),
+            Position::Inside => {}
+            Position::Crossing => pending.push((plane, side)),
+        }
+    }
     let mut inside = source.clone();
     let mut parts = Vec::new();
-    let mut pending = cutter.sides.iter().collect::<Vec<_>>();
     while !pending.is_empty() {
         let mut deferred = Vec::new();
         let mut failure = None;
         let mut progressed = false;
-        for side in pending {
-            let plane = Plane::from_points(side.plane.0).unwrap();
-            match position(&inside, plane)? {
+        for (plane, side) in pending {
+            match position(&geometry, plane, epsilon) {
                 Position::Inside => progressed = true,
-                Position::Outside => {
-                    parts.push(inside);
-                    return Ok(parts);
-                }
-                Position::Crossing => match split(&inside, plane, side) {
+                Position::Outside => return Ok(vec![source.clone()]),
+                Position::Crossing => match split(&inside, plane, side, make_half) {
                     Ok((outside, remainder)) => {
                         parts.push(outside);
                         inside = remainder;
+                        geometry = shape(&inside)?;
                         progressed = true;
                     }
                     Err(error @ clip::HalfError::SmallVolume(_)) => {
-                        deferred.push(side);
+                        deferred.push((plane, side));
                         failure.get_or_insert(error);
                     }
                     Err(error) => return Err(error.into_edit_error()),
@@ -216,8 +243,9 @@ fn split(
     solid: &Solid,
     plane: Plane,
     side: &Side,
+    make_half: MakeHalf,
 ) -> std::result::Result<(Solid, Solid), clip::HalfError> {
-    let outside = checked_half(
+    let outside = make_half(
         solid,
         Plane {
             normal: -plane.normal,
@@ -225,7 +253,7 @@ fn split(
         },
         side,
     )?;
-    let inside = checked_half(solid, plane, side)?;
+    let inside = make_half(solid, plane, side)?;
     Ok((outside, inside))
 }
 

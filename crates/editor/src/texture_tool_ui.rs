@@ -5,8 +5,8 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::Side;
 
 use crate::count::count;
-use crate::docked_tool::Link;
-use crate::face_edit_ui::{FaceDraft, lightmap_scale, number, shared_material, shared_number};
+use crate::docked_tool::{Link, optional_number as number};
+use crate::face_edit_ui::{FaceDraft, lightmap_scale, shared_material, shared_number};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::ui::{due_preview, preview_image};

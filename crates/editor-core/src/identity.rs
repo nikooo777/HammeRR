@@ -1,4 +1,8 @@
-use map_core::ObjectId;
+use map_core::{ObjectId, surface::FaceId};
+
+pub fn face_json(face: FaceId) -> serde_json::Value {
+    serde_json::json!({"solid": face.solid, "side": face.side})
+}
 
 pub fn id_string(id: ObjectId) -> String {
     match id {

@@ -4,7 +4,9 @@ use map_core::surface::{self, FaceId};
 use slint::SharedString;
 use source_formats::vmf::Side;
 
-use crate::docked_tool::{HiddenTint, PREVIEW_REMOVED, SelectionStart, WAITS_TO_START};
+use crate::docked_tool::{
+    HiddenTint, PREVIEW_REMOVED, SelectionStart, WAITS_TO_START, optional_number,
+};
 use crate::session::{Actor, Session};
 
 const FACES_CHANGED: &str = "The selection or the map changed. Check the values, then try again.";
@@ -221,21 +223,8 @@ pub(crate) fn shared_material(sides: &[Side]) -> String {
     }
 }
 
-pub(crate) fn number(value: &str, name: &str) -> Result<Option<f64>, String> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Ok(None);
-    }
-    value
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .map(Some)
-        .ok_or_else(|| format!("Enter the {name} as a number."))
-}
-
 pub(crate) fn lightmap_scale(value: &str) -> Result<Option<u32>, String> {
-    Ok(number(value, "lightmap scale")?.map(|scale| {
+    Ok(optional_number(value, "lightmap scale")?.map(|scale| {
         scale
             .round()
             .clamp(1.0, f64::from(surface::MAX_LIGHTMAP_SCALE)) as u32

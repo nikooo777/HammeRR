@@ -1,6 +1,16 @@
 use super::*;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(in crate::mcp) struct PassageArgs {
+    /// Center the passage in the clear span. Omit to fit the width.
+    pub(in crate::mcp) width: Option<f64>,
+    /// Measure up from the higher inside floor. Omit to fit the height.
+    pub(in crate::mcp) height: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct HollowArgs {
     /// Source faces to leave open; each source brush must keep at least one wall.
     #[serde(default)]
@@ -9,6 +19,8 @@ pub(in crate::mcp) struct HollowArgs {
     /// Reject if no pair matches or a face has multiple matches.
     #[serde(default)]
     pub(in crate::mcp) open_shared: bool,
+    /// Cut both walls at each vertical contact. Use {} for the full clear opening.
+    pub(in crate::mcp) passages: Option<PassageArgs>,
     pub(in crate::mcp) ids: Option<Vec<String>>,
     /// Wall thickness along each face normal, from 0.125 to 4096 units.
     pub(in crate::mcp) thickness: f64,
@@ -20,11 +32,14 @@ pub(in crate::mcp) struct HollowArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct HollowInsideArgs {
     pub(in crate::mcp) token: String,
     /// Zero-based cavity index from the preview result. Default: first cavity.
     #[serde(default)]
     pub(in crate::mcp) index: usize,
+    /// Zero-based index in that cavity's openings. Omit for the standard interior view.
+    pub(in crate::mcp) opening: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

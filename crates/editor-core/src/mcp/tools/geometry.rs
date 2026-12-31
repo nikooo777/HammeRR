@@ -266,7 +266,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview hollowing selected brushes or brush entities into convex wall pieces. Use open_faces for manual openings. open_shared adds both sides of every complete opposing face pair. Each brush must keep a wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls inside the source bounds; true expands outside and preserves the original cavity. Requires latest stamp from get_hollow_preview. At most 16 source brushes, 64 sides each and 256 output walls; displacements, ambiguous IDs and invalid/thin inner geometry reject atomically. Existing surfaces retain metadata; generated inner faces inherit their corresponding source face's material, world projection and lighting. render_view uses the draft. Apply/Cancel use its token. Returns handle with kind and decimal-string token, separate from the required stamp. Changed selection and competing geometry previews invalidate it; repeating the current object selection preserves it. Closed or stale reports have handle=null."
+        description = "Preview hollowing selected brushes or brush entities. open_faces omits whole faces. open_shared adds exact opposing pairs. For partial or full contacts use passages instead. It cuts through both inset walls of connected upright brushes with flat floors and ceilings. Keep contact faces closed. Set width and height in units or omit either to fit. Each brush must keep a wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls. True expands outside and keeps the original cavity. Use the latest stamp from get_hollow_preview. At most 16 brushes, 64 sides each and 256 output walls. Displacements, ambiguous IDs and invalid geometry reject atomically. render_view uses the draft. Apply/Cancel use its decimal-string token. Changed selection and competing geometry previews invalidate it."
     )]
     pub(in crate::mcp) fn preview_hollow(
         &self,
@@ -281,6 +281,10 @@ impl EditorServer {
                     thickness: args.thickness,
                     outward: args.outward,
                     open_faces: args.open_faces.iter().map(face_id).collect(),
+                    passages: args.passages.map(|size| map_core::hollow::PassageSize {
+                        width: size.width,
+                        height: size.height,
+                    }),
                 },
                 args.open_shared,
                 &args.stamp,
@@ -330,7 +334,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Move the shared perspective camera inside a cavity of the exact hollow preview (zero-based index). Face the opening if the room has exactly one. Preserves field of view, preview, map and history; invalid indices/tokens leave the camera unchanged."
+        description = "Move the perspective camera inside a hollow preview. Choose a room by index and an optional opening from that room's openings. Both indices start at zero. A single opening sets the direction automatically. Preserves field of view, preview, map and history. Invalid indices or tokens leave the camera unchanged."
     )]
     pub(in crate::mcp) fn look_inside_hollow(
         &self,
@@ -341,6 +345,7 @@ impl EditorServer {
             session.look_inside_hollow(
                 args.token.parse().map_err(|_| "Invalid hollow token")?,
                 args.index,
+                args.opening,
             )?;
             Ok(camera_json(&session.camera()))
         })

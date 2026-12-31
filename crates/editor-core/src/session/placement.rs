@@ -87,6 +87,7 @@ struct Draft {
     generation: u64,
     revision: u64,
     scene: u64,
+    guard: super::instance_contents::PlacementGuard,
     ids: Vec<ObjectId>,
     options: Options,
     plan: Option<Plan>,
@@ -140,16 +141,18 @@ fn corner_translation(source: DVec3, position: DVec3, grid: f64) -> DVec3 {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Triggers {
+pub(super) enum Triggers {
     Hit,
     Pass,
 }
 
-fn is_trigger(solid: &Solid) -> bool {
-    solid
-        .sides
-        .iter()
-        .all(|side| side.material.eq_ignore_ascii_case(TRIGGER_MATERIAL))
+impl Triggers {
+    pub(super) fn includes<'a>(
+        self,
+        mut sides: impl Iterator<Item = &'a source_formats::vmf::Side>,
+    ) -> bool {
+        self == Self::Hit || sides.any(|side| !side.material.eq_ignore_ascii_case(TRIGGER_MATERIAL))
+    }
 }
 
 fn compare_surface_hits(a: &query::Hit, b: &query::Hit) -> Ordering {
@@ -670,7 +673,7 @@ impl Session {
         let can_hit = |solid: &Solid| {
             !solids.contains(&solid.id)
                 && !hidden.contains(&solid.id)
-                && (triggers == Triggers::Hit || !is_trigger(solid))
+                && triggers.includes(solid.sides.iter())
         };
         let ordinary = query::pick_surface(&self.document, &ray, can_hit);
         let invalid = if reject_ambiguous && ordinary.is_none() {
@@ -726,6 +729,39 @@ impl Session {
         Ok(candidate)
     }
 
+    fn placement_target(
+        &mut self,
+        ids: &[ObjectId],
+        ray: Ray,
+        method: Method,
+    ) -> Result<PickedSurface, String> {
+        let corner = method == Method::BrushCorner;
+        let triggers = if matches!(method, Method::Ray | Method::BrushCorner) {
+            Triggers::Hit
+        } else {
+            Triggers::Pass
+        };
+        let parent = self.surface_candidate(ids, ray, corner, triggers)?;
+        let ray = Ray {
+            origin: ray.origin,
+            direction: ray.direction.normalize(),
+        };
+        if let Some(surface) = self.instance_placement_surface(ids, &ray, triggers)?
+            && parent.as_ref().is_none_or(|candidate| {
+                compare_surface_hits(&surface.hit, &candidate.surface.hit).is_lt()
+            })
+        {
+            if corner {
+                return Err("Instance corners require a child edit. Collapse the reference or choose a parent corner".into());
+            }
+            return Ok(PickedSurface {
+                surface,
+                model: None,
+            });
+        }
+        parent.ok_or("There is no visible brush, terrain or model here".into())
+    }
+
     fn plan_placement(
         &mut self,
         ids: &[ObjectId],
@@ -745,7 +781,7 @@ impl Session {
         if method == Method::BrushCorner {
             let source = self.placement_source_corner(ids, options)?.unwrap();
             let ray = ray.ok_or("Supply a ray or pick a target corner in the viewport")?;
-            let picked = self.picked_surface(ids, ray, true, Triggers::Hit)?;
+            let picked = self.placement_target(ids, ray, method)?;
             let surface = picked.surface;
             let (target, position) = self.capture_surface_vertex(picked)?;
             let delta = corner_translation(source, position, self.spatial.grid_size);
@@ -794,12 +830,7 @@ impl Session {
             },
             Method::BrushCorner => unreachable!(),
         };
-        let triggers = if method == Method::Ray {
-            Triggers::Hit
-        } else {
-            Triggers::Pass
-        };
-        let surface = self.picked_surface(ids, ray, false, triggers)?.surface;
+        let surface = self.placement_target(ids, ray, method)?.surface;
         contact_plan(
             points,
             self.transform_basis(ids, true)?.z_axis,
@@ -827,6 +858,7 @@ impl Session {
             generation: self.document_generation,
             revision: self.document.revision(),
             scene: self.scene_serial,
+            guard: self.placement_guard(),
             ids,
             options,
             plan: Some(plan),
@@ -889,6 +921,7 @@ impl Session {
             generation: self.document_generation,
             revision: self.document.revision(),
             scene: self.scene_serial,
+            guard: self.placement_guard(),
             ids,
             options,
             plan: None,
@@ -904,9 +937,24 @@ impl Session {
         owner.is_some() && owner == self.placement.draft.as_ref().map(|draft| draft.token)
     }
 
+    pub(super) fn previewing_point_placement(&self) -> bool {
+        self.is_transform_of_placement()
+            && self.placement.draft.as_ref().is_some_and(|draft| {
+                draft.ids.iter().all(|id| {
+                    matches!(id, ObjectId::Entity(id)
+                if self.document.entity(*id).is_some_and(|entity|
+                    entity.solids.is_empty() && !super::instance_reference::is_reference(entity)))
+                })
+            })
+    }
+
     pub(super) fn is_placement_unusable(&self) -> bool {
         let draft = self.placement.draft.as_ref();
         draft.is_some_and(|draft| self.checked_placement(draft.token).is_err())
+    }
+
+    pub(super) fn verify_placement_commit(&self, token: u64) -> Result<(), String> {
+        self.verify_placement(token, true).map(|_| ())
     }
 
     pub(super) fn retire_placement(&mut self) {
@@ -914,6 +962,10 @@ impl Session {
     }
 
     fn checked_placement(&self, token: u64) -> Result<&Draft, String> {
+        self.verify_placement(token, false)
+    }
+
+    fn verify_placement(&self, token: u64, full: bool) -> Result<&Draft, String> {
         let draft = self
             .placement
             .draft
@@ -928,6 +980,9 @@ impl Session {
             return Err(
                 "Map, selection or scene changed; preview the surface placement again".into(),
             );
+        }
+        if draft.plan.is_some() {
+            self.check_placement_guard(draft.guard, full)?;
         }
         if draft.plan.is_some() && self.surface_transform_owner() != Some(token) {
             return Err("Surface placement was replaced by another transform preview".into());
@@ -1005,7 +1060,7 @@ impl Session {
         let Some(plan) = &draft.plan else {
             return;
         };
-        if !self.working_object_visible(self.render_document(), plan.surface.hit.object)
+        if !self.placement_target_visible(plan.surface.hit.object)
             || (plan.corner.is_some() && !self.working_selection_visible())
         {
             return;

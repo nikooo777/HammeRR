@@ -78,10 +78,13 @@ impl Session {
     }
 
     pub(super) fn viewport_pick_conflict_without_rope(&self) -> bool {
+        self.surface_position_picking() || self.other_viewport_pick_active()
+    }
+
+    pub(super) fn other_viewport_pick_active(&self) -> bool {
         self.transform_pivot_picking()
             || self.overlay_corner_handles_active()
             || self.entity_surface_picking()
-            || self.surface_position_picking()
             || self.clip_tool
             || self.spatial.draw_block
             || self.component_picking().is_some()

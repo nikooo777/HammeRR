@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use source_formats::vmf::{Entity, Solid, Vmf};
 
+use super::instance_reference::is_reference;
 use super::worker::{Slot, Ticket};
 use super::*;
 
@@ -227,12 +228,6 @@ fn run_work(
     };
     ready.verify_sources(game, control)?;
     Ok(ready)
-}
-
-fn is_reference(entity: &Entity) -> bool {
-    entity
-        .classname()
-        .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
 }
 
 fn prepare(

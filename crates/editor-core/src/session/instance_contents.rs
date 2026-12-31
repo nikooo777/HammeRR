@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use compiler::instances::{self, DependencyGuard, InstanceStats, SourceLocation};
 use glam::DVec3;
-use map_core::query::{Hit, Ray};
+use map_core::query::{Hit, Ray, SurfaceHit};
 use map_core::surface::FaceId;
 use map_core::{BrushGeometry, Document, ObjectId};
 use render::references::{self, Brush, Face, Mesh, Surface};
@@ -13,6 +13,8 @@ use render::scene::{LineVertex, PoolShape, SolidOwner, TerrainNormalOverride, Ve
 use serde_json::{Value, json};
 use source_formats::vmf::{Vmf, parse_vec3};
 
+use super::instance_reference::is_reference;
+use super::placement::Triggers;
 use super::worker::{Slot, Ticket};
 use super::{Actor, Session};
 
@@ -165,6 +167,15 @@ pub(super) struct State {
     models: std::cell::RefCell<Option<Arc<models::Cached>>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PlacementGuard {
+    token: Option<u64>,
+    enabled: bool,
+    tool_textures: bool,
+    model_epoch: u64,
+    content_epoch: u64,
+}
+
 pub struct Request {
     token: u64,
     identity: Arc<()>,
@@ -311,6 +322,25 @@ pub struct Presentation {
     points: Arc<[lights::Source]>,
 }
 
+fn face_intersection(face: &Face, ray: &Ray) -> Option<(f64, DVec3)> {
+    match &face.surface {
+        Surface::Polygon(points) => points[1..]
+            .windows(2)
+            .find_map(|edge| map_core::query::ray_triangle(ray, [points[0], edge[0], edge[1]]))
+            .map(|distance| (distance, face.normal)),
+        Surface::Terrain(terrain) => terrain
+            .triangles
+            .iter()
+            .filter_map(|triangle| {
+                let [a, b, c] = triangle.map(|i| terrain.mesh.positions[i]);
+                let distance = map_core::query::ray_triangle(ray, [a, b, c])?;
+                let normal = (c - a).cross(b - a).try_normalize()?;
+                Some((distance, normal))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0)),
+    }
+}
+
 fn bounded(value: &str) -> String {
     map_core::entity_helpers::bounded_preview(value, instances::MAX_FIELD_BYTES)
 }
@@ -455,12 +485,7 @@ impl Request {
         let mut owners = vmf
             .entities
             .iter()
-            .filter(|entity| {
-                !entity.hidden
-                    && entity
-                        .classname()
-                        .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
-            })
+            .filter(|entity| !entity.hidden && is_reference(entity))
             .map(|entity| {
                 Ok(Owner {
                     id: entity.id,
@@ -999,12 +1024,11 @@ impl Session {
                 );
             }
             let mut count = 0;
-            for entity in vmf.entities.iter().filter(|entity| {
-                !entity.hidden
-                    && entity
-                        .classname()
-                        .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
-            }) {
+            for entity in vmf
+                .entities
+                .iter()
+                .filter(|entity| !entity.hidden && is_reference(entity))
+            {
                 count += 1;
                 if count > instances::MAX_INSTANCES {
                     return Err(format!(
@@ -1276,13 +1300,14 @@ impl Session {
     fn instance_contents_suppression(&self) -> Option<&'static str> {
         if self.face_mode {
             Some("faces_mode")
-        } else if self.viewport_pick_conflict()
+        } else if self.rope_surface_picking()
+            || self.other_viewport_pick_active()
             || self.measurement_picking()
             || !self.component_selection().is_empty()
             || self.paint_enabled()
-            || !std::ptr::eq(self.render_document(), &self.document)
-            || self.transform_preview().is_some()
-            || !self.surface_placement()["token"].is_null()
+            || ((!std::ptr::eq(self.render_document(), &self.document)
+                || self.transform_preview().is_some())
+                && !self.previewing_point_placement())
             || self.block_preview.is_some()
         {
             Some("active_editing_tool_or_draft")
@@ -1747,6 +1772,157 @@ impl Session {
                 .all_tools(&self.game, brush.faces.iter().map(|face| &face.side))
     }
 
+    fn instance_owner_under_ray(&self, owner: &Owner, ray: &Ray) -> bool {
+        self.instance_owner_visible(owner)
+            && self
+                .instance_owner_bounds(owner)
+                .is_some_and(|[low, high]| map_core::query::ray_intersects_bounds(ray, low, high))
+    }
+
+    fn instance_brush_surface(
+        &mut self,
+        ready: &Ready,
+        owner: u32,
+        ray: &Ray,
+        view: render::ViewOptions,
+        triggers: Triggers,
+    ) -> Option<SurfaceHit> {
+        ready
+            .mesh
+            .brushes
+            .iter()
+            .zip(&ready.brushes)
+            .filter(|(brush, record)| {
+                brush.owner == owner
+                    && map_core::query::ray_intersects_bounds(
+                        ray,
+                        record.bounds[0],
+                        record.bounds[1],
+                    )
+                    && self.instance_brush_interactive(brush, view)
+                    && triggers.includes(brush.faces.iter().map(|face| &face.side))
+            })
+            .flat_map(|(brush, _)| &brush.faces)
+            .filter_map(|face| face_intersection(face, ray))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(distance, normal)| SurfaceHit {
+                hit: Hit {
+                    object: ObjectId::Entity(owner),
+                    solid: None,
+                    side: None,
+                    distance,
+                    point: ray.origin + ray.direction * distance,
+                },
+                normal,
+                terrain_vertex: None,
+            })
+    }
+
+    pub(super) fn instance_placement_surface(
+        &mut self,
+        ids: &[ObjectId],
+        ray: &Ray,
+        triggers: Triggers,
+    ) -> Result<Option<SurfaceHit>, String> {
+        let view = self.view();
+        if !view.instance_contents {
+            return Ok(None);
+        }
+        self.preflight_instance_contents();
+        let Some(ready) = self.instance_contents.ready.clone() else {
+            if self
+                .document
+                .vmf()
+                .entities
+                .iter()
+                .any(|entity| !entity.hidden && is_reference(entity))
+            {
+                return Err("Load instance contents or turn them off before placement".into());
+            }
+            return Ok(None);
+        };
+        if self.instance_contents.preview.is_some() {
+            return Err("Save or discard the child preview before placement".into());
+        }
+        if self.instance_contents_suppression().is_some() && !self.is_transform_of_placement() {
+            return Err(
+                "Finish the active tool or turn off instance contents before placement".into(),
+            );
+        }
+        let models = (ready.point_budget.models > 0).then(|| self.prepare_instance_models(&ready));
+        let geometry = models
+            .as_ref()
+            .map(|cached| cached.result.as_ref())
+            .transpose()
+            .map_err(Clone::clone)?;
+        let mut nearest = None;
+        for owner in &ready.owners {
+            let id = ObjectId::Entity(owner.id);
+            if ids.contains(&id) || !self.instance_owner_under_ray(owner, ray) {
+                continue;
+            }
+            nearest = geometry
+                .into_iter()
+                .flat_map(|geometry| &geometry.instances)
+                .filter(|instance| instance.id == id && instance.has_geometry())
+                .filter_map(|instance| instance.pick_surface(ray))
+                .chain(self.instance_brush_surface(&ready, owner.id, ray, view, triggers))
+                .chain(nearest)
+                .min_by(|a, b| a.hit.distance.total_cmp(&b.hit.distance));
+        }
+        Ok(nearest)
+    }
+
+    pub(super) fn placement_target_visible(&self, target: ObjectId) -> bool {
+        if let ObjectId::Entity(id) = target
+            && let Some(ready) = &self.instance_contents.ready
+            && let Some(owner) = ready.owners.iter().find(|owner| owner.id == id)
+        {
+            return self.instance_owner_visible(owner);
+        }
+        self.working_object_visible(self.render_document(), target)
+    }
+
+    pub(super) fn placement_guard(&self) -> PlacementGuard {
+        let view = self.view();
+        PlacementGuard {
+            enabled: view.instance_contents,
+            token: self
+                .instance_contents
+                .ready
+                .as_ref()
+                .filter(|ready| view.instance_contents && !ready.owners.is_empty())
+                .map(|_| self.instance_contents.serial),
+            tool_textures: view.tool_textures,
+            model_epoch: self.models.borrow().reload_generation(),
+            content_epoch: self.content_epoch,
+        }
+    }
+
+    pub(super) fn check_placement_guard(
+        &self,
+        expected: PlacementGuard,
+        full: bool,
+    ) -> Result<(), String> {
+        if self.placement_guard() != expected {
+            return Err("Placement surfaces changed. Preview placement again".into());
+        }
+        if expected.token.is_some()
+            && let Some(ready) = &self.instance_contents.ready
+        {
+            ready.verify(self)?;
+            if ready.point_budget.models > 0 && self.cached_instance_models().is_none() {
+                return Err("Instance models changed. Preview placement again".into());
+            }
+            if full && let Some(guard) = &ready.dependencies {
+                guard
+                    .verify(&ready.control)
+                    .map_err(|error| bounded(&error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn instance_contents_hits(
         &mut self,
         ray: &Ray,
@@ -1778,16 +1954,10 @@ impl Session {
         }
         let mut hits = Vec::new();
         for owner in &ready.owners {
-            if !self.instance_owner_visible(owner) {
+            if !self.instance_owner_under_ray(owner, &ray) {
                 continue;
             }
-            let Some(bounds) = self.instance_owner_bounds(owner) else {
-                continue;
-            };
-            if !map_core::query::ray_intersects_bounds(&ray, bounds[0], bounds[1]) {
-                continue;
-            }
-            let mut nearest = geometry
+            let nearest = geometry
                 .into_iter()
                 .flat_map(|geometry| &geometry.instances)
                 .filter(|instance| instance.id == ObjectId::Entity(owner.id))
@@ -1812,38 +1982,11 @@ impl Session {
                         .filter_map(|point| point.pick(&ray)),
                 )
                 .min_by(f64::total_cmp);
-            for (brush, record) in ready
-                .mesh
-                .brushes
-                .iter()
-                .zip(&ready.brushes)
-                .filter(|(brush, _)| brush.owner == owner.id)
-            {
-                if !map_core::query::ray_intersects_bounds(&ray, record.bounds[0], record.bounds[1])
-                    || !self.instance_brush_interactive(brush, view)
-                {
-                    continue;
-                }
-                for indices in ready.mesh.indices
-                    [brush.indices.start as usize..brush.indices.end as usize]
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                {
-                    let positions = std::array::from_fn(|index| {
-                        DVec3::from_array(
-                            ready.mesh.vertices[indices[index] as usize]
-                                .position
-                                .map(f64::from),
-                        )
-                    });
-                    if let Some(distance) = map_core::query::ray_triangle(&ray, positions)
-                        && nearest.is_none_or(|old| distance < old)
-                    {
-                        nearest = Some(distance);
-                    }
-                }
-            }
+            let brush = self.instance_brush_surface(&ready, owner.id, &ray, view, Triggers::Hit);
+            let nearest = nearest
+                .into_iter()
+                .chain(brush.map(|surface| surface.hit.distance))
+                .min_by(f64::total_cmp);
             if let Some(distance) = nearest {
                 hits.push(Hit {
                     object: ObjectId::Entity(owner.id),

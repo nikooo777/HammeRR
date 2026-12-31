@@ -5,6 +5,12 @@ use source_formats::vmf::Entity;
 
 use super::*;
 
+pub(super) fn is_reference(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
+}
+
 pub(super) fn light_value_binding_scope() -> Value {
     use map_core::light::ValueKind;
 
@@ -261,17 +267,7 @@ impl Session {
 
     fn instance_reference_candidate(&self, form: &Form) -> Result<Entity, String> {
         let mut entity = if let Some(id) = form.entity {
-            let entity = self
-                .document
-                .entity(id)
-                .ok_or("Instance helper is missing")?;
-            if !entity
-                .classname()
-                .is_some_and(|name| name.eq_ignore_ascii_case("func_instance"))
-            {
-                return Err("Select an existing func_instance helper".into());
-            }
-            entity.clone()
+            self.instance_reference_entity(id)?.clone()
         } else {
             let properties = BTreeMap::from([
                 ("file".into(), form.values.file.clone()),
@@ -304,11 +300,7 @@ impl Session {
     fn instance_reference_entity(&self, id: u32) -> Result<&Entity, String> {
         self.document
             .entity(id)
-            .filter(|entity| {
-                entity
-                    .classname()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("func_instance"))
-            })
+            .filter(|entity| is_reference(entity))
             .ok_or_else(|| "Select an existing func_instance helper".into())
     }
 

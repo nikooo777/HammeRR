@@ -2163,6 +2163,21 @@ Bake discards unchecked results. Cancel a stale preview before you prepare
 again. MCP cannot change an editor-owned preview.
 See [collision and pose limits](placement.md#arrange-with-physics).
 
+## Place on an instance
+
+1. Call `set_instance_contents` with `action: "refresh"`. Enable
+   `instance_contents` in `set_view`.
+2. Use `preview_surface_placement` with `floor`, `ceiling` or `ray`.
+   For a two-step pick, use `begin_surface_placement_pick` and
+   `pick_surface_placement`.
+3. Check `plan.target` and `plan.point`. An instance hit names the outer
+   reference. Parent `solid` and `side` are null.
+4. Use `apply_surface_placement` with the preview token.
+
+Save or discard a child preview first. Refresh after a child edit.
+A display or source change can invalidate the placement. Pick again.
+Child corners are unavailable in `brush_corner` mode.
+
 ## Repeated placement
 
 Call `get_repeat_array`, then `preview_repeat_array` with its `snapshot` and

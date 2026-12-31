@@ -19,6 +19,18 @@ A positive distance leaves a gap. A negative distance sinks the objects into the
 
 ![Barrels and a crate follow the normal of a sloping ramp](images/slope-placement.png)
 
+## Place a prop on an instance
+
+1. In **Instance contents…**, click **Load contents**.
+2. In **Overlays**, enable **Instance contents**.
+3. Select the parent map prop. Use **Place on surface…** as above.
+4. Check the point of contact. Click **Place**.
+
+Brushes, terrain and model meshes in the instance can support the prop.
+The prop stays in the parent map. It does not follow later child edits.
+To use the floor behind the instance, turn off **Instance contents** first.
+To snap to a child corner, edit the child or collapse the reference.
+
 ## Arrange with physics
 
 1. Select unparented props or ragdolls at scale 1. Include the floor and

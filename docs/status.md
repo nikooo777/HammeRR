@@ -106,6 +106,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 
 | Area | Works | Not yet / limits |
 | --- | --- | --- |
+| [Surface placement](placement.md#place-a-prop-on-an-instance) | Place objects on visible instance brushes, terrain and model meshes. | Child corners require a child edit or collapse. |
 | [Arrange with physics](placement.md#arrange-with-physics) | Pose a prop or ragdoll with joint corrections, simulate selected objects and bake chosen results in one Undo step. | Unit scale, no parents, selected supports only. Ragdolls with joint friction must stay fixed during simulation. No limb self-contact. |
 | [MCP](mcp.md) | Live desktop and private headless sessions; shared editing, rendering and builds. Explicit empty edit targets and unknown compile/run argument names reject. Object bounds identify their source; repeated reflection warnings share a group. | Select a document explicitly when two maps are open. |
 | [Documents](open-documents.md) | Two persistent tabs, silent selection, explicit saved workspace restoration, reviewed Quit all, named Close blockers and per-map Save results. | Two live maps; workspace saving needs clean named sources and valid content. Restoration opens current files at saved paths. |

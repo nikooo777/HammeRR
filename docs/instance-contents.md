@@ -13,6 +13,7 @@ View and edit shared objects while the parent map stays open.
 
 Refresh reads the saved VMFs. It checks brush-model materials, pivots and initial poses.
 Display, picking and framing load supported static-prop assets through the normal model cache.
+You can [place a parent prop on the loaded surfaces](placement.md#place-a-prop-on-an-instance).
 **Cancel loading** stops the read. **Clear** removes the prepared reference display.
 
 ![Three transformed references to one arch assembly](images/instance-assemblies.png)

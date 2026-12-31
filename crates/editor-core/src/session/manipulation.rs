@@ -835,7 +835,8 @@ impl Session {
                 "Magnetic source, target or visibility changed; preview movement again".into(),
             );
         }
-        if self.is_transform_of_placement() {
+        if let Some(token) = self.surface_transform_owner() {
+            self.verify_placement_commit(token)?;
             self.applied_draft = Some(super::document_close::SURFACE_PLACEMENT);
             self.retire_placement();
         }

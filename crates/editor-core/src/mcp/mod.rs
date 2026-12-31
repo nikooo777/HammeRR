@@ -142,6 +142,7 @@ get_face_selection inspects selected faces and pending texture changes. browse_m
 provides grouped catalog metadata; set_material_favorite shares browser favorites. \
 find_material_faces creates an exact map/selection material report with explicit hidden handling. \
 Use its token with select_material_faces or replace_materials; get_material_search paginates results. \
+select_connected_faces extends a single face selection along visible coplanar edges inside one owner. \
 project_face_group fits a continuous tiled texture across coplanar faces or projects along the current view. \
 propagate_face_texture folds a sample through selected connected faces and rejects disconnected targets or incompatible loops. \
 preview_hollow builds inward/outward wall shells with shared geometry and cavity inspection. Get the stamp from get_hollow_preview, inspect with look_inside_hollow, then commit_hollow or cancel_hollow using the token. \

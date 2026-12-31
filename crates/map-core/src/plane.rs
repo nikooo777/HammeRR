@@ -11,7 +11,7 @@ pub fn tangent_axes(normal_axis: usize) -> [usize; 2] {
 
 /// Half the size of the starting polygon for each face. Source maps are
 /// limited to ±16384 units, so this comfortably covers any valid brush.
-const BASE_WINDING_EXTENT: f64 = 131_072.0;
+pub(crate) const BASE_WINDING_EXTENT: f64 = 131_072.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plane {

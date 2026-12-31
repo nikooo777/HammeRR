@@ -45,18 +45,7 @@ pub(super) fn captured_face_target(
 
 impl Session {
     pub(super) fn compiled_source_selection_ready(&self) -> Result<(), String> {
-        self.ensure_not_closing()?;
-        self.inspection_viewport_ready("selecting a compiled source")?;
-        if self.geometry.entity_placement.has_draft()
-            || self.geometry.rope_placement.has_draft()
-            || self.geometry.instance_collapse.worker.busy()
-            || !std::ptr::eq(self.render_document(), &self.document)
-        {
-            return Err(
-                "Finish or cancel active geometry drafts before selecting a compiled source".into(),
-            );
-        }
-        Ok(())
+        self.committed_selection_ready("selecting a compiled source")
     }
 
     pub(super) fn select_compiled_source_target(

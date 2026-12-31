@@ -1746,6 +1746,20 @@ FGD catalog fails before asset reads. Set the flag to `false` to override it;
 use `get_entity_definitions` for complete rule provenance and load diagnostics.
 Neither filtering nor browsing edits source, history, camera or compilation.
 
+### Texture a continuous floor
+
+1. Use `select_faces` to select one floor face.
+2. Call `select_connected_faces`. It follows shared edges in the same
+   plane and direction. It skips hidden faces and terrain brushes. It stays
+   in the world or in one brush entity. A corner alone does not connect faces.
+   No neighbor or more than 256 faces leaves the selection unchanged.
+3. Call `project_face_group` with `projection:"face"`, a `material`,
+   `repeats:[6,5]` and `preview:true`. Omit `faces` to use the selection.
+   The starting face sets the texture direction. Use `reference` to choose
+   a different selected face.
+4. Pass `state.preview_token` as `token` to `commit_face_preview` or
+   `cancel_face_preview`.
+
 ### Turn face textures
 
 Use `edit_faces` with `rotation_delta: 90` to turn each selected texture by 90°.
@@ -4016,7 +4030,7 @@ These groups locate the available operations.
 | [Instance authoring](instance-authoring.md) | `get_instance_reference`, `set_instance_reference` |
 | [Collapse references](instances.md#collapse-references-into-editable-geometry) | `get_instance_collapse`, `set_instance_collapse` |
 | [Linked paths](path-authoring.md) | `get_linked_path`, `set_linked_path` |
-| [Materials and face textures](textures.md) | `apply_surface_placement`, `begin_surface_placement_pick`, `begin_texture_stroke`, `browse_materials`, `cancel_face_preview`, `cancel_surface_placement`, `cancel_texture_stroke`, `commit_face_preview`, `commit_texture_stroke`, `edit_faces`, `find_material_faces`, `get_face_selection`, `get_material_search`, `get_material_source`, `get_surface_placement`, `get_surface_placement_sources`, `get_surface_sample`, `get_texture_stroke`, `paint_face_texture`, `pick_surface_placement`, `preview_material`, `preview_surface_placement`, `project_face_group`, `propagate_face_texture`, `reload_material_assets`, `reload_material_favorites`, `replace_materials`, `sample_face_texture`, `search_materials`, `select_faces`, `select_material_faces`, `set_material`, `set_material_favorite`, `update_texture_stroke`, `vary_face_uv` |
+| [Materials and face textures](textures.md) | `apply_surface_placement`, `begin_surface_placement_pick`, `begin_texture_stroke`, `browse_materials`, `cancel_face_preview`, `cancel_surface_placement`, `cancel_texture_stroke`, `commit_face_preview`, `commit_texture_stroke`, `edit_faces`, `find_material_faces`, `get_face_selection`, `get_material_search`, `get_material_source`, `get_surface_placement`, `get_surface_placement_sources`, `get_surface_sample`, `get_texture_stroke`, `paint_face_texture`, `pick_surface_placement`, `preview_material`, `preview_surface_placement`, `project_face_group`, `propagate_face_texture`, `reload_material_assets`, `reload_material_favorites`, `replace_materials`, `sample_face_texture`, `search_materials`, `select_connected_faces`, `select_faces`, `select_material_faces`, `set_material`, `set_material_favorite`, `update_texture_stroke`, `vary_face_uv` |
 | [Changed content](textures.md#reload-mounted-content-and-definitions) | `cancel_content_refresh`, `get_content_refresh`, `reload_content`, `set_content_watch` |
 | [Spatial guides](measurements.md) | `get_measurements`, `set_measurement`, `get_workplane`, `set_workplane`, `intersect_workplane` |
 | [Navigation defaults](navigation-defaults.md) | `get_navigation_settings`, `set_navigation_defaults`, `set_navigation_settings` |

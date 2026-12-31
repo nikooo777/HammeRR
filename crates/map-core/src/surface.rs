@@ -196,10 +196,9 @@ pub fn sample(doc: &Document, face: FaceId) -> Result<SurfaceSample, EditError> 
     })
 }
 
-const EDGE_EPSILON: f64 = 1e-4;
+pub(crate) const EDGE_EPSILON: f64 = 1e-4;
 
-fn edges(face: &SurfaceSample) -> impl Iterator<Item = [DVec3; 2]> {
-    let vertices = &face.vertices;
+fn edges(vertices: &[DVec3]) -> impl Iterator<Item = [DVec3; 2]> {
     vertices
         .iter()
         .zip(vertices.iter().cycle().skip(1))
@@ -209,14 +208,14 @@ fn edges(face: &SurfaceSample) -> impl Iterator<Item = [DVec3; 2]> {
 fn overlap(
     [a, b]: [DVec3; 2],
     mut candidates: impl Iterator<Item = [DVec3; 2]>,
+    epsilon: f64,
 ) -> Option<[DVec3; 2]> {
     let length = a.distance(b);
-    if length <= EDGE_EPSILON {
+    if length <= epsilon {
         return None;
     }
     let direction = (b - a) / length;
-    let on_line =
-        |p: DVec3| (p - a).cross(direction).length_squared() <= EDGE_EPSILON * EDGE_EPSILON;
+    let on_line = |p: DVec3| (p - a).cross(direction).length_squared() <= epsilon * epsilon;
     candidates.find_map(|[c, d]| {
         if !on_line(c) || !on_line(d) {
             return None;
@@ -225,7 +224,15 @@ fn overlap(
         let d = (d - a).dot(direction);
         let lo = c.min(d).max(0.0);
         let hi = c.max(d).min(length);
-        (hi - lo > EDGE_EPSILON).then(|| [a + direction * lo, a + direction * hi])
+        (hi - lo > epsilon).then(|| [a + direction * lo, a + direction * hi])
+    })
+}
+
+pub(crate) fn adjoining_edges(first: &[DVec3], second: &[DVec3], epsilon: f64) -> bool {
+    let overlaps = |ab, cd| overlap(ab, std::iter::once(cd), epsilon).is_some();
+    edges(first).any(|ab @ [a, b]| {
+        edges(second)
+            .any(|cd @ [c, d]| (b - a).dot(d - c) < 0.0 && overlaps(ab, cd) && overlaps(cd, ab))
     })
 }
 
@@ -238,24 +245,25 @@ fn butt_joint(end: &SurfaceSample, wall: &SurfaceSample) -> Option<[DVec3; 2]> {
     {
         return None;
     }
-    let edge = edges(end).find(|pair| pair.iter().all(|&p| depth(p).abs() <= EDGE_EPSILON))?;
+    let edge =
+        edges(&end.vertices).find(|pair| pair.iter().all(|&p| depth(p).abs() <= EDGE_EPSILON))?;
     let distance = |p: DVec3| (p - edge[0]).dot(end.normal);
     if !wall.vertices.iter().any(|&p| distance(p) < -EDGE_EPSILON)
         || !wall.vertices.iter().any(|&p| distance(p) > EDGE_EPSILON)
     {
         return None;
     }
-    let mut crossings = edges(wall).filter_map(|[a, b]| {
+    let mut crossings = edges(&wall.vertices).filter_map(|[a, b]| {
         let (da, db) = (distance(a), distance(b));
         ((da < 0.0) != (db < 0.0)).then(|| a.lerp(b, da / (da - db)))
     });
     let chord = [crossings.next()?, crossings.next()?];
-    overlap(edge, std::iter::once(chord))
+    overlap(edge, std::iter::once(chord), EDGE_EPSILON)
 }
 
 pub(crate) fn shared_edge(source: &SurfaceSample, target: &SurfaceSample) -> Option<[DVec3; 2]> {
-    edges(source)
-        .find_map(|edge| overlap(edge, edges(target)))
+    edges(&source.vertices)
+        .find_map(|edge| overlap(edge, edges(&target.vertices), EDGE_EPSILON))
         .or_else(|| butt_joint(source, target))
         .or_else(|| butt_joint(target, source))
 }

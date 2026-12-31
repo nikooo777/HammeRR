@@ -199,13 +199,22 @@ input and click **Shuffle** again to start the variation.
 
 ## Map faces together
 
-1. Choose **Brush → Materials → Map textures together…**. The panel opens beside the view.
-2. Click the first face, then Ctrl+click the others.
-3. Under **Method**, choose **Fit flat faces** or **Project from the view**.
-4. Choose a material and the number of **Tiles** across and down.
-5. Check the preview in the view, then click **Apply**.
+1. In **Faces** mode, click one floor or wall face.
+2. Choose **Brush → Materials → Select connected flat faces**. To choose the
+   other faces yourself, hold <kbd>Ctrl</kbd> and click each one instead.
+3. Choose **Brush → Materials → Map textures together…**.
+4. Under **Method**, choose **Fit flat faces** or **Project from the view**.
+5. Choose a material and the number of **Tiles** across and down.
+6. Check the preview, then click **Apply**.
 
-**Fit flat faces** needs faces that lie in one plane.
+![The wood pattern crosses the doorway. Thin outlines show the three selected floor faces.](images/connected-floors.png)
+
+Selection follows full or partial edges in one plane, across material changes.
+It stops at corners, gaps, hidden faces, terrain brushes and entity boundaries.
+Hide a branch first to leave it out. The limit is 256 faces.
+
+**Fit flat faces** needs faces that lie in one plane. The starting face sets
+the texture direction for a connected selection. Use **Direction** to change it.
 **Project from the view** uses your camera direction and rejects faces seen edge-on.
 After moving the camera, click **Project from here**.
 

@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 
 use glam::{DVec2, DVec3};
-use source_formats::vmf::UvAxis;
+use source_formats::vmf::{Side, UvAxis};
 
-use crate::surface::{self, FaceId, Projection, SurfaceEdit};
-use crate::{Document, EditError, Plane};
+use crate::plane::BASE_WINDING_EXTENT;
+use crate::subobject::roundoff_tolerance;
+use crate::surface::{self, EDGE_EPSILON, FaceId, Projection, SurfaceEdit};
+use crate::texture_chain::MAX_FACES;
+use crate::{BrushGeometry, Document, EditError, ObjectId, Plane, query};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Basis {
@@ -12,8 +15,132 @@ pub enum Basis {
     View { right: DVec3, up: DVec3 },
 }
 
-fn invalid(message: &str) -> EditError {
+fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
+}
+
+fn same_plane(reference: Plane, target: Plane) -> bool {
+    reference.normal.dot(target.normal) >= 1.0 - 1e-6
+        && (reference.dist - target.dist).abs() <= EDGE_EPSILON
+}
+
+struct FlatFace {
+    id: FaceId,
+    plane: Plane,
+    vertices: Vec<DVec3>,
+    mins: DVec3,
+    maxs: DVec3,
+}
+
+impl FlatFace {
+    fn lies_in(&self, plane: Plane, epsilon: f64) -> bool {
+        self.vertices
+            .iter()
+            .all(|&p| plane.distance_to(p).abs() <= epsilon)
+    }
+
+    fn adjoins(&self, other: &Self, epsilon: f64) -> bool {
+        let gap = self.mins.max(other.mins) - self.maxs.min(other.maxs);
+        gap.max_element() <= epsilon
+            && surface::adjoining_edges(&self.vertices, &other.vertices, epsilon)
+    }
+}
+
+pub fn connected_faces(
+    document: &Document,
+    seed: FaceId,
+    mut visible: impl FnMut(u32, &Side) -> bool,
+) -> Result<Vec<FaceId>, EditError> {
+    let vmf = document.vmf();
+    vmf.validate_ids().map_err(|e| invalid(e.to_string()))?;
+    let solids = match document.owner_of_solid(seed.solid) {
+        Some(ObjectId::Solid(_)) => &vmf.world.solids,
+        Some(ObjectId::Entity(id)) => {
+            let entity = document
+                .entity(id)
+                .ok_or(EditError::NotFound(ObjectId::Entity(id)))?;
+            if entity.hidden {
+                return Err(invalid(
+                    "Show the brush entity before selecting connected faces.",
+                ));
+            }
+            &entity.solids
+        }
+        None => return Err(EditError::NotFound(ObjectId::Solid(seed.solid))),
+    };
+    let side = surface::side(document, seed)
+        .ok_or_else(|| invalid("The starting face does not exist."))?;
+    let plane = Plane::from_points(side.plane.0)
+        .ok_or_else(|| invalid("The starting face has an invalid plane."))?;
+    let mut pending = Vec::new();
+    for solid in solids {
+        if solid.hidden || solid.sides.iter().any(|side| side.displacement.is_some()) {
+            continue;
+        }
+        let candidates: Vec<_> = solid
+            .sides
+            .iter()
+            .enumerate()
+            .filter_map(|(index, side)| {
+                let target = Plane::from_points(side.plane.0)?;
+                (same_plane(plane, target) && visible(solid.id, side)).then_some(index)
+            })
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let geometry = BrushGeometry::from_solid(solid)
+            .map_err(|error| invalid(format!("Brush {}: {error}", solid.id)))?;
+        for face in geometry
+            .faces
+            .into_iter()
+            .filter(|face| candidates.contains(&face.side))
+        {
+            let (mins, maxs) = query::union(face.vertices.iter().map(|&p| (p, p)))
+                .ok_or_else(|| invalid("The face has no corners."))?;
+            pending.push(FlatFace {
+                id: FaceId {
+                    solid: solid.id,
+                    side: solid.sides[face.side].id,
+                },
+                plane: face.plane,
+                vertices: face.vertices,
+                mins,
+                maxs,
+            });
+        }
+    }
+    let index = pending
+        .iter()
+        .position(|face| face.id == seed)
+        .ok_or_else(|| invalid("Start on a visible flat face of a brush without terrain."))?;
+    let seed = pending.swap_remove(index);
+    let epsilon = roundoff_tolerance(BASE_WINDING_EXTENT);
+    pending.retain(|face| face.lies_in(seed.plane, epsilon) && seed.lies_in(face.plane, epsilon));
+    let mut connected = vec![seed];
+    let mut cursor = 0;
+    while cursor < connected.len() {
+        let mut i = 0;
+        while i < pending.len() {
+            if connected[cursor].adjoins(&pending[i], epsilon) {
+                if connected.len() >= MAX_FACES {
+                    return Err(invalid(format!(
+                        "Select at most {MAX_FACES} connected faces. Hide some brushes first."
+                    )));
+                }
+                connected.push(pending.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        cursor += 1;
+    }
+    if connected.len() == 1 {
+        return Err(invalid(
+            "No visible face in the same plane shares an edge with this face.",
+        ));
+    }
+    Ok(connected.into_iter().map(|face| face.id).collect())
 }
 
 pub fn project(
@@ -106,8 +233,7 @@ pub fn project(
         let target = Plane::from_points(side.plane.0)
             .ok_or_else(|| invalid("Target face has an invalid plane"))?;
         if let Some(plane) = plane
-            && (plane.normal.dot(target.normal) < 1.0 - 1e-6
-                || (plane.dist - target.dist).abs() > 1e-4)
+            && !same_plane(plane, target)
         {
             return Err(invalid(
                 "These faces do not lie in one plane, facing the same way. Project from the view instead.",

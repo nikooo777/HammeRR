@@ -41,7 +41,7 @@ fn load(tool: &GroupTextureTool, session: &Session, draft: &FaceDraft) {
     let faces = draft.follow(session);
     tool.set_faces(faces.len() as i32);
     tool.set_references(references(&faces));
-    tool.set_reference_index(0);
+    tool.set_reference_index(session.face_group_reference_index(&faces) as i32);
     if tool.get_material().trim().is_empty() {
         tool.set_material(shared_material(&draft.sides()).into());
     }
@@ -71,11 +71,12 @@ fn preview(tool: &GroupTextureTool, session: &mut Session, draft: &FaceDraft) {
     let projection = if tool.get_projection() == FROM_VIEW {
         GroupProjection::View
     } else {
-        GroupProjection::Face(
-            faces
-                .get(tool.get_reference_index().max(0) as usize)
-                .copied(),
-        )
+        let Some(&face) = faces.get(tool.get_reference_index() as usize) else {
+            tool.set_ready(false);
+            tool.set_message("Choose a face for the texture direction.".into());
+            return;
+        };
+        GroupProjection::Face(Some(face))
     };
     let material = tool.get_material();
     let result = tiles(&tool.get_repeats_u())

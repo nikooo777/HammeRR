@@ -317,6 +317,17 @@ impl EditorServer {
     }
 
     #[tool(
+        description = "Extend one selected brush face across shared edges in its plane. Includes partial edges and all materials. Stays on visible world brushes or in the same brush entity. Skips terrain brushes. Selects up to 256 faces or fails without changing the selection."
+    )]
+    pub(in crate::mcp) fn select_connected_faces(&self) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            session.select_connected_faces()?;
+            Ok(face_state(&session))
+        })
+    }
+
+    #[tool(
         description = "Inspect shared selected faces, texture parameters, lightmap scales, smoothing groups, owners, active preview token and optional atlas rectangle/snapshot. Face IDs work for world brushes and brushes inside entities.",
         annotations(read_only_hint = true)
     )]
@@ -522,10 +533,9 @@ impl EditorServer {
             let mut session = self.session();
             let face = match args.face {
                 Some(face) => face_id(&face),
-                None => match session.selected_faces().as_slice() {
-                    [face] => *face,
-                    _ => return Err("select exactly one source face or provide face".into()),
-                },
+                None => session
+                    .single_selected_face()
+                    .ok_or("select exactly one source face or provide face")?,
             };
             session.sample_face_texture(face)?;
             Ok(json!({"sample": surface_sample_state(&session)}))

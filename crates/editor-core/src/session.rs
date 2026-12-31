@@ -380,6 +380,7 @@ pub struct Session {
     selection_filters: selection_filters::State,
     selection_preferences: selection_preferences::State,
     face_selection: BTreeSet<FaceId>,
+    connected_face_seed: Option<FaceId>,
     single_brushes: BTreeSet<u32>,
     face_mode: bool,
     face_preview_serial: u64,
@@ -827,6 +828,7 @@ impl Session {
             selection_filters: selection_filters::State::default(),
             selection_preferences: selection_preferences::State::default(),
             face_selection: BTreeSet::new(),
+            connected_face_seed: None,
             single_brushes: BTreeSet::new(),
             face_mode: false,
             face_preview_serial: 0,
@@ -1162,6 +1164,31 @@ impl Session {
 
     pub fn selected_faces(&self) -> Vec<FaceId> {
         self.face_selection.iter().copied().collect()
+    }
+
+    pub fn single_selected_face(&self) -> Option<FaceId> {
+        self.face_selection
+            .first()
+            .copied()
+            .filter(|_| self.face_selection.len() == 1)
+    }
+
+    fn committed_selection_ready(&self, action: &str) -> Result<(), String> {
+        self.ensure_not_closing()?;
+        self.inspection_viewport_ready(action)?;
+        if self.geometry.entity_placement.has_draft()
+            || self.geometry.rope_placement.has_draft()
+            || self.geometry.instance_collapse.worker.busy()
+            || self.has_face_preview()
+            || self.geometry.carving.preview.is_some()
+            || self.terrain_removal_preview_token().is_some()
+            || !std::ptr::eq(self.render_document(), &self.document)
+        {
+            return Err(format!(
+                "Finish or cancel active geometry drafts before {action}"
+            ));
+        }
+        Ok(())
     }
 
     fn keep_single_brushes_of(&mut self, faces: &BTreeSet<FaceId>) {
@@ -2130,6 +2157,7 @@ impl Session {
     }
 
     fn changed(&mut self) {
+        self.connected_face_seed = None;
         self.materials
             .retain_sky_family(self.document.vmf().world.properties.get("skyname"));
         self.preflight_sky3d_preview();

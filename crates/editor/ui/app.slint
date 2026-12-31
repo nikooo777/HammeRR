@@ -2855,6 +2855,7 @@ export component AppWindow inherits Window {
     callback hide-editor-selection();
     callback show-all-editor-hidden();
     callback surface-view-changed();
+    callback select-connected-faces();
     callback sample-face-texture();
     callback browse-material(key: string);
     callback browse-model();
@@ -3237,6 +3238,7 @@ export component AppWindow inherits Window {
         { id: "tie", title: "Tie to entity…", group: "Entity", enabled: root.can-tie, needs: "Select world brushes first" },
         { id: "move-to-world", title: "Move to world", group: "Entity", enabled: root.brush-entity-selected, needs: "Select a brush entity first" },
         { id: "browse-materials", title: "Browse materials…", group: "Brush › Materials", enabled: true },
+        { id: "select-connected-faces", title: "Select connected flat faces", group: "Brush › Materials", enabled: root.can-sample-face, needs: "Select one face first" },
         { id: "sample-face", title: "Sample face texture", group: "Brush › Materials", enabled: root.can-sample-face, needs: "Select one face first" },
         { id: "textures", title: "Edit face textures…", group: "Brush › Materials", enabled: true },
         { id: "face-textures", title: "Wrap, copy or vary textures…", group: "Brush › Materials", enabled: root.has-faces, needs: "Select faces first (Faces mode)" },
@@ -3464,6 +3466,7 @@ export component AppWindow inherits Window {
         else if id == "tie" { root.tie-entity(); }
         else if id == "move-to-world" { root.move-to-world(); }
         else if id == "browse-materials" { root.browse-material(""); }
+        else if id == "select-connected-faces" { root.select-connected-faces(); }
         else if id == "sample-face" { root.sample-face-texture(); }
         else if id == "textures" { root.edit-textures(); }
         else if id == "face-textures" { root.edit-face-textures(); }
@@ -3662,6 +3665,7 @@ export component AppWindow inherits Window {
             Menu {
                 title: "Materials";
                 MenuItem { title: "Browse materials…"; activated => { root.browse-material(""); } }
+                MenuItem { title: "Select connected flat faces"; enabled: root.can-sample-face; activated => { root.select-connected-faces(); } }
                 MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
                 MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
                 MenuItem { title: "Wrap, copy or vary textures…"; enabled: root.has-faces; activated => { root.edit-face-textures(); } }
@@ -4050,6 +4054,7 @@ export component AppWindow inherits Window {
                                 if root.has-faces: MenuItem { title: "Browse materials…"; activated => { root.browse-material(""); } }
                                 if root.has-faces: MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
                                 if root.has-faces: MenuItem { title: "Face lighting…"; activated => { root.edit-face-lighting(); } }
+                                if root.can-sample-face: MenuItem { title: "Select connected flat faces"; activated => { root.select-connected-faces(); } }
                                 if root.has-faces: MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
                                 if root.has-faces: MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
                                 if root.has-selection: MenuItem { title: root.with-keys("Cut", root.keys.cut); enabled: root.whole-object-selection; activated => { root.cut-objects(); } }

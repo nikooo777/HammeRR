@@ -407,6 +407,35 @@ impl Session {
         })
     }
 
+    pub fn select_connected_faces(&mut self) -> Result<usize, String> {
+        self.committed_selection_ready("selecting connected faces")?;
+        let seed = self
+            .single_selected_face()
+            .ok_or("Select one flat brush face first.")?;
+        let working = self
+            .display_visibility_filtered()
+            .then(|| self.working_evaluation(&self.document));
+        let faces = map_core::surface_group::connected_faces(&self.document, seed, |id, side| {
+            working.as_ref().is_none_or(|set| set.solids.contains(&id))
+                && (self.view.tool_textures
+                    || !self.materials.all_tools(&self.game, std::iter::once(side)))
+        })
+        .map_err(|error| error.to_string())?;
+        self.select_faces(&faces, SelectMode::Add)?;
+        self.connected_face_seed = Some(seed);
+        Ok(faces.len())
+    }
+
+    pub fn face_group_reference_index(&self, faces: &[FaceId]) -> usize {
+        if let Some(seed) = self.connected_face_seed
+            && faces.iter().eq(&self.face_selection)
+            && let Some(index) = faces.iter().position(|face| *face == seed)
+        {
+            return index;
+        }
+        0
+    }
+
     pub fn project_face_group(
         &mut self,
         actor: Actor,
@@ -422,7 +451,9 @@ impl Session {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let first = *faces.first().ok_or("Select at least one face")?;
+        if faces.is_empty() {
+            return Err("Select at least one face".into());
+        }
         let material = match material {
             Some(material) => material_search::material_name(material)?,
             None => {
@@ -447,9 +478,9 @@ impl Session {
             ));
         }
         let basis = match projection {
-            GroupProjection::Face(reference) => {
-                map_core::surface_group::Basis::Face(reference.unwrap_or(first))
-            }
+            GroupProjection::Face(reference) => map_core::surface_group::Basis::Face(
+                reference.unwrap_or_else(|| faces[self.face_group_reference_index(&faces)]),
+            ),
             GroupProjection::View => map_core::surface_group::Basis::View {
                 right: self.camera().right().as_dvec3(),
                 up: self.camera().up().as_dvec3(),

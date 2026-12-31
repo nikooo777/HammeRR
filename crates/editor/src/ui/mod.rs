@@ -1267,7 +1267,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_face_mode(session.face_mode());
     app.set_has_faces(!session.selected_faces().is_empty());
     refresh_terrain_controls(app, session);
-    app.set_can_sample_face(session.selected_faces().len() == 1);
+    app.set_can_sample_face(session.single_selected_face().is_some());
     app.set_selection_pivot(
         session
             .selection_pivot(&session.selected_ids())
@@ -2410,16 +2410,27 @@ fn create_document_window(
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
+    root_callback!(app, ui, on_select_connected_faces, |app| {
+        let app = app.unwrap();
+        let shared = session_of(&ui);
+        let Some(mut session) = inspector_session(&app, &shared) else {
+            return;
+        };
+        app.set_message(match session.select_connected_faces() {
+            Ok(n) => format!("Selected {}.", crate::count::count(n, "face", "faces")).into(),
+            Err(error) => error.into(),
+        });
+    });
     root_callback!(app, ui, on_sample_face_texture, |app| {
         let app = app.unwrap();
         let shared = session_of(&ui);
         let Some(mut session) = inspector_session(&app, &shared) else {
             return;
         };
-        let result = match session.selected_faces().as_slice() {
-            [face] => session.sample_face_texture(*face),
-            _ => Err("Select exactly one source face.".into()),
-        };
+        let result = session
+            .single_selected_face()
+            .ok_or_else(|| "Select exactly one source face.".to_string())
+            .and_then(|face| session.sample_face_texture(face));
         app.set_message(match result {
             Ok(()) => "Texture sampled. Choose Paint texture or open Edit face textures.".into(),
             Err(error) => error.into(),

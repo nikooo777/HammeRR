@@ -540,7 +540,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Propagate a sampled texture through up to 256 connected target faces, folding its UV projection at each shared edge. Unlike single-edge wrap, targets can connect through other selected targets. Returns deterministic parent/face links and the shared face-preview token. Rejects disconnected targets, displacements and loops with incompatible seams; select an open strip to leave a seam. Source included in targets is skipped. Preserves geometry, lighting metadata and selection; preview/commit/cancel and one-step undo match Wrap connected faces in the UI. Invalid batches preserve the previous draft."
+        description = "Wrap the sampled texture through up to 256 connected target faces, including inside corners made with Hollow. Select the intermediate faces. The source is skipped if selected. Returns parent/face links and the shared face-preview token. Disconnected targets, displacements and incompatible loops are rejected. Leave one face out to open a loop. Preserves geometry, lighting metadata and selection. Wrap connected is one undo step. Invalid batches preserve the previous draft."
     )]
     pub(in crate::mcp) fn propagate_face_texture(
         &self,
@@ -563,7 +563,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Paint the sampled material onto target faces in one undo step. projection also copies UV vectors/scales/offsets and rejects projections that collapse on the target. wrap rotates around an actual shared edge and preserves its texel coordinates; displacements and unrelated faces are rejected. Omitted targets use selected faces. A failed batch changes nothing; preview shares commit_face_preview/cancel_face_preview and is invalidated by map or selection edits."
+        description = "Paint the sampled material onto target faces in one undo step. projection copies UV vectors, scales and offsets. It rejects collapsed projections. wrap folds the texture where faces meet along an edge, including inside corners made with Hollow. It rejects terrain and point-only contact. Omitted targets use selected faces. A failed batch changes nothing. Use commit_face_preview or cancel_face_preview for a preview. Map or selection edits invalidate it."
     )]
     pub(in crate::mcp) fn paint_face_texture(
         &self,

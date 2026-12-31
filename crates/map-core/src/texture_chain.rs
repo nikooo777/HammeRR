@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use glam::{DVec2, DVec3};
 
-use crate::surface::{self, FaceId, PaintMode, SurfaceEdit, SurfaceSample};
+use crate::surface::{self, FaceId, SurfaceEdit, SurfaceSample};
 use crate::{Document, EditError};
 
 pub const MAX_FACES: usize = 256;
@@ -75,14 +75,18 @@ pub fn wrap(
         let neighbors = pending
             .iter()
             .filter_map(|(face, target)| {
-                surface::shared_edge(&parent.vertices, &target.vertices).map(|_| *face)
+                surface::shared_edge(&parent, target).map(|edge| (*face, edge))
             })
             .collect::<Vec<_>>();
-        for face in neighbors {
-            let edit = surface::paint_edit(document, face, &parent, PaintMode::Wrap)?;
+        for (face, edge) in neighbors {
             let mut target = pending.remove(&face).unwrap();
             target.material = parent.material.clone();
-            target.projection = edit.projection.as_ref().unwrap().clone();
+            target.projection = surface::wrapped_projection(&parent, target.normal, edge);
+            let edit = SurfaceEdit {
+                material: Some(target.material.clone()),
+                projection: Some(target.projection.clone()),
+                ..Default::default()
+            };
             assigned.insert(face, target);
             edits.push((face, edit));
             links.push(Link {
@@ -92,23 +96,19 @@ pub fn wrap(
             queue.push_back(face);
         }
     }
-    if !pending.is_empty() {
-        let first = pending.keys().next().unwrap();
+    if let Some(first) = pending.keys().next() {
         return Err(invalid(format!(
-            "{} target faces are disconnected from the sample through the selected faces (first: brush {}, face {}). Select the intermediate faces.",
-            pending.len(),
-            first.solid,
-            first.side
+            "The sample cannot reach brush {}, face {}. Select the intermediate faces.",
+            first.solid, first.side
         )));
     }
     let samples = assigned.values().collect::<Vec<_>>();
     for (index, first) in samples.iter().enumerate() {
         for second in &samples[index + 1..] {
-            let Some((anchor, direction)) = surface::shared_edge(&first.vertices, &second.vertices)
-            else {
+            let Some(edge) = surface::shared_edge(first, second) else {
                 continue;
             };
-            for point in [anchor, anchor + direction] {
+            for point in edge {
                 let a = uv(first, point);
                 let b = uv(second, point);
                 if !a.is_finite() || !b.is_finite() {

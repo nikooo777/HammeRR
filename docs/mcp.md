@@ -1700,6 +1700,17 @@ Use `edit_faces` with `rotation_delta: 90` to turn each selected texture by 90°
 Faces at 10° and 40° go to 100° and 130°. Use `rotation` to set one angle for all faces.
 Do not combine `rotation_delta` with `rotation`, `alignment`, `u_axis` or `v_axis`.
 
+### Wrap an inside corner
+
+1. Call `sample_face_texture` on the first wall.
+2. Use `paint_face_texture` with `mode:"wrap"` for a direct neighbor. For a
+   strip of walls, pass all intermediate faces to `propagate_face_texture`.
+3. With `preview:true`, pass `state.preview_token` to `commit_face_preview`
+   or `cancel_face_preview`.
+
+The edge can end against the next wall, as it does in a hollow room.
+Point contacts and terrain do not qualify. Leave a seam if a loop cannot align.
+
 ### Material matching and image layers
 
 Material calls accept `match_mode:"substring"`, `"prefix"` or `"regex"`, plus

@@ -196,37 +196,88 @@ pub fn sample(doc: &Document, face: FaceId) -> Result<SurfaceSample, EditError> 
     })
 }
 
-pub(crate) fn shared_edge(source: &[DVec3], target: &[DVec3]) -> Option<(DVec3, DVec3)> {
-    for (a, b) in source
+const EDGE_EPSILON: f64 = 1e-4;
+
+fn edges(face: &SurfaceSample) -> impl Iterator<Item = [DVec3; 2]> {
+    let vertices = &face.vertices;
+    vertices
         .iter()
-        .zip(source.iter().cycle().skip(1))
-        .take(source.len())
-    {
-        let length = a.distance(*b);
-        if length < 1e-6 {
-            continue;
-        }
-        let direction = (*b - *a) / length;
-        for (c, d) in target
-            .iter()
-            .zip(target.iter().cycle().skip(1))
-            .take(target.len())
-        {
-            if (*c - *a).cross(direction).length() > 1e-4
-                || (*d - *a).cross(direction).length() > 1e-4
-            {
-                continue;
-            }
-            let c = (*c - *a).dot(direction);
-            let d = (*d - *a).dot(direction);
-            let lo = c.min(d).max(0.0);
-            let hi = c.max(d).min(length);
-            if hi - lo > 1e-4 {
-                return Some((*a + direction * ((lo + hi) * 0.5), direction));
-            }
-        }
+        .zip(vertices.iter().cycle().skip(1))
+        .map(|(&a, &b)| [a, b])
+}
+
+fn overlap(
+    [a, b]: [DVec3; 2],
+    mut candidates: impl Iterator<Item = [DVec3; 2]>,
+) -> Option<[DVec3; 2]> {
+    let length = a.distance(b);
+    if length <= EDGE_EPSILON {
+        return None;
     }
-    None
+    let direction = (b - a) / length;
+    let on_line =
+        |p: DVec3| (p - a).cross(direction).length_squared() <= EDGE_EPSILON * EDGE_EPSILON;
+    candidates.find_map(|[c, d]| {
+        if !on_line(c) || !on_line(d) {
+            return None;
+        }
+        let c = (c - a).dot(direction);
+        let d = (d - a).dot(direction);
+        let lo = c.min(d).max(0.0);
+        let hi = c.max(d).min(length);
+        (hi - lo > EDGE_EPSILON).then(|| [a + direction * lo, a + direction * hi])
+    })
+}
+
+// At a hollow inside corner one wall continues behind the other's exposed edge.
+fn butt_joint(end: &SurfaceSample, wall: &SurfaceSample) -> Option<[DVec3; 2]> {
+    let origin = *wall.vertices.first()?;
+    let depth = |p: DVec3| (p - origin).dot(wall.normal);
+    if end.vertices.iter().any(|&p| depth(p) < -EDGE_EPSILON)
+        || !end.vertices.iter().any(|&p| depth(p) > EDGE_EPSILON)
+    {
+        return None;
+    }
+    let edge = edges(end).find(|pair| pair.iter().all(|&p| depth(p).abs() <= EDGE_EPSILON))?;
+    let distance = |p: DVec3| (p - edge[0]).dot(end.normal);
+    if !wall.vertices.iter().any(|&p| distance(p) < -EDGE_EPSILON)
+        || !wall.vertices.iter().any(|&p| distance(p) > EDGE_EPSILON)
+    {
+        return None;
+    }
+    let mut crossings = edges(wall).filter_map(|[a, b]| {
+        let (da, db) = (distance(a), distance(b));
+        ((da < 0.0) != (db < 0.0)).then(|| a.lerp(b, da / (da - db)))
+    });
+    let chord = [crossings.next()?, crossings.next()?];
+    overlap(edge, std::iter::once(chord))
+}
+
+pub(crate) fn shared_edge(source: &SurfaceSample, target: &SurfaceSample) -> Option<[DVec3; 2]> {
+    edges(source)
+        .find_map(|edge| overlap(edge, edges(target)))
+        .or_else(|| butt_joint(source, target))
+        .or_else(|| butt_joint(target, source))
+}
+
+pub(crate) fn wrapped_projection(
+    sample: &SurfaceSample,
+    normal: DVec3,
+    [start, end]: [DVec3; 2],
+) -> Projection {
+    let edge = (end - start).normalize();
+    let angle = edge
+        .dot(sample.normal.cross(normal))
+        .atan2(sample.normal.dot(normal));
+    let turn = DQuat::from_axis_angle(edge, angle);
+    let anchor = (start + end) * 0.5;
+    let mut projection = sample.projection.clone();
+    for axis in [&mut projection.u, &mut projection.v] {
+        let old = axis.axis;
+        axis.axis = turn * old;
+        axis.offset += anchor.dot(old - axis.axis) / axis.scale;
+    }
+    projection
 }
 
 pub fn paint_edit(
@@ -242,28 +293,20 @@ pub fn paint_edit(
     if mode == PaintMode::Material {
         return Ok(edit);
     }
-    let mut projection = sample.projection.clone();
-    if mode == PaintMode::Wrap {
+    edit.projection = Some(if mode == PaintMode::Wrap {
         let target = self::sample(doc, target)?;
         if sample.displaced || target.displaced {
             return Err(invalid(
                 "Terrain faces cannot be wrapped. Line up the texture instead.",
             ));
         }
-        let (anchor, edge) = shared_edge(&sample.vertices, &target.vertices).ok_or_else(|| {
-            invalid("These faces do not share an edge. Line up the texture for parallel faces.")
+        let edge = shared_edge(sample, &target).ok_or_else(|| {
+            invalid("These faces do not meet along an edge. Use Line up for parallel faces.")
         })?;
-        let angle = edge
-            .dot(sample.normal.cross(target.normal))
-            .atan2(sample.normal.dot(target.normal));
-        let turn = DQuat::from_axis_angle(edge, angle);
-        for axis in [&mut projection.u, &mut projection.v] {
-            let old = axis.axis;
-            axis.axis = turn * old;
-            axis.offset += anchor.dot(old - axis.axis) / axis.scale;
-        }
-    }
-    edit.projection = Some(projection);
+        wrapped_projection(sample, target.normal, edge)
+    } else {
+        sample.projection.clone()
+    });
     Ok(edit)
 }
 

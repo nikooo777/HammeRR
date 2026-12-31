@@ -162,13 +162,20 @@ Use **Check map… → Review repair…** to repair supported mapping errors.
 | --- | --- |
 | **Material only** | Keeps the placement on the target faces |
 | **Line up** | Copies the material and continues the placement of the sampled face |
-| **Wrap the edge** | Folds the texture around the edge that both faces share |
-| **Wrap connected** | Wraps across all selected faces that touch |
+| **Wrap the edge** | Folds the texture from the sampled face to each adjacent face |
+| **Wrap connected** | Follows a strip of selected faces around corners |
 
 **Sample** in the panel takes the texture from the selected face.
 
-Connected wrapping accepts up to 256 target faces. Disconnected or inconsistent closed chains reject.
-Terrain is excluded from wrapping.
+Inside corners made with [Hollow](brush-tools.md#hollow) work even when one
+wall extends behind the other. The faces must meet along an edge. A single
+point is insufficient.
+
+For **Wrap connected**, include the walls between the sample and the last
+face. If a closed loop cannot align, leave one face out to make a seam.
+Select up to 256 target faces. Both wrap modes exclude terrain.
+
+![A tilted brick pattern continues around three inside corners in CS:S](images/wrap-corner.png)
 
 ## Paint a stroke
 

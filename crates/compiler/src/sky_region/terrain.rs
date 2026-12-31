@@ -152,18 +152,20 @@ pub(super) fn append(
         if !include(source.owner) {
             continue;
         }
-        if patch.mesh.alphas.len() != patch.mesh.positions.len()
-            || patch
-                .mesh
-                .alphas
-                .iter()
-                .any(|alpha| !(0.0..=255.0).contains(alpha))
+        if patch
+            .mesh
+            .alphas
+            .iter()
+            .any(|alpha| !(0.0..=255.0).contains(alpha))
         {
             return Err(format!(
                 "solid:{} side:{}: sky terrain requires a blend weight from 0 to 255 for each vertex",
                 source.solid, source.side
             ));
         }
+        admission.consume(patch.mesh.alphas.len())?;
+        let paint = native::display_paint_bytes(&patch.mesh)
+            .map_err(|error| format!("solid:{} side:{}: {error}", source.solid, source.side))?;
         let [texture_vectors, _] = native_side_projections(side, DVec3::ZERO)?;
         let bounds = patch
             .mesh
@@ -184,7 +186,7 @@ pub(super) fn append(
                     source,
                     texture_vectors,
                     base: indices.map(|index| patch.mesh.base_positions[index]),
-                    alpha: DVec3::from_array(indices.map(|index| patch.mesh.alphas[index] / 255.0)),
+                    alpha: DVec3::from_array(indices.map(|index| f64::from(paint[index]) / 255.0)),
                 },
             };
             output

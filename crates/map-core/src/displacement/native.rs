@@ -4,7 +4,7 @@ use source_formats::{
     vmf::{DispInfo, Solid, Vmf},
 };
 
-use super::{ALLOWED_VERTEX_MASK_WORDS, DisplacementMesh};
+use super::{ALLOWED_VERTEX_MASK_WORDS, DisplacementMesh, MAX_GRID_VERTICES};
 use crate::{BrushGeometry, brush::Face, checks::SOURCE_COORDINATE_LIMIT};
 
 const VERTEX_PRECISION: f64 = 10_000.0;
@@ -29,6 +29,25 @@ pub fn reset_allowed_vertex_cache(info: &mut DispInfo) -> Result<(), String> {
         cache.fill(-1);
     }
     Ok(())
+}
+
+pub fn display_paint_byte(index: usize, alpha: f32) -> Result<u8, String> {
+    let profile = bsp::NativeDisplacementProfile::CssLinux64Build25338318 {
+        rounding: bsp::NativeDisplacementRounding::NearestEven,
+    };
+    bsp::native_alpha_byte(alpha, profile)
+        .map_err(|error| format!("Cannot display terrain blend at vertex {index} ({error})"))
+}
+
+pub fn display_paint_bytes(mesh: &DisplacementMesh) -> Result<[u8; MAX_GRID_VERTICES], String> {
+    if mesh.alphas.len() != mesh.positions.len() || mesh.alphas.len() > MAX_GRID_VERTICES {
+        return Err("Terrain blend needs one value per grid point".into());
+    }
+    let mut paint = [0; MAX_GRID_VERTICES];
+    for (index, &alpha) in mesh.alphas.iter().enumerate() {
+        paint[index] = display_paint_byte(index, alpha as f32)?;
+    }
+    Ok(paint)
 }
 
 pub fn secondary_alpha_class(values: [f32; 3]) -> Result<bool, String> {

@@ -774,7 +774,8 @@ pub struct MaterialLibrary {
     pub icons: crate::icons::Library,
     ldr_skybox: Option<Arc<crate::sky::Skybox>>,
     hdr_skybox: Option<Arc<crate::sky::Skybox>>,
-    generation: u64,
+    source_generation: u64,
+    upload_generation: u64,
     materials: Vec<MaterialInfo>,
     by_name: HashMap<String, MaterialId>,
     unavailable_model: Option<MaterialId>,
@@ -782,6 +783,7 @@ pub struct MaterialLibrary {
 
 impl Default for MaterialLibrary {
     fn default() -> Self {
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         Self {
             normals: crate::normal_maps::Library::default(),
             detail_bytes: 0,
@@ -789,7 +791,8 @@ impl Default for MaterialLibrary {
             environment_budget: environment::Budget::default(),
             animation_bytes: 0,
             animated_materials: 0,
-            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+            source_generation: generation,
+            upload_generation: generation,
             icons: crate::icons::Library::default(),
             ldr_skybox: None,
             hdr_skybox: None,
@@ -831,7 +834,20 @@ impl MaterialLibrary {
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.source_generation
+    }
+
+    pub(crate) fn upload_generation(&self) -> u64 {
+        self.upload_generation
+    }
+
+    fn invalidate_uploads(&mut self) {
+        self.upload_generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn sources_reloaded(&mut self) {
+        self.invalidate_uploads();
+        self.source_generation = self.upload_generation;
     }
 
     pub fn reload(&mut self, fs: &GameFs) -> ReloadReport {
@@ -867,7 +883,7 @@ impl MaterialLibrary {
                 }
             }
         }
-        self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.sources_reloaded();
         report
     }
 
@@ -1050,7 +1066,7 @@ impl MaterialLibrary {
             self.by_name.insert(key, id);
             id
         };
-        self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.sources_reloaded();
         Ok(id)
     }
 
@@ -1106,7 +1122,7 @@ impl MaterialLibrary {
             info.animation = animation::Layer::Ready(playback);
             self.animation_bytes += bytes;
             self.animated_materials += 1;
-            self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+            self.invalidate_uploads();
         }
     }
 
@@ -1138,7 +1154,7 @@ impl MaterialLibrary {
         }
         if let Some(asset) = layer.ready() {
             self.detail_bytes += asset.cache_bytes();
-            self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+            self.invalidate_uploads();
         }
     }
 
@@ -1153,7 +1169,7 @@ impl MaterialLibrary {
             *layer = self.environment_budget.load(fs, declaration);
         }
         if layer.ready().is_some() {
-            self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+            self.invalidate_uploads();
         }
     }
 
@@ -1165,7 +1181,7 @@ impl MaterialLibrary {
         if asset.retained {
             self.materials[id].normal = Some(asset.clone());
             if asset.image.is_some() {
-                self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+                self.invalidate_uploads();
             }
         }
         asset

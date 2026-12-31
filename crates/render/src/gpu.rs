@@ -1766,9 +1766,9 @@ impl Renderer {
                 },
             ],
         });
-        if self.material_generation != Some(library.generation()) {
+        if self.material_generation != Some(library.upload_generation()) {
             self.clear_materials();
-            self.material_generation = Some(library.generation());
+            self.material_generation = Some(library.upload_generation());
         }
         let device = &ctx.device;
         let buffer = |label, contents: &[u8], usage| {

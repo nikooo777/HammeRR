@@ -351,10 +351,11 @@ impl Channel {
                 mins = mins.min(position);
                 maxs = maxs.max(position);
                 let alpha = match &terrain {
-                    Some(terrain) => {
-                        crate::scene::terrain::paint_byte(index, terrain.alphas[index])
-                            .map_err(|error| format!("Baked face {}: {error}", plan.ordinal))?
-                    }
+                    Some(terrain) => map_core::displacement::native::display_paint_byte(
+                        index,
+                        terrain.alphas[index],
+                    )
+                    .map_err(|error| format!("Baked face {}: {error}", plan.ordinal))?,
                     None => 0,
                 };
                 channel.vertices.push(Vertex {

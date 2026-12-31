@@ -47,8 +47,9 @@ These controls do not change game tone mapping.
 Use **Cancel preparation** to stop the owned preparation.
 You can put the miniature geometry in a saved instance. Keep the camera
 in the parent map. Save both maps first. **Instance contents** can stay off.
-If a child map, model, texture or material changes, prepare again. For changed VPK indexes or
-mounts, use **Reload content** first. Preparation errors remain explicit.
+Loading texture layers in the viewport keeps the preview ready. Prepare again
+after a material reload or a change to a child map, model, texture or material.
+For changed VPK indexes or mounts, use **Reload content** first.
 Use **2D sky** to fill space behind the miniature.
 
 | 2D sky only | 3D sky preview enabled |
@@ -64,8 +65,9 @@ Use **2D sky** to fill space behind the miniature.
 4. Open **3D sky preview…** and click **Prepare 3D sky** again.
 5. Enable **Show the 3D sky in the viewport**.
 
-The preview clips the fine triangles to the camera region. The cut keeps the
-base coordinates, painted blend and smooth normals. Mixed grids share the main viewport's interpolated border shading.
+The preview uses the same 8-bit paint values as the main view. It clips the
+fine triangles to the camera region and interpolates the paint, base texture
+coordinates and smooth normals at each cut.
 Terrain does not seal the region.
 
 ![A displaced hill behind foreground props and brushes](images/miniature-terrain.png)

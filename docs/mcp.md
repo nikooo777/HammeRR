@@ -2304,7 +2304,8 @@ See [Linked paths](path-authoring.md) for supported paths and trains.
 3. Call it with `action:"prepare"`. Optional `background:true` starts owned
    work; otherwise the request waits outside the Session lock.
 4. Inspect again for readiness and issues. Use `action:"cancel"` to cancel
-   preparation. Source, material or visibility changes require preparation again.
+   preparation. You can call `render_view` immediately after preparation.
+   A material reload, source edit or visibility change requires preparation again.
 
 Keep the selected camera in the parent VMF. Save the parent and child files
 before preparation. Expansion uses compiler placement and region rules, even
@@ -2312,7 +2313,7 @@ with `instance_contents:false`. The outer reference controls visibility.
 Changed child sources, definitions or placement settings require preparation again.
 
 Terrain and fixed model triangles clip to the camera region. Clipping keeps
-smooth normals, texture coordinates and terrain paint. Opaque
+smooth normals, texture coordinates and the 8-bit terrain paint from each vertex. Opaque
 `WorldVertexTransition` needs two static, repeating bases with identity transforms.
 For unit-scale, single-bone `prop_static`, all LODs contribute to bounds.
 The preview draws LOD 0 with the selected skin and default bodygroups.

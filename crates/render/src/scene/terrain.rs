@@ -1,32 +1,10 @@
 use map_core::displacement::{
-    MAX_GRID_VERTICES, native,
+    native,
     neighbors::{self, SurfaceGrid},
     smoothing,
 };
-use source_formats::bsp::{
-    NativeDisplacementProfile, NativeDisplacementRounding, native_alpha_byte,
-};
 
 use super::*;
-
-pub(crate) fn paint_byte(index: usize, alpha: f32) -> Result<u8, String> {
-    let profile = NativeDisplacementProfile::CssLinux64Build25338318 {
-        rounding: NativeDisplacementRounding::NearestEven,
-    };
-    native_alpha_byte(alpha, profile)
-        .map_err(|error| format!("Cannot display terrain blend at vertex {index} ({error})"))
-}
-
-pub(super) fn paint_bytes(mesh: &DisplacementMesh) -> Result<[u8; MAX_GRID_VERTICES], String> {
-    if mesh.alphas.len() != mesh.positions.len() || mesh.alphas.len() > MAX_GRID_VERTICES {
-        return Err("Terrain blend needs one value per grid point".into());
-    }
-    let mut paint = [0; MAX_GRID_VERTICES];
-    for (index, &alpha) in mesh.alphas.iter().enumerate() {
-        paint[index] = paint_byte(index, alpha as f32)?;
-    }
-    Ok(paint)
-}
 
 #[derive(Default)]
 pub(super) struct Prepared<'a> {

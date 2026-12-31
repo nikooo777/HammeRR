@@ -1315,7 +1315,7 @@ impl Builder<'_> {
         source: (FaceId, &source_formats::vmf::Side, DVec3, bool),
     ) {
         let (face, side, normal, owner_supported) = source;
-        let paint = match terrain::paint_bytes(mesh) {
+        let paint = match map_core::displacement::native::display_paint_bytes(mesh) {
             Ok(paint) => paint,
             Err(error) => {
                 self.exclude_terrain_geometry(face, &side.material, triangles.len(), &error);

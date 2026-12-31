@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel, VectorRow } from "kit.slint";
+import { AdaptiveFieldRow, MutedText, SectionHeader, Segmented, ToolPanel, VectorRow } from "kit.slint";
 import { Button, CheckBox } from "widgets.slint";
 
 export global PasteTool {
@@ -69,8 +69,8 @@ export component PastePanel inherits ToolPanel {
     SectionHeader { text: "Rotate and scale"; inset: false; expanded <=> root.show-turn; }
     if root.show-turn: VectorRow { label: "Rotation"; label-width: 60px; angles: true; x-text <=> PasteTool.rotation-x; y-text <=> PasteTool.rotation-y; z-text <=> PasteTool.rotation-z; edited => { root.preview-due = true; } }
     if root.show-turn: VectorRow { label: "Scale"; label-width: 60px; x-text <=> PasteTool.scale-x; y-text <=> PasteTool.scale-y; z-text <=> PasteTool.scale-z; edited => { root.preview-due = true; } }
-    if root.show-turn: FieldRow {
-        label: "Around"; label-width: 60px; inset: false;
+    if root.show-turn: AdaptiveFieldRow {
+        label: "Around"; label-width: 60px;
         VerticalLayout {
             alignment: center;
             Segmented { label: "Rotate and scale around"; options: ["Center", "Custom point"]; current: PasteTool.custom-pivot ? 1 : 0; activated(index) => { PasteTool.custom-pivot = index == 1; root.preview-due = true; } }
@@ -79,8 +79,8 @@ export component PastePanel inherits ToolPanel {
     }
     if root.show-turn && PasteTool.custom-pivot: VectorRow { label: "Point"; label-width: 60px; x-text <=> PasteTool.pivot-x; y-text <=> PasteTool.pivot-y; z-text <=> PasteTool.pivot-z; edited => { root.preview-due = true; } }
     CheckBox { text: "Keep textures attached"; checked <=> PasteTool.texture-lock; toggled => { root.preview-due = true; } }
-    if PasteTool.can-restore: CheckBox { text: "Give cut objects their old names back"; checked <=> PasteTool.restore-names; toggled => { root.preview-due = true; } }
-    if PasteTool.outside-links > 0: CheckBox { text: "Keep links to objects outside the copy"; checked <=> PasteTool.keep-links; toggled => { root.preview-due = true; } }
+    if PasteTool.can-restore: CheckBox { text: "Restore cut object names"; checked <=> PasteTool.restore-names; toggled => { root.preview-due = true; } }
+    if PasteTool.outside-links > 0: CheckBox { text: "Allow links outside the copy"; checked <=> PasteTool.keep-links; toggled => { root.preview-due = true; } }
     if PasteTool.outside-links > 0: MutedText { text: PasteTool.links; }
     if PasteTool.instances-notice != "": Text { text: PasteTool.instances-notice; wrap: word-wrap; color: Theme.warning; }
     if PasteTool.renames != "": SectionHeader { text: "New names"; inset: false; expanded <=> root.show-names; }

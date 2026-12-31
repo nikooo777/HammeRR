@@ -8,6 +8,8 @@ export global PolygonTool {
     in-out property <int> axis: 2;
     in-out property <string> start: "0";
     in-out property <string> depth: "64";
+    in-out property <bool> plane-edited;
+    in-out property <bool> depth-edited;
     in-out property <string> material;
     in property <image> material-image;
     in property <[PolygonCorner]> corners;
@@ -28,7 +30,9 @@ export global PolygonTool {
 
 export component PolygonPanel inherits ToolPanel {
     title: "Draw polygon";
-    hint: PolygonTool.corners.length == 0 ? "Click in a view to place the first corner. In 3D, click a surface to draw on it."
+    hint: PolygonTool.corners.length == 0 ? (PolygonTool.plane-edited
+        ? "Click in a view that faces the selected plane."
+        : "Click a surface or a grid to start. Set Direction or Starts at to use a fixed plane.")
         : PolygonTool.corners.length < 3 ? "Click the next corners around the outline. It closes by itself."
         : "Click to add more corners. Backspace removes the last one.";
     summary: PolygonTool.summary;
@@ -43,18 +47,18 @@ export component PolygonPanel inherits ToolPanel {
         label: "Direction"; inset: false;
         VerticalLayout {
             alignment: center;
-            Segmented { label: "direction"; options: ["X", "Y", "Z"]; current: PolygonTool.axis; activated(index) => { PolygonTool.axis = index; PolygonTool.edited(); } }
+            Segmented { label: "direction"; options: ["X", "Y", "Z"]; current: PolygonTool.axis; activated(index) => { PolygonTool.axis = index; PolygonTool.plane-edited = true; PolygonTool.edited(); } }
         }
         Rectangle { horizontal-stretch: 1; }
     }
     FieldRow {
         label: "Depth"; inset: false;
-        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.depth; input-type: decimal; accessible-label: "Depth"; edited => { PolygonTool.edited(); } }
+        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.depth; input-type: decimal; accessible-label: "Depth"; edited => { PolygonTool.depth-edited = true; PolygonTool.edited(); } }
         Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
     }
     FieldRow {
         label: "Starts at"; inset: false;
-        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.start; input-type: decimal; accessible-label: "Start position"; edited => { PolygonTool.edited(); } }
+        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.start; input-type: decimal; accessible-label: "Start position"; edited => { PolygonTool.plane-edited = true; PolygonTool.edited(); } }
         Text { text: PolygonTool.axis == 0 ? "on X" : PolygonTool.axis == 1 ? "on Y" : "on Z"; color: Theme.text-muted; vertical-alignment: center; }
     }
     SectionHeader { text: "Corners"; detail: PolygonTool.corners.length > 0 ? PolygonTool.corners.length : ""; inset: false; collapsible: false; }

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MaterialBlock, MutedText, SectionHeader, ToolPanel, VectorRow } from "kit.slint";
+import { AdaptiveFieldRow, MaterialBlock, MutedText, SectionHeader, ToolPanel, VectorRow } from "kit.slint";
 import { Button, LineEdit } from "widgets.slint";
 
 export enum TextureAction { left, center, right, top, middle, bottom, fit, world, face, turn }
@@ -67,12 +67,12 @@ component PaintButton inherits Button {
     clicked => { TextureTool.paint(root.paint); }
 }
 
-component PairRow inherits FieldRow {
+component PairRow inherits AdaptiveFieldRow {
     in-out property <string> u;
     in-out property <string> v;
     in property <string> name;
     callback edited();
-    inset: false;
+    label-width: 60px;
     label: root.name;
     Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
     LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> root.u; input-type: decimal; placeholder-text: "Mixed"; accessible-label: root.name + " U"; edited => { root.edited(); } }
@@ -97,13 +97,13 @@ export component TexturePanel inherits ToolPanel {
     MaterialBlock { thumbnail: TextureTool.material-image; material <=> TextureTool.material; edited => { TextureTool.material-changed(); root.preview-due = true; } browse => { TextureTool.browse-material(); } }
     PairRow { name: "Offset"; u <=> TextureTool.shift-u; v <=> TextureTool.shift-v; edited => { root.preview-due = true; } }
     PairRow { name: "Scale"; u <=> TextureTool.scale-u; v <=> TextureTool.scale-v; edited => { root.preview-due = true; } }
-    FieldRow {
-        label: "Rotation"; inset: false;
+    AdaptiveFieldRow {
+        label: "Rotation"; label-width: 60px;
         LineEdit { enabled: TextureTool.faces > 0 && !TextureTool.axes-edited; horizontal-stretch: 1; text <=> TextureTool.rotation; input-type: decimal; placeholder-text: "Mixed"; accessible-label: "Rotation"; edited => { root.preview-due = true; } }
         Button { text: "Turn 90°"; enabled: TextureTool.faces > 0; clicked => { TextureTool.act(TextureAction.turn); } }
     }
-    FieldRow {
-        label: "Lightmap"; inset: false;
+    AdaptiveFieldRow {
+        label: "Lightmap"; label-width: 60px;
         LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; text <=> TextureTool.lightmap-scale; input-type: number; placeholder-text: "Mixed"; accessible-label: "Lightmap scale"; edited => { root.preview-due = true; } }
         Text { text: "units per pixel"; color: Theme.text-muted; vertical-alignment: center; }
     }
@@ -155,7 +155,7 @@ export component TexturePanel inherits ToolPanel {
         PaintButton { text: "Wrap the edge"; paint: TexturePaint.edge; }
         PaintButton { text: "Wrap connected"; paint: TexturePaint.connected; }
     }
-    if TextureTool.show-copy: MutedText { text: "Then click the target faces. Line up suits parallel faces. Wrapping continues the texture around the edges they share."; }
+    if TextureTool.show-copy: MutedText { text: "Use Line up for parallel faces. For Wrap connected, select all the walls between the sample and the last face."; }
     SectionHeader { text: "Vary the offsets"; inset: false; expanded <=> TextureTool.show-vary; }
     if TextureTool.show-vary: PairRow {
         name: "Up to";

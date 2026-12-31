@@ -7,7 +7,7 @@ use glam::DVec3;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_REMOVED, pick_point, point_label};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, check_same_map, number, pick_point, point_label};
 use crate::runtime::DocumentAccess;
 use crate::session::{
     Actor, LINKED_PATH, Pointer, Session,
@@ -24,6 +24,7 @@ struct State {
 
 pub struct Controller {
     app: slint::Weak<AppWindow>,
+    generation: Rc<Cell<u64>>,
     state: Rc<State>,
 }
 
@@ -90,7 +91,7 @@ fn changed(tool: &PathTool, session: &mut Session, state: &State) {
 
 impl Controller {
     pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
-        let link = Link::new(app, access);
+        let (link, generation) = Link::for_drawing(app, access);
         let state = Rc::new(State::default());
         let tool = app.global::<PathTool>();
         tool.on_remove_point({
@@ -183,11 +184,16 @@ impl Controller {
         });
         Self {
             app: app.as_weak(),
+            generation,
             state,
         }
     }
 
-    pub fn refresh(&self, session: &Session) {
+    pub fn refresh(&self, session: &mut Session) {
+        if self.generation.get() != session.document_generation() {
+            self.open(session);
+            return;
+        }
         let token = self.state.token.get();
         if let Some(app) = self.app.upgrade()
             && token.is_some()
@@ -198,6 +204,7 @@ impl Controller {
     }
 
     pub fn open(&self, session: &mut Session) {
+        self.generation.set(session.document_generation());
         if let Some(app) = self.app.upgrade() {
             self.state.points.borrow_mut().clear();
             self.state.token.set(None);
@@ -211,19 +218,15 @@ impl Controller {
         camera: render::Camera,
         pointer: Pointer,
     ) -> Result<(), String> {
+        check_same_map(session, self.generation.get())?;
         let Some(app) = self.app.upgrade() else {
             return Ok(());
         };
         let tool = app.global::<PathTool>();
-        let height = tool
-            .get_height()
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| "Enter the height as a number.")?;
+        let height = number(&tool.get_height(), "height")?;
         if self.state.points.borrow().len() >= MAX_POINTS {
             return Err(format!("A path has at most {MAX_POINTS} points."));
         }
-        drop_preview(&tool, session, &self.state);
         let plane = session.polygon_drawing_plane(camera, pointer)?;
         let point = pick_point(session, camera, pointer, plane)? + DVec3::Z * height;
         self.state.points.borrow_mut().push(point);

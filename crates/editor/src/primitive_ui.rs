@@ -5,19 +5,10 @@ use slint::ComponentHandle;
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, resting_point};
+use crate::docked_tool::{Link, number, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session, primitives::Preview};
 use crate::{AppWindow, ShapeTool, ui::preview_image};
-
-fn number(value: &str) -> Result<f64, String> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
-        .ok_or_else(|| "Enter numbers only.".into())
-}
 
 fn dimension(value: f64) -> String {
     format!("{value:.3}")
@@ -28,14 +19,14 @@ fn dimension(value: f64) -> String {
 
 fn bounds(tool: &ShapeTool) -> Result<[DVec3; 2], String> {
     let size = DVec3::new(
-        number(&tool.get_size_x())?,
-        number(&tool.get_size_y())?,
-        number(&tool.get_size_z())?,
+        number(&tool.get_size_x(), "X size")?,
+        number(&tool.get_size_y(), "Y size")?,
+        number(&tool.get_size_z(), "Z size")?,
     );
     let base = DVec3::new(
-        number(&tool.get_base_x())?,
-        number(&tool.get_base_y())?,
-        number(&tool.get_base_z())?,
+        number(&tool.get_base_x(), "X position")?,
+        number(&tool.get_base_y(), "Y position")?,
+        number(&tool.get_base_z(), "Z position")?,
     );
     let mins = base - DVec3::new(size.x, size.y, 0.0) * 0.5;
     Ok([mins, mins + size])
@@ -72,9 +63,9 @@ fn spec(tool: &ShapeTool) -> Result<Spec, String> {
         ..Spec::default()
     };
     if spec.shape == Shape::Arch {
-        spec.inset = number(&tool.get_inset())?;
-        spec.start_angle = number(&tool.get_start_angle())?;
-        spec.sweep_angle = number(&tool.get_sweep_angle())?;
+        spec.inset = number(&tool.get_inset(), "inset")?;
+        spec.start_angle = number(&tool.get_start_angle(), "start angle")?;
+        spec.sweep_angle = number(&tool.get_sweep_angle(), "sweep angle")?;
     }
     spec.validate().map_err(|error| error.to_string())?;
     Ok(spec)

@@ -1,12 +1,8 @@
 use glam::{DVec2, DVec3};
-use map_core::{
-    primitive::Axis,
-    query::{Ray, SurfaceHit},
-    surface::FaceId,
-};
+use map_core::{primitive::Axis, surface::FaceId};
 use render::Camera;
 
-use super::{Pointer, Session};
+use super::{Pointer, Session, placement::Triggers};
 
 const CORNER_MARK: f64 = 3.0;
 
@@ -62,9 +58,7 @@ impl Session {
         camera: Camera,
         pointer: Pointer,
     ) -> Result<DrawingPlane, String> {
-        self.plane_under(camera, pointer, |session, ray| {
-            session.surface_behind_triggers(&[], ray, true)
-        })
+        self.plane_under(camera, pointer, Triggers::Pass)
     }
 
     pub fn measuring_plane(
@@ -72,14 +66,14 @@ impl Session {
         camera: Camera,
         pointer: Pointer,
     ) -> Result<DrawingPlane, String> {
-        self.plane_under(camera, pointer, Self::visible_surface)
+        self.plane_under(camera, pointer, Triggers::Hit)
     }
 
     fn plane_under(
         &mut self,
         camera: Camera,
         pointer: Pointer,
-        surface: impl FnOnce(&mut Self, Ray) -> Result<SurfaceHit, String>,
+        triggers: Triggers,
     ) -> Result<DrawingPlane, String> {
         let elevation = self.spatial.elevation;
         if let Some((_, _, normal)) = camera.projection.axes() {
@@ -90,13 +84,14 @@ impl Session {
             });
         }
         let ray = pointer.pick_ray(camera)?;
-        let Ok(surface) = surface(self, ray) else {
+        let Some(picked) = self.surface_candidate(&[], ray, true, triggers)? else {
             return Ok(DrawingPlane {
                 axis: Axis::Z,
                 position: elevation,
                 outward: 1.0,
             });
         };
+        let surface = picked.surface;
         let (axis, outward) = dominant_axis(surface.normal);
         Ok(DrawingPlane {
             axis,
@@ -131,8 +126,9 @@ impl Session {
     ) -> Result<OverlaySpot, String> {
         let ray = pointer.pick_ray(camera)?;
         let surface = self
-            .surface_behind_triggers(&[], ray, true)
-            .map_err(|_| "Click a brush or terrain surface.")?;
+            .surface_candidate(&[], ray, true, Triggers::Pass)?
+            .ok_or("Click a brush or terrain surface.")?
+            .surface;
         let (Some(solid), Some(side)) = (surface.hit.solid, surface.hit.side) else {
             return Err("Overlays go on brushes and terrain, not on models.".into());
         };

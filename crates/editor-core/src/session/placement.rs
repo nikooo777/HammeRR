@@ -637,7 +637,7 @@ impl Session {
             .ok_or("There is no visible brush, terrain or model here".into())
     }
 
-    fn surface_candidate(
+    pub(super) fn surface_candidate(
         &mut self,
         ids: &[ObjectId],
         ray: Ray,

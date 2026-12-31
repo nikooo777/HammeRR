@@ -64,6 +64,8 @@ The button appears while the map is empty. One **Undo** removes the whole room.
 
 ![The starter room with a light and spawns for both teams](images/starter-room.png)
 
+For a custom layout, [connect a room and a corridor](brush-tools.md#connect-a-room-and-a-corridor).
+
 ## Windows
 
 1. Install Rust with the MSVC toolchain, Visual Studio C++ Build Tools and a Windows SDK.

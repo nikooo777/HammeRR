@@ -1,42 +1,31 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use glam::{DVec2, DVec3};
 use map_core::{
     polygon::MAX_CORNERS,
-    primitive::{Axis, PolygonSpec, Shape},
+    primitive::{Axis, MAX_COORDINATE, MIN_SIZE, PolygonSpec, Shape},
 };
 use render::Camera;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, VecModel};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::Link;
+use crate::docked_tool::{Link, check_same_map, drawing_material, number};
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, Pointer, Session};
+use crate::session::{Actor, DrawingPlane, Pointer, Session};
 use crate::{AppWindow, PolygonCorner, PolygonTool, ui::preview_image};
 
 #[derive(Default)]
 struct State {
-    points: RefCell<Vec<DVec2>>,
+    corners: Rc<VecModel<PolygonCorner>>,
     token: Cell<Option<u64>>,
-    source: RefCell<String>,
+    revision: Cell<u64>,
 }
 
 pub struct Controller {
     app: slint::Weak<AppWindow>,
+    generation: Rc<Cell<u64>>,
     state: Rc<State>,
-}
-
-fn number(value: &str) -> Result<f64, String> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| "Enter numbers only.".into())
 }
 
 fn axis(tool: &PolygonTool) -> Axis {
@@ -51,44 +40,78 @@ fn axis_index(axis: Axis) -> i32 {
     axis.indices()[2] as i32
 }
 
-fn spec(tool: &PolygonTool, points: &[DVec2]) -> Result<PolygonSpec, String> {
-    let start = number(&tool.get_start())?;
-    let end = start + number(&tool.get_depth())?;
-    Ok(PolygonSpec {
-        outline: points.to_vec(),
-        axis: axis(tool),
-        base: start.min(end),
-        depth: (end - start).abs(),
-        material: tool.get_material().into(),
+fn reset_plane(tool: &PolygonTool, session: &Session) {
+    tool.set_axis(axis_index(Axis::Z));
+    tool.set_start(format_number(session.spatial().elevation).into());
+    tool.set_depth(format_number(session.spatial().depth).into());
+    tool.set_plane_edited(false);
+    tool.set_depth_edited(false);
+}
+
+fn row(point: DVec2) -> PolygonCorner {
+    PolygonCorner {
+        u: format_number(point.x).into(),
+        v: format_number(point.y).into(),
+    }
+}
+
+struct Draft {
+    points: Vec<DVec2>,
+    axis: Axis,
+    start: f64,
+    depth: f64,
+}
+
+fn draft(tool: &PolygonTool, picked: Option<DrawingPlane>) -> Result<Draft, String> {
+    let mut depth = number(&tool.get_depth(), "depth")?;
+    if depth.abs() < MIN_SIZE {
+        return Err(format!("Use a depth of at least {MIN_SIZE} units."));
+    }
+    let (axis, start) = if let Some(plane) = picked {
+        if !tool.get_depth_edited() {
+            depth = depth.abs() * plane.outward;
+        }
+        (plane.axis, plane.position)
+    } else {
+        (axis(tool), number(&tool.get_start(), "start position")?)
+    };
+    if start.abs().max((start + depth).abs()) > MAX_COORDINATE {
+        return Err(format!(
+            "Keep the start and end within ±{MAX_COORDINATE} units."
+        ));
+    }
+    let mut points = Vec::new();
+    for (index, corner) in tool.get_corners().iter().enumerate() {
+        let name = format!("coordinate at corner {}", index + 1);
+        let point = DVec2::new(number(&corner.u, &name)?, number(&corner.v, &name)?);
+        if point.abs().max_element() > MAX_COORDINATE {
+            return Err(format!(
+                "Keep corner {} within ±{MAX_COORDINATE} units.",
+                index + 1
+            ));
+        }
+        points.push(point);
+    }
+    Ok(Draft {
+        points,
+        axis,
+        start,
+        depth,
     })
 }
 
-fn show_corners(tool: &PolygonTool, points: &[DVec2]) {
-    let rows = points
+fn outline(axis: Axis, position: f64, points: &[DVec2]) -> Vec<DVec3> {
+    let [u, v, w] = axis.indices();
+    points
         .iter()
-        .map(|point| PolygonCorner {
-            u: format_number(point.x).into(),
-            v: format_number(point.y).into(),
+        .map(|point| {
+            let mut corner = DVec3::ZERO;
+            corner[u] = point.x;
+            corner[v] = point.y;
+            corner[w] = position;
+            corner
         })
-        .collect::<Vec<_>>();
-    tool.set_corners(ModelRc::new(VecModel::from(rows)));
-}
-
-fn show_outline(tool: &PolygonTool, session: &mut Session, points: &[DVec2]) {
-    let position = number(&tool.get_start()).unwrap_or_default();
-    let [u, v, w] = axis(tool).indices();
-    session.set_polygon_outline(
-        points
-            .iter()
-            .map(|point| {
-                let mut corner = DVec3::ZERO;
-                corner[u] = point.x;
-                corner[v] = point.y;
-                corner[w] = position;
-                corner
-            })
-            .collect(),
-    );
+        .collect()
 }
 
 fn show_material(tool: &PolygonTool, session: &Session) {
@@ -99,14 +122,6 @@ fn show_material(tool: &PolygonTool, session: &Session) {
             .map(|image| preview_image(&image))
             .unwrap_or_default(),
     );
-}
-
-fn source(session: &Session) -> String {
-    format!(
-        "{}:{}",
-        session.document_generation(),
-        session.document().revision()
-    )
 }
 
 fn drop_preview(tool: &PolygonTool, session: &mut Session, state: &State) {
@@ -120,22 +135,36 @@ fn drop_preview(tool: &PolygonTool, session: &mut Session, state: &State) {
 fn changed(tool: &PolygonTool, session: &mut Session, state: &State) {
     tool.set_ready(false);
     tool.set_message("".into());
-    let points = state.points.borrow();
-    show_outline(tool, session, &points);
-    if points.len() < 3 {
-        tool.set_preview_due(false);
+    let ready = match draft(tool, None) {
+        Ok(draft) => {
+            session.set_polygon_outline(outline(draft.axis, draft.start, &draft.points));
+            draft.points.len() >= 3
+        }
+        Err(error) => {
+            session.set_polygon_outline(Vec::new());
+            tool.set_message(error.into());
+            false
+        }
+    };
+    tool.set_preview_due(ready);
+    if !ready {
         drop_preview(tool, session, state);
-    } else {
-        tool.set_preview_due(true);
     }
 }
 
 fn preview(tool: &PolygonTool, session: &mut Session, state: &State) -> Result<(), String> {
-    let points = state.points.borrow();
-    if points.len() < 3 {
+    let draft = draft(tool, None)?;
+    if draft.points.len() < 3 {
         return Ok(());
     }
-    session.create_polygon(Actor::User, spec(tool, &points)?, false, true)?;
+    let spec = PolygonSpec {
+        outline: draft.points,
+        axis: draft.axis,
+        base: draft.start.min(draft.start + draft.depth),
+        depth: draft.depth.abs(),
+        material: tool.get_material().into(),
+    };
+    session.create_polygon(Actor::User, spec, false, true)?;
     let preview = session
         .primitive_preview()
         .ok_or("The polygon has no preview yet.")?;
@@ -147,9 +176,10 @@ fn preview(tool: &PolygonTool, session: &mut Session, state: &State) -> Result<(
 
 impl Controller {
     pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
-        let link = Link::new(app, access);
+        let (link, generation) = Link::for_drawing(app, access);
         let state = Rc::new(State::default());
         let tool = app.global::<PolygonTool>();
+        tool.set_corners(state.corners.clone().into());
         tool.on_edited({
             let (link, state) = (link.clone(), state.clone());
             move || {
@@ -165,19 +195,11 @@ impl Controller {
             move |index, u, v| {
                 link.with(|app, session| {
                     let tool = app.global::<PolygonTool>();
-                    let point = number(&u).and_then(|u| Ok(DVec2::new(u, number(&v)?)));
-                    match point {
-                        Ok(point) => {
-                            if let Some(corner) = state.points.borrow_mut().get_mut(index as usize)
-                            {
-                                *corner = point;
-                            }
-                            changed(&tool, session, &state);
-                        }
-                        Err(error) => {
-                            tool.set_ready(false);
-                            tool.set_message(error.into());
-                        }
+                    if (index as usize) < state.corners.row_count() {
+                        state
+                            .corners
+                            .set_row_data(index as usize, PolygonCorner { u, v });
+                        changed(&tool, session, &state);
                     }
                 });
             }
@@ -186,14 +208,10 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move |index| {
                 link.with(|app, session| {
-                    let mut points = state.points.borrow_mut();
-                    if (index as usize) < points.len() {
-                        points.remove(index as usize);
+                    if (index as usize) < state.corners.row_count() {
+                        state.corners.remove(index as usize);
                     }
-                    let tool = app.global::<PolygonTool>();
-                    show_corners(&tool, &points);
-                    drop(points);
-                    changed(&tool, session, &state);
+                    changed(&app.global::<PolygonTool>(), session, &state);
                 });
             }
         });
@@ -201,10 +219,10 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    state.points.borrow_mut().pop();
-                    let tool = app.global::<PolygonTool>();
-                    show_corners(&tool, &state.points.borrow());
-                    changed(&tool, session, &state);
+                    if let Some(index) = state.corners.row_count().checked_sub(1) {
+                        state.corners.remove(index);
+                        changed(&app.global::<PolygonTool>(), session, &state);
+                    }
                 });
             }
         });
@@ -212,9 +230,9 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    state.points.borrow_mut().clear();
+                    state.corners.clear();
                     let tool = app.global::<PolygonTool>();
-                    show_corners(&tool, &[]);
+                    reset_plane(&tool, session);
                     changed(&tool, session, &state);
                 });
             }
@@ -238,6 +256,7 @@ impl Controller {
                     let result = state
                         .token
                         .get()
+                        .filter(|_| app.global::<PolygonTool>().get_ready())
                         .ok_or_else(|| "The polygon has no preview yet.".to_owned())
                         .and_then(|token| session.commit_primitive_preview(Actor::User, token));
                     match result {
@@ -269,6 +288,7 @@ impl Controller {
         });
         Self {
             app: app.as_weak(),
+            generation,
             state,
         }
     }
@@ -278,24 +298,23 @@ impl Controller {
             return;
         };
         let tool = app.global::<PolygonTool>();
-        *self.state.source.borrow_mut() = source(session);
+        self.generation.set(session.document_generation());
+        self.state.revision.set(session.document().revision());
         self.state.token.set(None);
+        tool.set_preview_due(false);
         tool.set_message("".into());
         tool.set_summary("".into());
         if !self.adopt(&tool, session) {
-            self.state.points.borrow_mut().clear();
-            tool.set_start(format_number(session.spatial().elevation).into());
-            tool.set_depth(format_number(session.spatial().depth).into());
+            self.state.corners.clear();
+            session.set_polygon_outline(Vec::new());
+            reset_plane(&tool, session);
             tool.set_material(material.into());
             tool.set_ready(false);
         }
-        let points = self.state.points.borrow();
-        show_corners(&tool, &points);
-        show_outline(&tool, session, &points);
         show_material(&tool, session);
     }
 
-    fn adopt(&self, tool: &PolygonTool, session: &Session) -> bool {
+    fn adopt(&self, tool: &PolygonTool, session: &mut Session) -> bool {
         let Some(preview) = session
             .primitive_preview()
             .filter(|preview| preview.spec.shape == Shape::Polygon)
@@ -303,8 +322,13 @@ impl Controller {
             return false;
         };
         let normal = preview.spec.axis.indices()[2];
+        tool.set_plane_edited(true);
+        tool.set_depth_edited(true);
         self.state.token.set(Some(preview.token));
-        *self.state.points.borrow_mut() = preview.spec.outline.clone();
+        let points = &preview.spec.outline;
+        self.state
+            .corners
+            .set_vec(points.iter().copied().map(row).collect::<Vec<_>>());
         tool.set_axis(axis_index(preview.spec.axis));
         tool.set_start(format_number(preview.spec.mins[normal]).into());
         tool.set_depth(format_number(preview.spec.maxs[normal] - preview.spec.mins[normal]).into());
@@ -313,6 +337,11 @@ impl Controller {
         tool.set_message("".into());
         tool.set_ready(true);
         tool.set_preview_due(false);
+        session.set_polygon_outline(outline(
+            preview.spec.axis,
+            preview.spec.mins[normal],
+            points,
+        ));
         true
     }
 
@@ -320,20 +349,20 @@ impl Controller {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        if self.generation.get() != session.document_generation() {
+            self.open(session, drawing_material(&app.get_material()));
+            return;
+        }
         let tool = app.global::<PolygonTool>();
         let current = session.primitive_preview().map(|preview| preview.token);
         if current.is_some() && current != self.state.token.get() && self.adopt(&tool, session) {
-            let points = self.state.points.borrow();
-            show_corners(&tool, &points);
-            show_outline(&tool, session, &points);
             show_material(&tool, session);
         } else if current != self.state.token.get() {
             self.state.token.set(None);
             tool.set_ready(false);
         }
-        let source = source(session);
-        if *self.state.source.borrow() != source {
-            *self.state.source.borrow_mut() = source;
+        let revision = session.document().revision();
+        if self.state.revision.replace(revision) != revision {
             let is_shown = current.is_some() && current == self.state.token.get();
             if !is_shown || session.primitive_preview_is_outdated() {
                 changed(&tool, session, &self.state);
@@ -353,35 +382,39 @@ impl Controller {
         camera: Camera,
         pointer: Pointer,
     ) -> Result<(), String> {
+        check_same_map(session, self.generation.get())?;
         let app = self.app.upgrade().ok_or("The editor window is closed.")?;
         let tool = app.global::<PolygonTool>();
-        if self.state.points.borrow().len() >= MAX_CORNERS {
+        if self.state.corners.row_count() >= MAX_CORNERS {
             return Err(format!("A polygon can have at most {MAX_CORNERS} corners."));
         }
-        if self.state.points.borrow().is_empty() {
-            let plane = session.polygon_drawing_plane(camera, pointer)?;
-            let depth = number(&tool.get_depth()).unwrap_or(session.spatial().depth);
-            tool.set_axis(axis_index(plane.axis));
-            tool.set_start(format_number(plane.position).into());
-            tool.set_depth(format_number(depth.abs() * plane.outward).into());
-        }
-        let corner =
-            session.polygon_corner_at(camera, pointer, axis(&tool), number(&tool.get_start())?)?;
-        if self.state.points.borrow().contains(&corner) {
+        let picked = if self.state.corners.row_count() == 0 && !tool.get_plane_edited() {
+            Some(session.polygon_drawing_plane(camera, pointer)?)
+        } else {
+            None
+        };
+        let draft = draft(&tool, picked)?;
+        let corner = session.polygon_corner_at(camera, pointer, draft.axis, draft.start)?;
+        if draft.points.contains(&corner) {
             return Err("There is already a corner here.".into());
         }
-        self.state.points.borrow_mut().push(corner);
-        show_corners(&tool, &self.state.points.borrow());
+        if picked.is_some() {
+            tool.set_axis(axis_index(draft.axis));
+            tool.set_start(format_number(draft.start).into());
+            tool.set_depth(format_number(draft.depth).into());
+        }
+        self.state.corners.push(row(corner));
         changed(&tool, session, &self.state);
         Ok(())
     }
 
-    pub fn choose_material(&self, session: &mut Session, material: &str) {
-        if let Some(app) = self.app.upgrade() {
-            let tool = app.global::<PolygonTool>();
-            tool.set_material(material.into());
-            show_material(&tool, session);
-            changed(&tool, session, &self.state);
-        }
+    pub fn choose_material(&self, session: &mut Session, material: &str) -> Result<(), String> {
+        check_same_map(session, self.generation.get())?;
+        let app = self.app.upgrade().ok_or("The editor window is closed.")?;
+        let tool = app.global::<PolygonTool>();
+        tool.set_material(material.into());
+        show_material(&tool, session);
+        changed(&tool, session, &self.state);
+        Ok(())
     }
 }

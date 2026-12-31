@@ -1,15 +1,14 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use map_core::surface::FaceId;
+use map_core::{hollow::Spec, surface::FaceId};
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::docked_tool::{Link, has_same_selection, selection_stamp};
+use crate::count::count;
+use crate::docked_tool::{Link, face_label, has_same_selection, number, selection_stamp};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, HollowTool, OpeningRow};
-
-const SLOPED: &str = "Sloped face";
 
 fn key(face: FaceId) -> String {
     format!("{}:{}", face.solid, face.side)
@@ -29,45 +28,12 @@ fn openings(tool: &HollowTool) -> Result<BTreeSet<FaceId>, String> {
         .collect()
 }
 
-fn preview_openings(preview: &serde_json::Value) -> BTreeSet<FaceId> {
-    preview["open_faces"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|face| FaceId {
-            solid: face["solid"].as_u64().unwrap() as u32,
-            side: face["side"].as_u64().unwrap() as u32,
-        })
-        .collect()
-}
-
-fn direction(normal: glam::DVec3) -> &'static str {
-    if normal.z > 0.999 {
-        "Top (+Z)"
-    } else if normal.z < -0.999 {
-        "Bottom (−Z)"
-    } else if normal.x > 0.999 {
-        "Right (+X)"
-    } else if normal.x < -0.999 {
-        "Left (−X)"
-    } else if normal.y > 0.999 {
-        "Back (+Y)"
-    } else if normal.y < -0.999 {
-        "Front (−Y)"
-    } else {
-        SLOPED
-    }
-}
-
-fn face_label(face: &editor_core::session::hollowing::OpeningFace, multiple: bool) -> String {
-    let direction = direction(face.normal);
-    if multiple {
-        format!("Brush {} · {direction}", face.id.solid)
-    } else if direction == SLOPED {
-        format!("{direction} {}", face.id.side)
-    } else {
-        direction.into()
-    }
+fn spec(tool: &HollowTool) -> Result<Spec, String> {
+    Ok(Spec {
+        thickness: number(&tool.get_thickness(), "wall thickness")?,
+        outward: tool.get_direction() == 1,
+        open_faces: openings(tool)?,
+    })
 }
 
 pub fn open(tool: &HollowTool, session: &mut Session) {
@@ -84,21 +50,27 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
         }
         tool.set_message("".into());
     }
-    let report = session.hollow_state();
     tool.set_stamp(session.hollow_stamp().into());
-    let preview = &report["preview"];
-    let token = preview["token"].as_str().unwrap_or_default();
-    let mut chosen = if has_same_selection(&tool.get_source(), &source) {
-        openings(tool).unwrap_or_default()
+    let preview = session.hollow_preview();
+    let chosen = if let Some(new) = preview.filter(|p| Some(p.token) != token(tool).ok()) {
+        tool.set_preview_due(false);
+        tool.set_message("".into());
+        tool.set_thickness(new.spec.thickness.to_string().into());
+        tool.set_direction(i32::from(new.spec.outward));
+        new.spec.open_faces.clone()
+    } else if has_same_selection(&tool.get_source(), &source) {
+        match openings(tool) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                tool.set_ready(false);
+                tool.set_preview_due(false);
+                tool.set_message(error.into());
+                return;
+            }
+        }
     } else {
         BTreeSet::new()
     };
-    if !token.is_empty() && tool.get_token() != token {
-        tool.set_message("".into());
-        tool.set_thickness(preview["thickness"].as_f64().unwrap().to_string().into());
-        tool.set_direction(i32::from(preview["outward"].as_bool().unwrap()));
-        chosen = preview_openings(preview);
-    }
     let faces = if session.can_clip_selection() {
         session.hollow_faces().unwrap_or_else(|error| {
             tool.set_message(error.into());
@@ -107,56 +79,46 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     } else {
         Vec::new()
     };
-    let multiple = faces
-        .iter()
-        .map(|face| face.id.solid)
-        .collect::<BTreeSet<_>>()
-        .len()
-        > 1;
-    let rows = faces
-        .iter()
-        .map(|face| OpeningRow {
-            key: key(face.id).into(),
-            label: face_label(face, multiple).into(),
-            open: chosen.contains(&face.id),
-        })
-        .collect::<Vec<_>>();
-    if !unchanged && preview.is_null() && !rows.is_empty() {
+    let mut rows = Vec::with_capacity(faces.len());
+    for brush in faces.chunk_by(|a, b| a.id.solid == b.id.solid) {
+        for (index, face) in brush.iter().enumerate() {
+            rows.push(OpeningRow {
+                key: key(face.id).into(),
+                heading: if index == 0 && brush.len() < faces.len() {
+                    format!("Brush {}", face.id.solid).into()
+                } else {
+                    Default::default()
+                },
+                label: face_label(None, face.id.side, Some(face.normal)).into(),
+                open: chosen.contains(&face.id),
+            });
+        }
+    }
+    if !unchanged && preview.is_none() && !rows.is_empty() {
         tool.set_preview_due(true);
     }
     tool.set_source(source.into());
     tool.set_faces(Rc::new(VecModel::from(rows)).into());
-    tool.set_token(token.into());
-    tool.set_ready(
-        !preview.is_null()
-            && tool.get_thickness().trim().parse::<f64>().ok() == preview["thickness"].as_f64()
-            && (tool.get_direction() == 1) == preview["outward"].as_bool().unwrap_or(false)
-            && openings(tool).is_ok_and(|faces| faces == preview_openings(preview)),
-    );
-    tool.set_cavities(
-        preview["result"]["cavities"]
-            .as_array()
-            .map_or(0, |cavities| cavities.len()) as i32,
-    );
+    let Some(preview) = preview else {
+        tool.set_token("".into());
+        tool.set_ready(false);
+        tool.set_cavities(0);
+        tool.set_summary("".into());
+        return;
+    };
+    tool.set_token(preview.token.to_string().into());
+    tool.set_ready(spec(tool).is_ok_and(|request| request == preview.spec));
+    let result = &preview.result;
+    tool.set_cavities(result.cavities.len() as i32);
     tool.set_cavity(tool.get_cavity().clamp(1, tool.get_cavities().max(1)));
-    tool.set_summary(if preview.is_null() {
-        "".into()
-    } else {
+    tool.set_summary(
         format!(
             "{} → {}",
-            crate::count::count(
-                preview["result"]["sources"].as_u64().unwrap_or_default() as usize,
-                "brush",
-                "brushes"
-            ),
-            crate::count::count(
-                preview["result"]["brushes"].as_array().unwrap().len(),
-                "wall",
-                "walls"
-            )
+            count(result.sources, "brush", "brushes"),
+            count(result.brushes.len(), "wall", "walls")
         )
-        .into()
-    });
+        .into(),
+    );
 }
 
 pub fn refresh_changed(tool: &HollowTool, session: &mut Session) {
@@ -203,34 +165,11 @@ fn choose_opening(tool: &HollowTool, key: &str) {
     edited(tool);
 }
 
-fn remember_draft(tool: &HollowTool, session: &Session) {
-    tool.set_token(
-        session.hollow_state()["preview"]["token"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    );
-}
-
 fn preview(tool: &HollowTool, session: &mut Session) -> Result<(), String> {
     let ids = session.selected_ids();
-    let thickness = tool
-        .get_thickness()
-        .trim()
-        .parse::<f64>()
-        .map_err(|_| "Enter the wall thickness as a number.".to_string())?;
-    let open_faces = openings(tool)?;
     let stamp = session.hollow_stamp();
-    session.preview_hollow(
-        &ids,
-        map_core::hollow::Spec {
-            thickness,
-            outward: tool.get_direction() == 1,
-            open_faces,
-        },
-        &stamp,
-    )?;
-    remember_draft(tool, session);
+    let token = session.preview_hollow(&ids, spec(tool)?, &stamp)?;
+    tool.set_token(token.to_string().into());
     Ok(())
 }
 
@@ -281,6 +220,9 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = &app.global::<HollowTool>();
+                if !tool.get_ready() {
+                    return;
+                }
                 let result = token(tool).and_then(|token| {
                     session.look_inside_hollow(token, tool.get_cavity().saturating_sub(1) as usize)
                 });

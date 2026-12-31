@@ -11,7 +11,9 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use source_formats::vmf::{Entity, format_number};
 
 use crate::count::count;
-use crate::docked_tool::{HiddenTint, Link, SelectionStart, WAITS_TO_START, check_same_map};
+use crate::docked_tool::{
+    HiddenTint, Link, SelectionStart, WAITS_TO_START, check_same_map, number,
+};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, OverlaySpot, Pointer, SelectMode, Session, overlay::Request};
 use crate::{AppWindow, OverlayCorner, OverlayMode, OverlayRow, OverlayTool, ui::preview_image};
@@ -54,15 +56,6 @@ struct State {
 pub struct Controller {
     app: slint::Weak<AppWindow>,
     state: Rc<State>,
-}
-
-fn number(value: &str, name: &str) -> Result<f64, String> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("Enter the {name} as a number."))
 }
 
 fn show_material(tool: &OverlayTool, session: &Session, state: &State) {

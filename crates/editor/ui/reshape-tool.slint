@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Slider } from "widgets.slint";
-import { FieldRow, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, ToolPanel, DuePreview, VectorRow } from "kit.slint";
+import { AdaptiveFieldRow, FieldRow, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, ToolPanel, DuePreview, VectorRow } from "kit.slint";
 
 export struct ComponentRow {
     key: string,
@@ -212,8 +212,8 @@ export component ReshapePanel inherits ToolPanel {
         label: "Action"; inset: false;
         ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Move", "Merge corners", "Split and raise", "Scale", "Rotate", "Roof ridge", "Cut a face"]; current-index <=> ReshapeTool.operation; accessible-label: "Action"; selected => { ReshapeTool.choose-operation(); } }
     }
-    FieldRow {
-        label: "Pick"; inset: false;
+    AdaptiveFieldRow {
+        label: "Pick";
         Segmented { label: "Pick"; options: ["Edges", "Corners", "Faces"]; current: ReshapeTool.kind; enabled: !ReshapeTool.topology-preview; activated(index) => { ReshapeTool.kind = index; ReshapeTool.change-kind(); } }
     }
     if ReshapeTool.source-total > 1: FieldRow {

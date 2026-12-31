@@ -188,6 +188,12 @@ export component SectionHeader inherits Rectangle {
     }
 }
 
+component FieldLabel inherits Text {
+    color: Theme.text-muted;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
 export component FieldRow inherits HorizontalLayout {
     in property <string> label;
     in property <length> label-width: 84px;
@@ -196,13 +202,7 @@ export component FieldRow inherits HorizontalLayout {
     padding-right: root.inset ? Theme.space-lg : 0px;
     spacing: Theme.space;
     min-height: Theme.control-height;
-    Text {
-        width: root.label-width;
-        text: root.label;
-        color: Theme.text-muted;
-        vertical-alignment: center;
-        overflow: elide;
-    }
+    FieldLabel { width: root.label-width; text: root.label; }
     @children
 }
 
@@ -450,14 +450,14 @@ component AxisField inherits HorizontalLayout {
     in property <bool> enabled: true;
     in-out property <string> value;
     callback edited();
-    spacing: Theme.space-sm;
+    spacing: Theme.space-xs;
     horizontal-stretch: 1;
     Text { text: root.axis; color: root.tint; vertical-alignment: center; }
     LineEdit {
         text <=> root.value;
         enabled: root.enabled;
         input-type: root.input-type;
-        min-width: 56px;
+        min-width: 40px;
         preferred-width: 80px;
         horizontal-stretch: 1;
         accessible-label: root.label == "" ? root.axis : root.label + " " + root.axis;
@@ -474,14 +474,36 @@ export component VectorField inherits HorizontalLayout {
     in-out property <string> y-text;
     in-out property <string> z-text;
     callback edited();
-    spacing: Theme.space-lg;
+    spacing: Theme.space-sm;
     horizontal-stretch: 1;
     AxisField { axis: root.angles ? "Pitch" : "X"; tint: root.angles ? Theme.text-muted : Theme.axis-x; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.x-text; edited => { root.edited(); } }
     AxisField { axis: root.angles ? "Yaw" : "Y"; tint: root.angles ? Theme.text-muted : Theme.axis-y; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.y-text; edited => { root.edited(); } }
     AxisField { axis: root.angles ? "Roll" : "Z"; tint: root.angles ? Theme.text-muted : Theme.axis-z; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.z-text; edited => { root.edited(); } }
 }
 
-export component VectorRow inherits FieldRow {
+export component AdaptiveFieldRow inherits Rectangle {
+    in property <string> label;
+    in property <length> label-width: 84px;
+    private property <bool> stacked: self.width < self.label-width + Theme.space + fields.min-width;
+    horizontal-stretch: 1;
+    height: fields.y + fields.height;
+    caption := FieldLabel {
+        x: 0px; y: 0px;
+        text: root.label;
+        width: root.stacked ? root.width : root.label-width;
+        height: root.stacked ? self.preferred-height : fields.height;
+    }
+    fields := HorizontalLayout {
+        x: root.stacked ? 0px : root.label-width + Theme.space;
+        y: root.stacked ? caption.height + Theme.space-xs : 0px;
+        width: root.width - self.x;
+        height: max(Theme.control-height, self.preferred-height);
+        spacing: Theme.space;
+        @children
+    }
+}
+
+export component VectorRow inherits AdaptiveFieldRow {
     in property <bool> enabled: true;
     in property <bool> angles;
     in property <InputType> input-type: decimal;
@@ -489,8 +511,11 @@ export component VectorRow inherits FieldRow {
     in-out property <string> y-text;
     in-out property <string> z-text;
     callback edited();
-    inset: false;
-    VectorField { label: root.label; enabled: root.enabled; angles: root.angles; input-type: root.input-type; x-text <=> root.x-text; y-text <=> root.y-text; z-text <=> root.z-text; edited => { root.edited(); } }
+    VectorField {
+        label: root.label; enabled: root.enabled; angles: root.angles; input-type: root.input-type;
+        x-text <=> root.x-text; y-text <=> root.y-text; z-text <=> root.z-text;
+        edited => { root.edited(); }
+    }
 }
 
 export component ListFrame inherits Rectangle {

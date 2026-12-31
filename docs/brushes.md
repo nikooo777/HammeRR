@@ -8,7 +8,7 @@ Create solids and change their position, orientation or shape.
 
 1. Choose **Top**, **Front** or **Side**.
 2. Click **Draw brush**.
-3. Set **Start** and **Depth**.
+3. Set **Start** and **Depth** for the displayed axis. Press <kbd>Enter</kbd> after each value.
 4. Drag the footprint.
 5. Release to create the brush.
 

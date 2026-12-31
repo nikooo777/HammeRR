@@ -43,9 +43,9 @@ Links between the copied objects follow their new unique names. **New names** li
 Copied entities that share a name also share the new one, so a pasted group works on its own.
 If a copied link also reaches objects outside the copy with the same name, also in instances, the pasted link reaches only the pasted objects. The status bar says so when you copy and paste, and Paste special says so above its buttons.
 To add a copy to the original group, use **Duplicate** (<kbd>Ctrl</kbd>+<kbd>D</kbd>), which keeps the name. Path nodes and trains get a new name there too. **Duplicate** is refused if a link that uses only one entity, such as a parent, would lead to the copy instead of the original, and if a light or prop needs the original to be the only one with its name. Copy and paste it instead.
-Links to other objects stay as they are. Paste special lists them. Clear
-**Keep links to objects outside the copy** to make sure that a copy has none; the
-paste then stops at the first one.
+**Paste special** lists links to other objects. Clear **Allow links outside the copy**
+to stop the paste if it contains any of these links.
+Use **Restore cut object names** to keep the original names after a cut.
 When you cut and paste in the same map, the objects get their old names and their old order back, so links by name work again. Pasted brush faces get new IDs, so an overlay that you did not cut loses the faces of a cut brush. **Cut** is refused, and nothing is removed, if the objects could not be pasted back. If the file of an instance changes before you paste, its new entities may not take over or join a link that the paste restores, and neither may one that moved to the file of another cut instance; undo the cut or paste with new names then.
 An intervening edit, Undo or definition reload invalidates that receipt.
 

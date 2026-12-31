@@ -238,6 +238,7 @@ impl Session {
     }
 
     pub(super) fn retire_document_drafts(&mut self) {
+        self.set_marked_points(Vec::new());
         self.typed_value = None;
         self.retire_terrain_stroke();
         self.retire_terrain_move_handles();

@@ -16,10 +16,10 @@ pub struct OpeningFace {
 pub struct Preview {
     pub document: Document,
     pub result: hollow::Result,
+    pub spec: Spec,
+    pub token: u64,
     cubemap_bindings: ridge_bindings::Plan,
-    token: u64,
     ids: Vec<ObjectId>,
-    spec: Spec,
     generation: u64,
     revision: u64,
 }
@@ -93,6 +93,10 @@ impl Session {
         )
     }
 
+    pub fn hollow_preview(&self) -> Option<&Preview> {
+        self.geometry.hollowing.preview.as_ref()
+    }
+
     pub fn clear_hollow_preview(&mut self) {
         if self.geometry.hollowing.preview.take().is_some() {
             self.geometry.hollowing.serial += 1;
@@ -106,7 +110,7 @@ impl Session {
         ids: &[ObjectId],
         spec: Spec,
         stamp: &str,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         if stamp != self.hollow_stamp() {
             return Err("Map, selection or preview changed; inspect the hollow state again".into());
         }
@@ -139,15 +143,12 @@ impl Session {
         });
         self.scene_serial += 1;
         self.view_serial += 1;
-        Ok(())
+        Ok(self.geometry.hollowing.serial)
     }
 
     fn checked_hollow(&self, token: u64) -> Result<&Preview, String> {
         let preview = self
-            .geometry
-            .hollowing
-            .preview
-            .as_ref()
+            .hollow_preview()
             .filter(|preview| preview.token == token)
             .ok_or("Hollow preview was closed or replaced")?;
         if preview.generation != self.document_generation

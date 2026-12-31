@@ -4,7 +4,7 @@ use glam::DVec3;
 use map_core::subobject::{Component, ComponentTransform, WeldTarget};
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::docked_tool::WAITS_TO_START;
+use crate::docked_tool::{WAITS_TO_START, face_label};
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::component_picking::Kind;
 use crate::session::{Actor, COMPONENT_DRAG, COMPONENT_PICKING, SelectMode, Session};
@@ -749,35 +749,12 @@ pub fn refresh(window: &ReshapeTool, session: &Session) {
                 let normal = points[1..]
                     .windows(2)
                     .find_map(|pair| map_core::Plane::from_points([points[0], pair[0], pair[1]]))
-                    .map_or(DVec3::ZERO, |plane| plane.normal);
-                let direction = if normal.z > 0.999 {
-                    "Top (+Z)"
-                } else if normal.z < -0.999 {
-                    "Bottom (−Z)"
-                } else if normal.x > 0.999 {
-                    "Right (+X)"
-                } else if normal.x < -0.999 {
-                    "Left (−X)"
-                } else if normal.y > 0.999 {
-                    "Back (+Y)"
-                } else if normal.y < -0.999 {
-                    "Front (−Y)"
-                } else {
-                    "Sloped face"
-                };
+                    .map(|plane| plane.normal);
                 let center = points.iter().sum::<DVec3>() / points.len() as f64;
                 rows.push(ComponentRow {
                     key: key(&component).into(),
-                    label: format!(
-                        "{}{direction} · face {}",
-                        if shapes.len() == 1 {
-                            String::new()
-                        } else {
-                            format!("Brush {} · ", shape.solid)
-                        },
-                        face.side
-                    )
-                    .into(),
+                    label: face_label((shapes.len() > 1).then_some(shape.solid), face.side, normal)
+                        .into(),
                     detail: format!("{} corners · center {}", points.len(), position(center))
                         .into(),
                     selected: session.displayed_component_selection().contains(&component),

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { FieldRow, Icon, MaterialBlock, MutedText, SectionHeader, Segmented, ToolPanel, ToolTile, VectorRow } from "kit.slint";
+import { AdaptiveFieldRow, FieldRow, Icon, MaterialBlock, MutedText, SectionHeader, Segmented, ToolPanel, ToolTile, VectorRow } from "kit.slint";
 import { Button, LineEdit, SpinBox } from "widgets.slint";
 
 export global ShapeTool {
@@ -48,19 +48,34 @@ export component ShapePanel inherits ToolPanel {
         ShapeTool.shape = shape;
         ShapeTool.edited();
     }
-    HorizontalLayout {
-        spacing: Theme.space-sm;
-        ToolTile { text: "Ramp"; icon: Icon.ramp; active: ShapeTool.shape == 0; clicked => { root.choose(0); } }
-        ToolTile { text: "Cylinder"; icon: Icon.cylinder; active: ShapeTool.shape == 1; clicked => { root.choose(1); } }
-        ToolTile { text: "Cone"; icon: Icon.cone; active: ShapeTool.shape == 2; clicked => { root.choose(2); } }
-        ToolTile { text: "Sphere"; icon: Icon.sphere; active: ShapeTool.shape == 3; clicked => { root.choose(3); } }
-        ToolTile { text: "Arch"; icon: Icon.arch; active: ShapeTool.shape == 4; clicked => { root.choose(4); } }
+    tiles := Rectangle {
+        property <bool> stack: self.width < 268px;
+        horizontal-stretch: 1;
+        height: last.y + last.height;
+        first := HorizontalLayout {
+            x: 0px; y: 0px;
+            width: tiles.stack ? tiles.width : (tiles.width + Theme.space-sm) * 3 / 5 - Theme.space-sm;
+            height: self.preferred-height;
+            spacing: Theme.space-sm;
+            ToolTile { text: "Ramp"; icon: Icon.ramp; active: ShapeTool.shape == 0; clicked => { root.choose(0); } }
+            ToolTile { text: "Cylinder"; icon: Icon.cylinder; active: ShapeTool.shape == 1; clicked => { root.choose(1); } }
+            ToolTile { text: "Cone"; icon: Icon.cone; active: ShapeTool.shape == 2; clicked => { root.choose(2); } }
+        }
+        last := HorizontalLayout {
+            x: tiles.stack ? 0px : first.width + Theme.space-sm;
+            y: tiles.stack ? first.height + Theme.space-sm : 0px;
+            width: tiles.width - self.x;
+            height: self.preferred-height;
+            spacing: Theme.space-sm;
+            ToolTile { text: "Sphere"; icon: Icon.sphere; active: ShapeTool.shape == 3; clicked => { root.choose(3); } }
+            ToolTile { text: "Arch"; icon: Icon.arch; active: ShapeTool.shape == 4; clicked => { root.choose(4); } }
+        }
     }
     VectorRow { label: "Size"; label-width: 56px; x-text <=> ShapeTool.size-x; y-text <=> ShapeTool.size-y; z-text <=> ShapeTool.size-z; edited => { ShapeTool.edited(); } }
     VectorRow { label: "Stands at"; label-width: 56px; x-text <=> ShapeTool.base-x; y-text <=> ShapeTool.base-y; z-text <=> ShapeTool.base-z; edited => { ShapeTool.edited(); } }
     HorizontalLayout {
         spacing: Theme.space;
-        Button { text: "Move to the view center"; clicked => { ShapeTool.use-view(); } }
+        Button { text: "Move to center"; clicked => { ShapeTool.use-view(); } }
         Button { text: "Show in view"; enabled: ShapeTool.ready; clicked => { ShapeTool.focus-preview(); } }
         Rectangle { horizontal-stretch: 1; }
     }
@@ -89,8 +104,8 @@ export component ShapePanel inherits ToolPanel {
         LineEdit { horizontal-stretch: 1; text <=> ShapeTool.inset; input-type: decimal; accessible-label: "Wall thickness"; edited => { ShapeTool.edited(); } }
         Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
     }
-    if ShapeTool.shape == 4: FieldRow {
-        label: "Covers"; inset: false;
+    if ShapeTool.shape == 4: AdaptiveFieldRow {
+        label: "Covers";
         LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> ShapeTool.sweep-angle; input-type: decimal; accessible-label: "Degrees covered"; edited => { ShapeTool.edited(); } }
         Text { text: "° from"; color: Theme.text-muted; vertical-alignment: center; }
         LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> ShapeTool.start-angle; input-type: decimal; accessible-label: "Start angle"; edited => { ShapeTool.edited(); } }

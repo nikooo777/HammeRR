@@ -13,9 +13,9 @@ applies the tool and <kbd>Escape</kbd> cancels it.
 ## Hollow
 
 1. Select the brushes and open **Hollow brushes…**. The preview appears at once.
-2. Set the **Thickness**, and choose walls **Inside the brush** or **Outside the brush**.
-3. Under **Leave open**, check the sides that should have no wall.
-4. Click **Move the camera inside** to look at the room.
+2. Set **Thickness**. Under **Walls**, select **Inside** or **Outside**.
+3. Under **Leave open**, check the faces to omit. Each selected brush has its own list.
+4. If you have several rooms, select a **Room**. Click **Move the camera inside**.
 5. Click **Create walls**.
 
 ![A hollow brick room with its roof and front left open](images/hollow-room.png)
@@ -24,6 +24,18 @@ Walls inside keep the outer size. Walls outside keep the size of the room.
 Each brush needs at least one wall. Open shells need other geometry to seal a playable map.
 Check overlay and manual cubemap bindings before you remove a wall.
 If a binding has no valid receiver, change the binding or keep the wall.
+
+### Connect a room and a corridor
+
+1. In **Top**, use [Draw polygon](polygon-brushes.md) for the room. Leave
+   a straight edge on the right for the full width of the corridor.
+2. Use [Draw brush](brushes.md#drawing-brushes) for the corridor. Start at
+   that edge. Match both endpoints, the start height and the depth.
+3. Select both brushes. Open **Hollow brushes…** and select **Inside**.
+4. Under **Leave open**, check **Right (+X)** on the room and **Left (−X)**
+   on the corridor. Check both rooms, then click **Create walls**.
+5. [Sample and wrap](textures.md#sample-and-wrap) a wall texture around the corners.
+   One **Undo** removes the wrap and keeps the walls.
 
 ## Carve
 

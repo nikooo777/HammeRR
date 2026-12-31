@@ -854,7 +854,12 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
                 controller.refresh(session);
             }
         }
-        DockedTool::Entity | DockedTool::Measure | DockedTool::None => {}
+        DockedTool::Measure => {
+            if let Some(controller) = &ui.measure_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Entity | DockedTool::None => {}
     }
 }
 

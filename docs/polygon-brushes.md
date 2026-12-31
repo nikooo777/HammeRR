@@ -5,8 +5,8 @@
 Extrude a custom outline into ordinary editable brushes.
 
 1. Click **Draw polygon** in the tool rail.
-2. Click in a view to place the first corner. In 3D, click a surface to draw on it.
-   Top, Front and Side views draw at the height of the grid.
+2. Click a surface in 3D or the grid in **Top**, **Front** or **Side**.
+   To use a fixed plane, set **Direction** and **Starts at** before the first click.
 3. Click the other corners around the outline. The brushes appear after the third corner.
 4. Set the **Depth** and the **Material**.
 5. Click **Create brushes** or press <kbd>Enter</kbd>.
@@ -17,10 +17,11 @@ The outline closes by itself. Do not click the first corner again. Corners snap
 to the grid while snapping is on.
 
 - <kbd>Backspace</kbd> or **Undo corner** removes the last corner.
-- Type exact coordinates in the **Corners** list, or remove a corner there.
-- A negative **Depth** builds towards the other side. **Direction** and
-  **Starts at** move the drawing plane.
-- **Start again** clears the outline. **Cancel** or <kbd>Escape</kbd> closes the tool.
+- Edit a coordinate under **Corners**. Complete both fields to see the preview.
+- A surface pick uses the closest axis and builds outwards. Set **Depth**
+  yourself to choose the sign. Negative values build along the negative axis.
+- **Start again** clears the outline and resets the plane and depth.
+  **Cancel** or <kbd>Escape</kbd> closes the tool.
 
 ## Limits
 

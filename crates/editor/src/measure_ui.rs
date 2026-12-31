@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use glam::DVec3;
 use slint::ComponentHandle;
 
-use crate::docked_tool::{Link, pick_point, point_label};
+use crate::docked_tool::{Link, check_same_map, pick_point, point_label};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session, measurements::Request};
 use crate::{AppWindow, MeasureTool};
@@ -14,6 +14,7 @@ type Ends = [Cell<Option<DVec3>>; 2];
 
 pub struct Controller {
     app: slint::Weak<AppWindow>,
+    generation: Rc<Cell<u64>>,
     ends: Rc<Ends>,
 }
 
@@ -75,7 +76,7 @@ fn keep(session: &mut Session, start: DVec3, end: DVec3) -> Result<String, Strin
 
 impl Controller {
     pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
-        let link = Link::new(app, access);
+        let (link, generation) = Link::for_drawing(app, access);
         let ends = Rc::new(Ends::default());
         let tool = app.global::<MeasureTool>();
         tool.on_keep({
@@ -102,11 +103,19 @@ impl Controller {
         });
         Self {
             app: app.as_weak(),
+            generation,
             ends,
         }
     }
 
+    pub fn refresh(&self, session: &mut Session) {
+        if self.generation.get() != session.document_generation() {
+            self.open(session);
+        }
+    }
+
     pub fn open(&self, session: &mut Session) {
+        self.generation.set(session.document_generation());
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -126,6 +135,7 @@ impl Controller {
         camera: render::Camera,
         pointer: Pointer,
     ) -> Result<(), String> {
+        check_same_map(session, self.generation.get())?;
         let Some(app) = self.app.upgrade() else {
             return Ok(());
         };

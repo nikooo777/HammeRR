@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use glam::DVec3;
 use map_core::primitive::Axis;
@@ -22,6 +22,15 @@ pub fn drawing_material(selected: &str) -> &str {
     } else {
         selected
     }
+}
+
+pub fn number(value: &str, name: &str) -> Result<f64, String> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| format!("Enter the {name} as a number."))
 }
 
 pub fn check_same_map(session: &Session, generation: u64) -> Result<(), String> {
@@ -59,6 +68,7 @@ pub struct RestingPoint {
 pub struct Link {
     app: slint::Weak<AppWindow>,
     document: DocumentContinuation,
+    drawing_map: Option<Rc<Cell<u64>>>,
 }
 
 impl Link {
@@ -66,16 +76,28 @@ impl Link {
         Self {
             app: app.as_weak(),
             document: access.downgrade(),
+            drawing_map: None,
         }
+    }
+
+    pub fn for_drawing(app: &AppWindow, access: &DocumentAccess) -> (Self, Rc<Cell<u64>>) {
+        let generation = Rc::new(Cell::new(0));
+        let mut link = Self::new(app, access);
+        link.drawing_map = Some(generation.clone());
+        (link, generation)
     }
 
     pub fn with<R>(&self, body: impl FnOnce(&AppWindow, &mut Session) -> R) -> Option<R> {
         let app = self.app.upgrade()?;
-        match self
-            .document
-            .upgrade()
-            .and_then(|access| access.with_session(|session| Ok(body(&app, session))))
-        {
+        let result = self.document.upgrade().and_then(|access| {
+            access.with_session(|session| {
+                if let Some(generation) = &self.drawing_map {
+                    check_same_map(session, generation.get())?;
+                }
+                Ok(body(&app, session))
+            })
+        });
+        match result {
             Ok(result) => Some(result),
             Err(error) => {
                 app.set_message(error.into());
@@ -202,4 +224,27 @@ pub fn point_label(point: DVec3) -> String {
         .to_array()
         .map(|value| format!("{}", (value * 10.0).round() / 10.0 + 0.0))
         .join("  ")
+}
+
+pub fn face_label(brush: Option<u32>, side: u32, normal: Option<DVec3>) -> String {
+    let prefix = brush.map_or_else(String::new, |id| format!("Brush {id} · "));
+    let direction = match normal {
+        Some(n) if n.z > 0.999 => "Top (+Z)",
+        Some(n) if n.z < -0.999 => "Bottom (−Z)",
+        Some(n) if n.x > 0.999 => "Right (+X)",
+        Some(n) if n.x < -0.999 => "Left (−X)",
+        Some(n) if n.y > 0.999 => "Back (+Y)",
+        Some(n) if n.y < -0.999 => "Front (−Y)",
+        Some(n) => {
+            let axes = [("X", n.x), ("Y", n.y), ("Z", n.z)]
+                .into_iter()
+                .filter(|(_, value)| value.abs() > 1e-6)
+                .map(|(axis, value)| format!("{}{axis}", if value < 0.0 { "−" } else { "+" }))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return format!("{prefix}Face {side} ({axes})");
+        }
+        None => "Unknown direction",
+    };
+    format!("{prefix}{direction} · face {side}")
 }

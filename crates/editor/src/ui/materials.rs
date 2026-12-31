@@ -645,7 +645,7 @@ fn load_material_tiles(
 const NEXT_MATERIAL: &str = "@next";
 const PAINT_TEXTURE_TOOL: i32 = 5;
 
-fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi) {
+fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi, generation: u64) {
     let target = file_access(ui).downgrade();
     window.on_use_material({
         let (window, app, ui) = (window.as_weak(), app.as_weak(), Rc::downgrade(ui));
@@ -658,7 +658,7 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
             with_material_window(&window.as_weak(), &target, |window, shared| {
                 let material = window.get_material();
                 let mut session = lock(shared);
-                if !review_material_choice(window, &mut session) {
+                if !review_map_material_choice(window, &mut session, generation) {
                     return;
                 }
                 if let Some(target) = ui.borrow().carve_material_target.clone() {
@@ -709,10 +709,14 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         );
                     }
                 } else if ui.borrow().material_for_polygon {
-                    if app.get_docked_tool() == crate::DockedTool::Polygon
-                        && let Some(polygon) = &ui.borrow().polygon
-                    {
-                        polygon.choose_material(&mut session, &material);
+                    let ui = ui.borrow();
+                    let Some(polygon) = ui.polygon.as_ref().filter(|_| app.get_docked_tool() == crate::DockedTool::Polygon) else {
+                        window.set_detail("Draw polygon is closed. Open the material browser from the tool again.".into());
+                        return;
+                    };
+                    if let Err(error) = polygon.choose_material(&mut session, &material) {
+                        window.set_detail(error.into());
+                        return;
                     }
                 } else if ui.borrow().material_for_partition {
                     if app.get_docked_tool() == crate::DockedTool::Reshape {
@@ -956,7 +960,7 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     if let Some(target) = ui.borrow().material_target.clone() {
         bind_entity_material_choice_with_access(&window, &file_access(ui), target);
     } else {
-        bind_material_choice(&window, app, ui);
+        bind_material_choice(&window, app, ui, session.document_generation());
     }
     window.set_filter("".into());
     window.set_material(material.into());
@@ -1004,8 +1008,7 @@ fn bind_entity_material_choice_with_access(
         move || {
             with_material_window(&window, &access, |window, shared| {
                 let mut session = lock(shared);
-                if session.document_generation() != target.2 {
-                    window.set_detail("Map changed. Open this picker again.".into());
+                if !review_map_material_choice(window, &mut session, target.2) {
                     return;
                 }
                 let material = match material_picker_reference(window, &window.get_material()) {
@@ -1015,9 +1018,6 @@ fn bind_entity_material_choice_with_access(
                         return;
                     }
                 };
-                if !review_material_choice(window, &mut session) {
-                    return;
-                }
                 let result = session.set_entity_properties(
                     Actor::User,
                     target.0,
@@ -1061,6 +1061,18 @@ pub(crate) fn bind_material_reload_with_access(window: &MaterialWindow, access: 
             });
         }
     });
+}
+
+fn review_map_material_choice(
+    window: &MaterialWindow,
+    session: &mut Session,
+    generation: u64,
+) -> bool {
+    if session.document_generation() != generation {
+        window.set_detail("Map changed. Open this picker again.".into());
+        return false;
+    }
+    review_material_choice(window, session)
 }
 
 pub(crate) fn review_material_choice(window: &MaterialWindow, session: &mut Session) -> bool {

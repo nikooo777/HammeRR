@@ -961,6 +961,7 @@ impl Session {
             definitions_serial: 0,
             definitions_load: definitions::LoadState::default(),
         };
+        session.document.bind_outputs(session.definitions.clone());
         session.reseed_view_layout_cameras();
         session
     }
@@ -1619,6 +1620,7 @@ impl Session {
 
     fn install_definitions(&mut self, catalog: Catalog) {
         self.definitions = Arc::new(catalog);
+        self.document.bind_outputs(self.definitions.clone());
         self.definitions_error = None;
         self.definitions_serial += 1;
         if let Some(origin) = &self.pending_launch
@@ -1767,6 +1769,28 @@ impl Session {
             && !key.eq_ignore_ascii_case("vscripts")
             && !key.eq_ignore_ascii_case("thinkfunction")
             && !key.eq_ignore_ascii_case("classname")
+    }
+
+    fn validate_property_edit(
+        &self,
+        classname: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        use source_formats::vmf::outputs::{self, Key};
+
+        self.validate_property(classname, key, value)?;
+        if !classname.eq_ignore_ascii_case("worldspawn")
+            && outputs::classify(
+                &classname.to_ascii_lowercase(),
+                self.definitions.class(classname),
+                key,
+                value.unwrap_or_default(),
+            ) == Key::Output
+        {
+            return Err(format!("{key} is an output. Edit it in Connections."));
+        }
+        Ok(())
     }
 
     fn validate_property(
@@ -2193,7 +2217,7 @@ impl Session {
 
     fn adopt_document(
         &mut self,
-        document: Document,
+        mut document: Document,
         path: Option<PathBuf>,
         camera: Camera,
         game: Arc<GameFs>,
@@ -2219,6 +2243,7 @@ impl Session {
         self.visibility_restore = None;
         self.working_region = working_region::State::default();
         self.camera = camera;
+        document.bind_outputs(self.definitions.clone());
         self.document = document;
         self.history_actors.clear();
         self.history_selections.clear();

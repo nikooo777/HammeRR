@@ -4,6 +4,7 @@
 //! and written back after the known ones, so files from other Hammer versions
 //! (including Hammer++) survive a load/save cycle.
 
+pub mod outputs;
 pub mod portable;
 mod precise_vertices;
 mod values;
@@ -591,7 +592,10 @@ enum Slot {
 /// stale `editor` block before the brushes; replaying the order keeps
 /// unmodified entities byte-identical. Ignored by equality.
 #[derive(Debug, Clone, Default)]
-struct Layout(Vec<Slot>);
+struct Layout {
+    slots: Vec<Slot>,
+    scalar_outputs: Option<Box<outputs::ScalarLayout>>,
+}
 
 impl PartialEq for Layout {
     fn eq(&self, _: &Self) -> bool {
@@ -628,9 +632,15 @@ impl Entity {
 
     pub fn layout_storage_bytes(&self) -> usize {
         self.layout
-            .0
+            .slots
             .len()
             .saturating_mul(std::mem::size_of::<Slot>())
+            .saturating_add(
+                self.layout
+                    .scalar_outputs
+                    .as_deref()
+                    .map_or(0, outputs::ScalarLayout::storage_bytes),
+            )
     }
 
     pub fn classname(&self) -> Option<&str> {
@@ -702,24 +712,29 @@ impl Entity {
             editor,
             hidden,
             extra,
-            layout: Layout(layout),
+            layout: Layout {
+                slots: layout,
+                scalar_outputs: None,
+            },
         })
     }
 
     /// The recorded layout if it still describes this entity's children,
     /// otherwise Hammer's standard order.
-    fn slots(&self) -> Vec<Slot> {
-        let count = |slot| self.layout.0.iter().filter(|&&s| s == slot).count();
-        let matches = count(Slot::Property) == self.properties.0.len()
-            && count(Slot::Connections) == usize::from(self.connections.is_some())
+    fn slots(&self, layout: Option<&outputs::ScalarLayout>) -> Vec<Slot> {
+        let properties = self.properties.0.len() + layout.map_or(0, outputs::ScalarLayout::len);
+        let block = layout.map_or(self.connections.is_some(), |layout| layout.block);
+        let count = |slot| self.layout.slots.iter().filter(|&&s| s == slot).count();
+        let matches = count(Slot::Property) == properties
+            && count(Slot::Connections) == usize::from(block)
             && count(Slot::Solid) == self.solids.len()
             && count(Slot::Editor) == usize::from(self.editor.is_some())
             && count(Slot::Extra) == self.extra.len();
         if matches {
-            return self.layout.0.clone();
+            return self.layout.slots.clone();
         }
-        let mut slots = vec![Slot::Property; self.properties.0.len()];
-        slots.extend(self.connections.as_ref().map(|_| Slot::Connections));
+        let mut slots = vec![Slot::Property; properties];
+        slots.extend(block.then_some(Slot::Connections));
         slots.extend(std::iter::repeat_n(Slot::Solid, self.solids.len()));
         slots.extend(self.editor.as_ref().map(|_| Slot::Editor));
         slots.extend(std::iter::repeat_n(Slot::Extra, self.extra.len()));
@@ -729,20 +744,22 @@ impl Entity {
     pub fn to_node(&self) -> Node {
         let mut out = Vec::with_capacity(self.properties.0.len() + self.solids.len() + 3);
         out.push(Node::string("id", self.id.to_string()));
-        let mut properties = self.properties.0.iter();
+        let layout = self.scalar_layout();
+        let scalar_count = layout.map_or(0, outputs::ScalarLayout::len);
+        let mut properties = self.source_properties(layout);
         let mut solids = self.solids.iter();
         let mut extra = self.extra.iter();
-        for slot in self.slots() {
+        for slot in self.slots(layout) {
             match slot {
                 Slot::Property => {
                     let (k, v) = properties.next().expect("slot counts match properties");
-                    out.push(Node::string(k.clone(), v.clone()));
+                    out.push(Node::string(k, v));
                 }
                 Slot::Connections => {
                     let connections = self.connections.as_deref().unwrap_or_default();
                     out.push(Node::block(
                         "connections",
-                        connections
+                        connections[scalar_count..]
                             .iter()
                             .map(|c| Node::string(c.output.clone(), c.value.clone()))
                             .collect(),

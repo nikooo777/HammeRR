@@ -259,8 +259,14 @@ pub fn set_properties(
                 .map_err(|error| invalid(error.to_string()))?;
         }
     }
-    let entity = tx.entity_mut(entity)?;
-    change_properties(entity, changes)
+    change_properties(tx.entity_mut(entity)?, changes)?;
+    if changes
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("classname"))
+    {
+        tx.bind_entity_outputs(entity)?;
+    }
+    Ok(())
 }
 
 pub fn change_properties(

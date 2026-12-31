@@ -182,7 +182,7 @@ impl Session {
         }
         for (key, value) in changes {
             inspector::unique_property(current, key)?;
-            self.validate_property(classname, key, value.as_deref())?;
+            self.validate_property_edit(classname, key, value.as_deref())?;
             if key.eq_ignore_ascii_case("targetname") {
                 map_core::references::check_name_text(value.as_deref().unwrap_or_default())?;
             }

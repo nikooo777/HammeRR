@@ -5,7 +5,7 @@ use source_formats::{
     fgd::Class,
     gamefs::asset_relative,
     sound,
-    vmf::{Entity, Vmf},
+    vmf::{Connection, Entity, Vmf},
     vmt,
 };
 
@@ -59,16 +59,13 @@ pub fn world_scripts(vmf: &Vmf) -> impl Iterator<Item = &str> {
         .filter(|value| !value.is_empty())
 }
 
-pub fn check_portable_outputs(entity: &Entity) -> Result<(), String> {
-    for connection in entity.connections.iter().flatten() {
-        if let Some(input) = connection.fields().nth(1)
-            && map_core::connections::runs_script(input)
-        {
-            return Err(format!(
-                "Entity {} {} → {input}: runtime script dependencies are unsupported",
-                entity.id, connection.output
-            ));
-        }
+pub fn check_portable_output(id: u32, output: &str, value: &str) -> Result<(), String> {
+    if let Some(input) = Connection::fields_in(value).nth(1)
+        && map_core::connections::runs_script(input)
+    {
+        return Err(format!(
+            "Entity {id} {output} → {input}: runtime script dependencies are unsupported"
+        ));
     }
     Ok(())
 }

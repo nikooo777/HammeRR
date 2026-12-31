@@ -857,7 +857,7 @@ impl Session {
                         Some(value)
                     }
                 };
-                self.validate_property(&classname, key, value.as_deref())?;
+                self.validate_property_edit(&classname, key, value.as_deref())?;
                 match value {
                     Some(value) => entity.properties.set(key, value),
                     None => {

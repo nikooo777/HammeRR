@@ -111,7 +111,7 @@ pub fn set(
         ),
     };
     let entity = tx.entity_mut(entity)?;
-    let connections = entity.connections.get_or_insert_with(Vec::new);
+    let connections = entity.edit_connections();
     if let Some(index) = index {
         connections[index] = connection;
         Ok(index)
@@ -123,11 +123,7 @@ pub fn set(
 }
 
 pub fn delete(tx: &mut Transaction, entity: u32, index: usize) -> Result<(), EditError> {
-    let connections = tx
-        .entity_mut(entity)?
-        .connections
-        .as_mut()
-        .ok_or_else(|| EditError::Invalid("Connection no longer exists".into()))?;
+    let connections = tx.entity_mut(entity)?.edit_connections();
     if index >= connections.len() {
         return Err(EditError::Invalid("Connection no longer exists".into()));
     }

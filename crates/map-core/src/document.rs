@@ -8,11 +8,12 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::context::{self, Metadata, Scope};
 use crate::instance_order::{self, Ordering};
 use crate::references::{InstanceRecipient, Reference};
+use source_formats::fgd::Catalog;
 use source_formats::keyvalues::Node;
 
 use source_formats::vmf::{Entity, Group, Properties, Solid, VisGroup, Vmf, World};
@@ -136,6 +137,7 @@ struct Content {
 #[derive(Debug, Clone)]
 pub struct Document {
     vmf: Vmf,
+    output_catalog: Option<Arc<Catalog>>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     revision: u64,
@@ -178,6 +180,7 @@ impl Document {
         });
         Self {
             context_cache: OnceLock::from(context),
+            output_catalog: None,
             context_fingerprint: OnceLock::new(),
             instance_order_cache: OnceLock::from(ordering),
             next_object_id: u64::from(object_max) + 1,
@@ -190,6 +193,17 @@ impl Document {
             content: Content::default(),
             saved_content: Some(Content::default()),
         }
+    }
+
+    pub fn bind_outputs(&mut self, catalog: Arc<Catalog>) {
+        let mut changed = false;
+        for entity in &mut self.vmf.entities {
+            changed |= entity.bind_outputs(&catalog);
+        }
+        if changed && self.output_catalog.is_some() {
+            self.revision += 1;
+        }
+        self.output_catalog = Some(catalog);
     }
 
     /// An empty map, set up the way Hammer creates new CS:S maps.
@@ -257,6 +271,7 @@ impl Document {
     pub fn preview_snapshot_uncached(&self) -> Self {
         Self {
             vmf: self.vmf.clone(),
+            output_catalog: self.output_catalog.clone(),
             undo: Vec::new(),
             redo: Vec::new(),
             revision: self.revision,
@@ -294,6 +309,7 @@ impl Document {
         };
         Self {
             vmf,
+            output_catalog: self.output_catalog.clone(),
             undo: Vec::new(),
             redo: Vec::new(),
             revision: self.revision,
@@ -610,7 +626,10 @@ impl Document {
                 let list = &mut self.vmf.world.solids;
                 list.insert(index.min(list.len()), solid);
             }
-            Some((index, Object::Entity(entity))) => {
+            Some((index, Object::Entity(mut entity))) => {
+                if let Some(catalog) = &self.output_catalog {
+                    entity.bind_outputs(catalog);
+                }
                 let list = &mut self.vmf.entities;
                 list.insert(index.min(list.len()), entity);
             }
@@ -979,6 +998,13 @@ impl Transaction<'_> {
             .ok_or(EditError::NotFound(ObjectId::Entity(id)))
     }
 
+    pub(crate) fn bind_entity_outputs(&mut self, id: u32) -> Result<(), EditError> {
+        if let Some(catalog) = self.doc.output_catalog.clone() {
+            self.entity_mut(id)?.bind_outputs(&catalog);
+        }
+        Ok(())
+    }
+
     /// Appends a world brush. Its id must be unused.
     pub fn add_solid(&mut self, solid: Solid) -> Result<ObjectId, EditError> {
         self.insert_solid(self.doc.vmf.world.solids.len(), solid)
@@ -1003,7 +1029,10 @@ impl Transaction<'_> {
     }
 
     /// Appends an entity. Its id must be unused.
-    pub fn add_entity(&mut self, entity: Entity) -> Result<ObjectId, EditError> {
+    pub fn add_entity(&mut self, mut entity: Entity) -> Result<ObjectId, EditError> {
+        if let Some(catalog) = &self.doc.output_catalog {
+            entity.bind_outputs(catalog);
+        }
         let id = ObjectId::Entity(entity.id);
         self.reserve_inserted_ids(
             std::iter::once(entity.id).chain(entity.solids.iter().map(|solid| solid.id)),

@@ -178,6 +178,11 @@ An `origin` material brush can define a supported runtime pivot; see [compilatio
 5. Under **How often**, choose **Every time**, **Only once** or **Limited number of times**.
 6. Click **Apply connection**.
 
+Some VMFs store outputs as entity properties. **Connections…** lists
+recognized property outputs first, then the outputs in the `connections`
+block. Load the game FGD for custom outputs. Rename updates both forms.
+An edit in **Connections…** saves the entity's outputs in a single block.
+
 Names that only exist in an [instance](instances.md) are offered too and marked
 **in an instance**. Hidden entities do not count as targets, because the build leaves them out.
 If an instance cannot be read, or the map is too large for that, the window says so.

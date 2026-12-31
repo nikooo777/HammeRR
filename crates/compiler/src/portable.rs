@@ -350,8 +350,11 @@ impl<'a> Collection<'a> {
         missing_model: bool,
         mut report: Option<&mut Report>,
     ) -> Result<(), String> {
-        if matches!(self.input, Input::Package(_)) {
-            map_references::check_portable_outputs(entity)?;
+        let packaging = matches!(self.input, Input::Package(_));
+        if packaging {
+            for link in entity.connections.iter().flatten() {
+                map_references::check_portable_output(entity.id, &link.output, &link.value)?;
+            }
         } else if let Some(report) = report.as_deref_mut() {
             self.check_outputs(entity, report)?;
         }
@@ -407,6 +410,13 @@ impl<'a> Collection<'a> {
         }
         let mut script_note = false;
         for (key, value) in entity.properties.iter() {
+            if packaging
+                && source_formats::vmf::outputs::classify(class, definition, key, value)
+                    .checked_output(entity.id, key)?
+            {
+                map_references::check_portable_output(entity.id, key, value)?;
+                continue;
+            }
             if value.is_empty() || missing_model && key.eq_ignore_ascii_case("model") {
                 continue;
             }

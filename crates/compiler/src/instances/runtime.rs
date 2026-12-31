@@ -52,22 +52,7 @@ pub(super) fn point(entity: &Entity) -> Result<BTreeSet<String>, String> {
     checked_fields(entity, entity.classname().ok_or("Child needs a classname")?)
 }
 
-pub(super) fn link_field(key: &str) -> bool {
-    matches!(
-        key,
-        "targetname"
-            | "target"
-            | "parentname"
-            | "parentattachment"
-            | "killtarget"
-            | "lightingorigin"
-            | "damagefilter"
-            | "filtername"
-            | "vscripts"
-            | "thinkfunction"
-            | "globalname"
-    )
-}
+pub(super) use source_formats::vmf::outputs::link_field;
 
 pub(super) fn checked_fields(entity: &Entity, class: &str) -> Result<BTreeSet<String>, String> {
     let mut seen = BTreeSet::new();

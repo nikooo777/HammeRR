@@ -6,7 +6,8 @@ Extrude a custom outline into ordinary editable brushes.
 
 1. Click **Draw polygon** in the tool rail.
 2. Click a surface in 3D or the grid in **Top**, **Front** or **Side**.
-   To use a fixed plane, set **Direction** and **Starts at** before the first click.
+   The direction follows the active grid until you set **Direction** or
+   **Starts at**, or place the first corner.
 3. Click the other corners around the outline. The brushes appear after the third corner.
 4. Set the **Depth** and the **Material**.
 5. Click **Create brushes** or press <kbd>Enter</kbd>.

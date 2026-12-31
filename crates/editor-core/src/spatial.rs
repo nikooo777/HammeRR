@@ -92,13 +92,10 @@ impl Settings {
         maxs[horizontal] = start.x.max(end.x);
         mins[vertical] = start.y.min(end.y);
         maxs[vertical] = start.y.max(end.y);
-        mins[normal] = self.elevation;
-        maxs[normal] = self.elevation + self.depth;
         mins = self.snap_point(mins);
         maxs = self.snap_point(maxs);
-        if self.snap && maxs[normal] <= mins[normal] {
-            maxs[normal] = mins[normal] + self.grid_size;
-        }
+        mins[normal] = self.elevation;
+        maxs[normal] = self.elevation + self.depth;
         validate_bounds(mins, maxs)?;
         Ok((mins, maxs))
     }

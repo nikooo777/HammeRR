@@ -2297,7 +2297,9 @@ export struct PaletteRow {
 }
 
 component ToolbarGap inherits Rectangle {
-    width: 13px;
+    min-width: 1px;
+    preferred-width: 13px;
+    max-width: 13px;
     Separator { }
 }
 
@@ -2731,6 +2733,8 @@ export component AppWindow inherits Window {
     callback redo();
     callback history();
     callback create-block();
+    callback stop-drawing-block();
+    callback match-brush-range();
     callback create-starter-room();
     in property <bool> map-empty;
     callback projection-changed(int);
@@ -3014,7 +3018,7 @@ export component AppWindow inherits Window {
         if root.clipping { root.cancel-clip(); }
         if is-new { root.cancel-tool(); }
         root.docked-tool = tool;
-        if root.drawing-block && root.viewport-tool { root.create-block(); }
+        if root.drawing-block && root.viewport-tool { root.stop-drawing-block(); }
         root.dock-tab = 3;
         return is-new;
     }
@@ -3306,12 +3310,15 @@ export component AppWindow inherits Window {
         }
     }
 
+    public function release-viewport-tool() -> bool {
+        if root.viewport-tool { root.cancel-tool(); }
+        return !root.viewport-tool;
+    }
+
     function choose-tool(index: int) {
+        if !root.release-viewport-tool() { return; }
         if root.drawing-block {
-            root.create-block();
-        }
-        if root.viewport-tool {
-            root.cancel-tool();
+            root.stop-drawing-block();
         }
         if root.clipping {
             root.cancel-clip();
@@ -3824,9 +3831,12 @@ export component AppWindow inherits Window {
                     IconButton { y: 6px; icon: Icon.snap; tooltip: root.with-keys("Snap to grid", root.keys.snap); checked: root.snap-grid; clicked => { root.snap-grid = !root.snap-grid; root.spatial-changed(); } }
                     IconButton { y: 6px; icon: Icon.grid; tooltip: root.with-keys("Show grid", root.keys.show-grid); checked: root.grid-visible; clicked => { root.grid-visible = !root.grid-visible; root.spatial-changed(); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Rectangle {
+                    search-field := Rectangle {
                         y: 7px;
-                        width: 240px;
+                        min-width: 28px;
+                        preferred-width: 240px;
+                        max-width: 240px;
+                        horizontal-stretch: 0;
                         height: 26px;
                         border-radius: Theme.radius-sm + 1px;
                         border-width: 1px;
@@ -3835,31 +3845,34 @@ export component AppWindow inherits Window {
                         accessible-role: button;
                         accessible-label: "Search commands and objects";
                         accessible-action-default => { if !AssistivePress.refused() { root.open-palette(); } }
-                        HorizontalLayout {
-                            padding-left: Theme.space;
-                            padding-right: 6px;
-                            spacing: Theme.space;
-                            Image { y: (parent.height - self.height) / 2; width: 13px; height: 13px; source: Icon.search; colorize: Theme.text-faint; }
-                            Text { text: "Search commands"; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            Rectangle {
-                                y: 4px;
-                                width: kbd.preferred-width + 10px;
-                                height: 16px;
-                                border-radius: 3px;
-                                border-width: 1px;
-                                border-color: Theme.border-strong;
-                                kbd := Text { text: "Ctrl K"; color: Theme.text-faint; font-size: 10px; font-family: "monospace"; }
-                            }
+                        Image { x: Theme.space; width: 13px; height: 13px; source: Icon.search; colorize: Theme.text-faint; }
+                        Text {
+                            x: 13px + 2 * Theme.space;
+                            width: max(0px, (shortcut-hint.visible ? shortcut-hint.x : parent.width) - self.x - Theme.space);
+                            visible: parent.width > 70px;
+                            text: parent.width >= 144px ? "Search commands" : "Search";
+                            color: Theme.text-faint;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        shortcut-hint := Rectangle {
+                            visible: parent.width >= 196px;
+                            x: parent.width - self.width - Theme.space-sm;
+                            width: kbd.preferred-width + 10px;
+                            height: 16px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+                            kbd := Text { text: "Ctrl K"; color: Theme.text-faint; font-size: 10px; font-family: "monospace"; }
                         }
                         search-touch := TouchArea { clicked => { root.open-palette(); } }
                     }
                     Rectangle { width: Theme.space-lg; }
-                    Text { text: root.compile-region-label == "Compile region…" ? "" : root.compile-region-label; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
+                    if root.compile-region-label != "Compile region…": Text { text: root.compile-region-label; color: Theme.text-faint; vertical-alignment: center; }
                     Rectangle { width: Theme.space; }
                     Button { y: 7px; height: 26px; text: root.compiling ? "Compiling…" : "Compile"; icon: Icon.compile; colorize-icon: true; enabled: !root.compiling && !root.launching; clicked => { root.compile-map(); } }
                     Rectangle { width: Theme.space-sm; }
-                    Button { y: 7px; height: 26px; primary: true; text: root.launching ? "Launching…" : "Run map"; icon: Icon.run; colorize-icon: true; enabled: !root.compiling && !root.launching && !root.game-running; clicked => { root.run-map(); } }
-                    if root.game-running: Rectangle { width: Theme.space-sm; }
+                    if !root.game-running: Button { y: 7px; height: 26px; primary: true; text: root.launching ? "Launching…" : "Run map"; icon: Icon.run; colorize-icon: true; enabled: !root.compiling && !root.launching; clicked => { root.run-map(); } }
                     if root.game-running: Button { y: 7px; height: 26px; text: "Stop map"; clicked => { root.stop-game(); } }
                     Rectangle { width: Theme.space-xs; }
                     IconButton { y: 6px; icon: Icon.assets; tooltip: root.with-keys("Asset panel", root.keys.asset-panel); checked: root.workspace-assets-visible; clicked => { root.toggle-assets(); } }
@@ -3885,10 +3898,11 @@ export component AppWindow inherits Window {
                         LineEdit { y: 5px; width: 76px; height: 26px; text <=> root.brush-elevation; input-type: decimal; accepted => { root.spatial-changed(); } }
                         Text { text: "Depth " + root.workplane-axis; color: Theme.text-faint; vertical-alignment: center; }
                         LineEdit { y: 5px; width: 76px; height: 26px; text <=> root.brush-depth; input-type: decimal; accepted => { root.spatial-changed(); } }
-                        Text { text: root.brush-preview == "" ? "Drag a footprint · Esc cancels" : root.brush-preview; color: Theme.info; vertical-alignment: center; overflow: elide; }
-                        Button { y: 5px; height: 26px; text: "Done"; clicked => { root.create-block(); } }
+                        Button { y: 5px; height: 26px; text: "Match selection"; enabled: root.has-selection; clicked => { root.match-brush-range(); } }
+                        Text { text: root.brush-preview == "" ? "Drag a footprint · Esc cancels" : root.brush-preview; color: Theme.info; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     }
                     if root.drawing-block && root.projection-index == 0: Text { text: "Switch to a planar view to drag a footprint, or Add brush places one at the view centre."; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
+                    if root.drawing-block: Button { y: 5px; height: 26px; text: "Done"; horizontal-stretch: 0; clicked => { root.stop-drawing-block(); } }
                     if root.clipping: HorizontalLayout {
                         spacing: Theme.space;
                         Text { text: root.clip-toolbar-summary; color: root.clip-issue ? Theme.warning : Theme.info; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
@@ -4001,7 +4015,7 @@ export component AppWindow inherits Window {
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.paint; tooltip: "Paint selection"; checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 4; clicked => { root.choose-tool(4); } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.bucket; tooltip: "Paint texture"; checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 5; clicked => { root.choose-tool(5); } }
                         Rectangle { height: 9px; Separator { vertical: false; } }
-                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.block; tooltip: root.with-keys(root.projection-index == 0 ? "Add brush" : "Draw brush", root.keys.draw-brush); checked: root.drawing-block; clicked => { if root.viewport-tool { root.cancel-tool(); } root.create-block(); } }
+                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.block; tooltip: root.with-keys(root.projection-index == 0 ? "Add brush" : "Draw brush", root.keys.draw-brush); checked: root.drawing-block; clicked => { root.create-block(); } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.cylinder; tooltip: "Brush shapes"; checked: root.drawing-tool && root.docked-tool == DockedTool.shape; clicked => { if !root.resume-tool(DockedTool.shape) { root.brush-shapes(); } } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.polygon; tooltip: "Draw polygon"; checked: root.drawing-tool && root.docked-tool == DockedTool.polygon; clicked => { if !root.resume-tool(DockedTool.polygon) { root.draw-polygon(); } } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.clip; tooltip: root.with-keys("Clip selected brushes", root.keys.clip); checked: root.clipping; enabled: root.can-clip || root.clipping; clicked => { if !root.clipping { root.start-clip(); } } }

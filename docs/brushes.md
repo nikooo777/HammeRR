@@ -6,14 +6,17 @@ Create solids and change their position, orientation or shape.
 
 ## Drawing brushes
 
-1. Choose **Top**, **Front** or **Side**.
+1. Choose **Top**, **Front** or **Side**. To copy a range, select the source brushes.
 2. Click **Draw brush**.
-3. Set **Start** and **Depth** for the displayed axis. Press <kbd>Enter</kbd> after each value.
-4. Drag the footprint.
-5. Release to create the brush.
+3. Set **Start** and **Depth**, or click **Match selection**. This uses the full
+   range of the selected brushes along Z in Top, Y in Front or X in Side.
+4. Drag the footprint. The grid snaps its corners. Start and depth stay exact.
+5. Release to create the brush. Click **Done** to stop drawing.
 
-Escape cancels. **Done** returns to selection.
-In Perspective, **Add brush** places a default block.
+Press <kbd>Escape</kbd> to cancel a drag.
+In **Perspective**, **Add brush** places a 128-unit cube. Its base is at
+the centre hit. Over empty space its centre is 384 units ahead.
+Snapping moves this point and keeps the size.
 Use [Polygon brushes](polygon-brushes.md) for custom outlines.
 
 ## Brush shapes

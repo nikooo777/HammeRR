@@ -92,7 +92,6 @@ use render::GpuContext;
 use runtime::{DocumentHandle, SharedSession, lock};
 use session::{Actor, Session};
 use std::net::{Ipv4Addr, SocketAddr};
-const BLOCK_SIZE: f64 = 128.0;
 const ACTIVITY_SHOWN: usize = 30;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -8,7 +8,6 @@ use map_core::{
 };
 use render::Projection;
 use render::models::FxWarp;
-use session::extent::Extent;
 use session::outside_changes::EditTarget;
 use session::{Pointer, SelectMode, TransformTool};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, platform::Key};
@@ -93,6 +92,7 @@ struct Ui {
     draft_windows: Vec<draft_windows::Follower>,
     seen_camera: u64,
     seen_view: u64,
+    seen_spatial: Option<SpatialSource>,
     seen_appearance: Option<(u64, render::Camera, f32)>,
     seen_workspace_layout: u64,
     outdated_ropes: Option<(String, Instant)>,
@@ -248,6 +248,7 @@ impl Ui {
             draft_windows: Vec::new(),
             seen_camera: 0,
             seen_view: 0,
+            seen_spatial: None,
             seen_appearance: None,
             seen_workspace_layout: u64::MAX,
             outdated_ropes: None,
@@ -1274,15 +1275,11 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
             .unwrap_or_default()
             .into(),
     );
-    let extent = |extent| {
-        session
-            .brush_extent(&session.selected_ids(), extent)
-            .map(|value| value.to_array().map(crate::components_ui::number))
-    };
-    let size = extent(Extent::Size);
-    app.set_has_brush_extent(size.is_some());
-    app.set_brush_size(axis_texts(size));
-    app.set_brush_corner(axis_texts(extent(Extent::Corner)));
+    let bounds = session.brush_bounds(&session.selected_ids()).ok();
+    let numbers = |point: DVec3| point.to_array().map(crate::components_ui::number);
+    app.set_has_brush_extent(bounds.is_some());
+    app.set_brush_size(axis_texts(bounds.map(|(lo, hi)| numbers(hi - lo))));
+    app.set_brush_corner(axis_texts(bounds.map(|(lo, _)| numbers(lo))));
     let (title, detail, properties) = selection_summary(session);
     let target = inspector_stamp(session);
     let selection_changed = app.get_inspector_target() != target.as_str()
@@ -1865,6 +1862,10 @@ fn create_document_window(
         &app.unwrap(),
         &ui
     ));
+    app.on_stop_drawing_block({
+        let callback = admission::SessionCallback::new(&app, &file_access(&ui));
+        move || callback.input(|app, session| set_block_drawing(&app, session, false))
+    });
     root_callback!(@changed app, ui, on_projection_changed, |app; index| {
         change_view_panes(&app.unwrap(), &ui, |session| {
             session.set_view_pane_projection(
@@ -1875,10 +1876,17 @@ fn create_document_window(
             )
         });
     });
-    root_callback!(@changed app, ui, on_spatial_changed, |app| spatial_changed(
-        &app.unwrap(),
-        &ui
-    ));
+    root_callback!(@changed app, ui, on_spatial_changed, |app| {
+        let shared = session_of(&ui);
+        apply_spatial(&app.unwrap(), &mut ui.borrow_mut(), &mut lock(&shared));
+    });
+    root_callback!(app, ui, on_match_brush_range, |app| {
+        let app = app.unwrap();
+        if !press_check::refuses_action(&app, &ui) {
+            let shared = session_of(&ui);
+            update_spatial(&app, &mut ui.borrow_mut(), &mut lock(&shared), true);
+        }
+    });
     root_callback!(app, ui, on_frame_selection, |app| frame_selection(
         &app.unwrap(),
         &ui
@@ -2070,7 +2078,7 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_draw_polygon, |app| {
         let app = app.unwrap();
-        if !opens_tool(&app, &ui, DockedTool::Polygon) {
+        if !prepare_drawing(&app, &ui) || !app.invoke_open_tool(DockedTool::Polygon) {
             return;
         }
         if let Some(controller) = &ui.borrow().polygon {
@@ -2985,7 +2993,11 @@ fn create_document_window(
                             viewport_size.1.round().max(1.0) as u32,
                         ),
                     };
-                    let mut session = lock(&ui.session);
+                    let shared = ui.session.clone();
+                    let mut session = lock(&shared);
+                    if drawing_tool == DockedTool::Polygon && !apply_spatial(&app, &mut ui, &mut session) {
+                        return;
+                    }
                     let camera = ui.viewport.camera;
                     let result = match drawing_tool {
                         DockedTool::Shape => primitive_ui::place(
@@ -3197,6 +3209,10 @@ fn create_document_window(
                     && session.spatial().draw_block
                     && ui.viewport.camera.projection != Projection::Perspective
                 {
+                    if !apply_spatial(&app, &mut ui, &mut session) {
+                        ui.pick_release = true;
+                        return;
+                    }
                     if let Some(start) = plane_coordinates(
                         ui.viewport.camera,
                         (x, y),
@@ -3698,6 +3714,7 @@ fn create_document_window(
                     session.advance_material_time();
                     session.poll_game();
                     session.preflight_rope_preview();
+                    refresh_spatial_fields(&app, ui, &session);
                     if let Some(controller) = &ui.ropes {
                         controller.refresh(&mut session);
                     }

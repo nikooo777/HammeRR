@@ -394,6 +394,7 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
     app.on_start_clip({
         let callback = admission::SessionCallback::new(app, access);
         move || {
+            let mut activated = None;
             callback.inspector(|app, session| {
                 let started = if session.has_agent_work_at_risk(&CLIP_KINDS) {
                     Err(AGENT_WORKS.into())
@@ -404,7 +405,13 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
                     app.set_message(error.into());
                 }
                 refresh_spatial(&app, session);
-            })
+                if session.clip_tool() {
+                    activated = Some(app);
+                }
+            });
+            if let Some(app) = activated {
+                app.invoke_release_viewport_tool();
+            }
         }
     });
     app.on_preview_clip_plane({

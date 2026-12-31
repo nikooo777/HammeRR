@@ -90,6 +90,7 @@ pub(super) fn sync_view_panes(
     }
     if camera_changed {
         refresh_spatial(app, session);
+        refresh_spatial_fields(app, ui, session);
     }
     Ok(())
 }
@@ -116,6 +117,11 @@ fn activate_view_pane(app: &AppWindow, ui: &SharedUi, pane: i32) -> Result<usize
 }
 
 fn pane_button_down(app: &AppWindow, ui: &SharedUi, pane: i32, button: i32) -> bool {
+    let draft = ui.borrow().seen_spatial.filter(|source| {
+        button == 0
+            && (app.get_drawing_block() || app.get_docked_tool() == DockedTool::Polygon)
+            && source.edited(app)
+    });
     let result = activate_view_pane(app, ui, pane);
     let pane = match result {
         Ok(pane) => pane,
@@ -124,6 +130,9 @@ fn pane_button_down(app: &AppWindow, ui: &SharedUi, pane: i32, button: i32) -> b
             return false;
         }
     };
+    if draft.is_some() && draft != ui.borrow().seen_spatial {
+        return false;
+    }
     if button == 0 && lock(&ui.borrow().session).model_animation_playing() {
         app.set_message("Pause the model animation before picking".into());
         return false;
@@ -696,10 +705,11 @@ fn frontend_shortcut(
 }
 
 fn run_shortcut(app: &AppWindow, ui: &SharedUi, command: editor_core::shortcuts::Command) {
+    use editor_core::shortcuts::Command;
     if press_check::refuses_command(app, ui, command) {
         return;
     }
-    let ready = if command == editor_core::shortcuts::Command::DuplicateSelection {
+    let ready = if command == Command::DuplicateSelection {
         super::typed_property::settle_names(app, ui)
     } else {
         super::typed_property::settle(app, ui)
@@ -707,13 +717,40 @@ fn run_shortcut(app: &AppWindow, ui: &SharedUi, command: editor_core::shortcuts:
     if !ready {
         return;
     }
+    if command == Command::ClipMode {
+        app.invoke_start_clip();
+        return;
+    }
+    if command == Command::DrawBrush && !prepare_drawing(app, ui) {
+        return;
+    }
+    if matches!(
+        command,
+        Command::DrawBrush
+            | Command::SelectTool
+            | Command::MoveTool
+            | Command::RotateTool
+            | Command::ScaleTool
+    ) && !app.invoke_release_viewport_tool()
+    {
+        return;
+    }
     let result = if command.is_frontend() {
         frontend_shortcut(app, command)
     } else {
         let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
-        lock(&session_of(ui))
-            .execute_editor_command(Actor::User, command, aspect)
-            .map(drop)
+        let shared = session_of(ui);
+        let mut session = lock(&shared);
+        let toggles_grid = matches!(command, Command::ShowGrid | Command::SnapToGrid);
+        if toggles_grid && !apply_spatial(app, &mut ui.borrow_mut(), &mut session) {
+            return;
+        }
+        let result = session.execute_editor_command(Actor::User, command, aspect);
+        if toggles_grid || command == Command::DrawBrush {
+            refresh_spatial_fields(app, &mut ui.borrow_mut(), &session);
+            refresh_spatial(app, &session);
+        }
+        result.map(drop)
     };
     if let Err(error) = result {
         app.set_message(error.into());
@@ -930,13 +967,7 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
             return true;
         }
         if session.spatial().draw_block {
-            drop(session.set_spatial(
-                Actor::User,
-                spatial::Update {
-                    draw_block: Some(false),
-                    ..spatial::Update::default()
-                },
-            ));
+            set_block_drawing(app, &mut session, false);
             return true;
         }
         if session.has_face_preview() {

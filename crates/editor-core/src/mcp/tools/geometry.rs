@@ -423,15 +423,34 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect or change shared grid, snapping, workplane elevation, brush depth and the planar drawing tool for this session. Changes are validated atomically; omitted values are preserved. Changes never persist automatically; use get_grid_defaults / set_grid_defaults to explicitly save startup grid size, snapping and grid visibility."
+        description = "Add brush in Perspective. Place a 128-unit cube on the centre hit or centre it 384 units ahead over empty space. Snap only the anchor to the shared grid. Select the new brush."
     )]
-    pub(in crate::mcp) fn set_spatial_settings(
+    pub(in crate::mcp) fn add_view_block(
         &self,
-        Parameters(args): Parameters<crate::spatial::Update>,
+        Parameters(args): Parameters<AddViewBlockArgs>,
     ) -> ToolResult {
         run(|| {
             let mut session = self.session();
-            session.set_spatial(Actor::Agent, args)?;
+            let camera = session.camera();
+            let id = session.add_view_block(Actor::Agent, camera, &args.material)?;
+            Ok(creation_summary(session.document(), id))
+        })
+    }
+
+    #[tool(
+        description = "Inspect or change the shared grid, snapping, workplane elevation, brush depth and planar drawing tool atomically. match_selection copies the selected brush range in Top, Front or Side instead of explicit elevation and depth. Other omitted values are preserved. Use get_grid_defaults / set_grid_defaults for startup grid preferences."
+    )]
+    pub(in crate::mcp) fn set_spatial_settings(
+        &self,
+        Parameters(args): Parameters<SpatialArgs>,
+    ) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            if args.match_selection {
+                session.match_brush_range(Actor::Agent, args.settings)?;
+            } else {
+                session.set_spatial(Actor::Agent, args.settings)?;
+            }
             Ok(json!(session.spatial()))
         })
     }

@@ -1,6 +1,6 @@
 use glam::{DVec2, DVec3};
 use map_core::{primitive::Axis, surface::FaceId};
-use render::Camera;
+use render::{Camera, Projection};
 
 use super::{Pointer, Session, placement::Triggers};
 
@@ -53,6 +53,18 @@ impl Session {
         }
     }
 
+    pub fn grid_drawing_plane(&self, projection: Projection) -> DrawingPlane {
+        let axis = match projection.axes() {
+            Some((_, _, normal)) => [Axis::X, Axis::Y, Axis::Z][normal],
+            None => Axis::Z,
+        };
+        DrawingPlane {
+            axis,
+            position: self.spatial.elevation,
+            outward: 1.0,
+        }
+    }
+
     pub fn polygon_drawing_plane(
         &mut self,
         camera: Camera,
@@ -75,21 +87,13 @@ impl Session {
         pointer: Pointer,
         triggers: Triggers,
     ) -> Result<DrawingPlane, String> {
-        let elevation = self.spatial.elevation;
-        if let Some((_, _, normal)) = camera.projection.axes() {
-            return Ok(DrawingPlane {
-                axis: [Axis::X, Axis::Y, Axis::Z][normal],
-                position: elevation,
-                outward: 1.0,
-            });
+        let grid = self.grid_drawing_plane(camera.projection);
+        if camera.projection != Projection::Perspective {
+            return Ok(grid);
         }
         let ray = pointer.pick_ray(camera)?;
         let Some(picked) = self.surface_candidate(&[], ray, true, triggers)? else {
-            return Ok(DrawingPlane {
-                axis: Axis::Z,
-                position: elevation,
-                outward: 1.0,
-            });
+            return Ok(grid);
         };
         let surface = picked.surface;
         let (axis, outward) = dominant_axis(surface.normal);

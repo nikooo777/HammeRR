@@ -338,6 +338,7 @@ impl Session {
                     self.paint_radius(),
                     super::paint::Operation::Selection,
                 )?;
+                self.set_block_drawing(actor, false)?;
                 result["tool"] = json!(name);
             }
             Command::AssetPanel => {
@@ -357,13 +358,7 @@ impl Session {
             Command::DrawBrush | Command::ClipMode => {
                 let camera = self.camera();
                 if command == Command::DrawBrush {
-                    self.set_spatial(
-                        actor,
-                        crate::spatial::Update {
-                            draw_block: Some(true),
-                            ..Default::default()
-                        },
-                    )?;
+                    self.set_block_drawing(actor, true)?;
                     result["draw_block"] = json!(self.spatial().draw_block);
                 } else {
                     self.set_clip_tool(actor, true)?;

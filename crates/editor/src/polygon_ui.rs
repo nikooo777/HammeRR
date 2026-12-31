@@ -40,12 +40,30 @@ fn axis_index(axis: Axis) -> i32 {
     axis.indices()[2] as i32
 }
 
-fn reset_plane(tool: &PolygonTool, session: &Session) {
-    tool.set_axis(axis_index(Axis::Z));
-    tool.set_start(format_number(session.spatial().elevation).into());
-    tool.set_depth(format_number(session.spatial().depth).into());
+fn show_plane(tool: &PolygonTool, plane: DrawingPlane, depth: f64) {
+    tool.set_axis(axis_index(plane.axis));
+    tool.set_start(format_number(plane.position).into());
+    if !tool.get_depth_edited() {
+        tool.set_depth(format_number(depth).into());
+    }
+}
+
+fn needs_plane(tool: &PolygonTool) -> bool {
+    !tool.get_plane_edited() && tool.get_corners().row_count() == 0
+}
+
+pub(crate) fn follow_grid(tool: &PolygonTool, session: &Session) {
+    if needs_plane(tool) {
+        let plane = session.grid_drawing_plane(session.camera().projection);
+        show_plane(tool, plane, session.spatial().depth);
+    }
+}
+
+fn clear_corners(tool: &PolygonTool, session: &mut Session, state: &State) {
+    state.corners.clear();
     tool.set_plane_edited(false);
     tool.set_depth_edited(false);
+    changed(tool, session, state);
 }
 
 fn row(point: DVec2) -> PolygonCorner {
@@ -133,6 +151,7 @@ fn drop_preview(tool: &PolygonTool, session: &mut Session, state: &State) {
 }
 
 fn changed(tool: &PolygonTool, session: &mut Session, state: &State) {
+    follow_grid(tool, session);
     tool.set_ready(false);
     tool.set_message("".into());
     let ready = match draft(tool, None) {
@@ -230,10 +249,7 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    state.corners.clear();
-                    let tool = app.global::<PolygonTool>();
-                    reset_plane(&tool, session);
-                    changed(&tool, session, &state);
+                    clear_corners(&app.global::<PolygonTool>(), session, &state);
                 });
             }
         });
@@ -305,11 +321,8 @@ impl Controller {
         tool.set_message("".into());
         tool.set_summary("".into());
         if !self.adopt(&tool, session) {
-            self.state.corners.clear();
-            session.set_polygon_outline(Vec::new());
-            reset_plane(&tool, session);
+            clear_corners(&tool, session, &self.state);
             tool.set_material(material.into());
-            tool.set_ready(false);
         }
         show_material(&tool, session);
     }
@@ -388,7 +401,7 @@ impl Controller {
         if self.state.corners.row_count() >= MAX_CORNERS {
             return Err(format!("A polygon can have at most {MAX_CORNERS} corners."));
         }
-        let picked = if self.state.corners.row_count() == 0 && !tool.get_plane_edited() {
+        let picked = if needs_plane(&tool) {
             Some(session.polygon_drawing_plane(camera, pointer)?)
         } else {
             None
@@ -398,10 +411,8 @@ impl Controller {
         if draft.points.contains(&corner) {
             return Err("There is already a corner here.".into());
         }
-        if picked.is_some() {
-            tool.set_axis(axis_index(draft.axis));
-            tool.set_start(format_number(draft.start).into());
-            tool.set_depth(format_number(draft.depth).into());
+        if let Some(plane) = picked {
+            show_plane(&tool, plane, draft.depth);
         }
         self.state.corners.push(row(corner));
         changed(&tool, session, &self.state);

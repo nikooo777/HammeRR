@@ -30,8 +30,8 @@ If a binding has no valid receiver, change the binding or keep the wall.
 
 1. In **Top**, use [Draw polygon](polygon-brushes.md) for the room. Make
    the right edge 128 units long. Set **Starts at** to −16 and **Depth** to 192.
-2. Use [Draw brush](brushes.md#drawing-brushes) for the corridor. Match
-   both ends of that edge. Use the same start height and depth.
+2. Keep the room selected. Click [Draw brush](brushes.md#drawing-brushes),
+   then **Match selection**. Draw the corridor from both ends of that edge.
 3. Select both brushes. Open **Hollow brushes…**. Select **Inside** and
    set **Thickness** to 16.
 4. Click **Open shared faces**. Check that **Right (+X)** on the room and

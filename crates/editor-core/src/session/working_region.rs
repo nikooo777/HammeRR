@@ -145,7 +145,7 @@ impl SpatialEligibility {
     }
 }
 
-fn display_solid_bounds(solid: &source_formats::vmf::Solid) -> Option<[DVec3; 2]> {
+pub(super) fn display_solid_bounds(solid: &source_formats::vmf::Solid) -> Option<[DVec3; 2]> {
     if !solid.sides.iter().any(|side| side.displacement.is_some()) {
         return checked_bounds(query::solid_bounds(solid));
     }

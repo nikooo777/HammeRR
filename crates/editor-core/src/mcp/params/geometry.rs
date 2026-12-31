@@ -130,6 +130,22 @@ pub struct CreateBlockArgs {
 pub(in crate::mcp) type CreateBlocksArgs = crate::session::brush_batch::Batch;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddViewBlockArgs {
+    pub material: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SpatialArgs {
+    #[serde(flatten)]
+    pub settings: crate::spatial::Update,
+    /// Use the combined range of all selected brushes along the current planar view's normal.
+    /// Cannot be combined with elevation or depth.
+    #[serde(default)]
+    pub match_selection: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DrawBlockArgs {
     /// First footprint corner in plane coordinates: XY for top, XZ for front, YZ for side.
     pub start: [f64; 2],

@@ -102,7 +102,9 @@ A transform preview made by an agent is labelled **Agent preview**. You can stil
 2. Toggle **Snap to grid** (the magnet) for viewport placement and dragging.
 3. Toggle **Show grid** to display the grid.
 
-Grid spacing is 0.125–4096 units. Numeric fields retain the values you enter.
+Grid spacing is 0.125–4096 units. A brush drag or polygon click uses the
+spacing in **Grid**. Invalid input stops the action. A change of plane
+can reset pending values. Press <kbd>Enter</kbd> before you switch views.
 To align existing objects, use **Transform → Preview snap to grid** in the Inspector.
 See [Brushes and transforms](brushes.md#snap-objects-to-grid).
 

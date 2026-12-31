@@ -2993,12 +2993,24 @@ impl Session {
         self.spatial
     }
 
+    pub fn set_block_drawing(&mut self, actor: Actor, enabled: bool) -> Result<(), String> {
+        self.set_spatial(
+            actor,
+            spatial::Update {
+                draw_block: Some(enabled),
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn set_spatial(&mut self, actor: Actor, update: spatial::Update) -> Result<(), String> {
+        let request_top =
+            update.draw_block == Some(true) && self.camera.projection == Projection::Perspective;
         let settings = self.spatial.updated(update)?;
-        if settings == self.spatial {
+        if settings == self.spatial && !request_top {
             return Ok(());
         }
-        let camera = (settings.draw_block && self.camera.projection == Projection::Perspective)
+        let camera = request_top
             .then(|| self.camera_for_projection_with_selection(Projection::Top, !self.face_mode));
         if let Some(camera) = camera {
             self.view_camera_candidates(camera)?;
@@ -3013,7 +3025,12 @@ impl Session {
             self.try_set_camera(camera)?;
             self.log(actor, format!("{} view", Projection::Top.name()));
         }
-        self.clear_geometry_previews_except(&[previews::Kind::Face, previews::Kind::Paint]);
+        use previews::Kind;
+        self.clear_geometry_previews_except(if settings.draw_block {
+            &[Kind::Face, Kind::Paint]
+        } else {
+            &[Kind::Face, Kind::Paint, Kind::Primitive]
+        });
 
         self.clear_volume_selection();
 
@@ -3083,6 +3100,30 @@ impl Session {
             ..spatial::Update::default()
         })?;
         settings.block_bounds(projection, start, end)
+    }
+
+    pub fn add_view_block(
+        &mut self,
+        actor: Actor,
+        camera: Camera,
+        material: &str,
+    ) -> Result<ObjectId, String> {
+        const EDGE: f64 = 128.0;
+        if camera.projection != Projection::Perspective {
+            return Err("Choose Perspective to add a brush at the centre of the view".into());
+        }
+        let (origin, direction) = camera.ray(0.0, 0.0, 1.0);
+        let ray = Ray {
+            origin: origin.as_dvec3(),
+            direction: direction.as_dvec3(),
+        };
+        let hit = self.pick_for_view(&ray, &camera, self.view(), Default::default(), false)?;
+        let half = DVec3::splat(EDGE / 2.0);
+        let centre = match hit {
+            Some(hit) => self.spatial.snap_point(hit.point) + DVec3::Z * half.z,
+            None => self.spatial.snap_point(ray.origin + ray.direction * 384.0),
+        };
+        self.create_block(actor, centre - half, centre + half, material, false)
     }
 
     pub fn create_block(

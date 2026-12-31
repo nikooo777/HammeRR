@@ -15,7 +15,7 @@ use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions, models::Instance};
 use source_formats::{
     gamefs::GameFs,
-    particle::Program,
+    particle::{Program, catalog},
     vmf::{Entity, Vmf, parse_vec3},
 };
 
@@ -24,7 +24,7 @@ use super::super::model_attachments::{
 };
 use super::super::model_motion::dynamic_class;
 use super::super::working_region::Evaluation;
-use super::{Session, catalog, is_particle_entity, validate_particle_entity};
+use super::Session;
 
 mod animated;
 mod rotation;
@@ -364,7 +364,7 @@ fn source<'a>(
     models: &mut ParentModels<'_>,
     fixed_targets: &mut Option<Result<ParentContext<'a>, String>>,
 ) -> Result<Source, String> {
-    validate_particle_entity(entity)?;
+    catalog::validate_particle_entity(entity)?;
     let bindings = control_point_bindings(entity)?;
     if entity
         .properties
@@ -475,7 +475,7 @@ impl Session {
             let mut named_points = HashSet::new();
             for source in entities.iter().filter(|entity| {
                 !entity.hidden
-                    && is_particle_entity(entity)
+                    && catalog::is_particle_entity(entity)
                     && selected
                         .as_ref()
                         .is_none_or(|ids| ids.contains(&ObjectId::Entity(entity.id)))
@@ -565,7 +565,7 @@ impl Session {
         for entity in &vmf.entities {
             let id = ObjectId::Entity(entity.id);
             if entity.hidden
-                || !is_particle_entity(entity)
+                || !catalog::is_particle_entity(entity)
                 || !evaluation.objects.contains(&id)
                 || view.particle_preview == Scope::Selected && !selected(id)
             {

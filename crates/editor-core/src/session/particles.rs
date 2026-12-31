@@ -1,10 +1,9 @@
 use super::{Actor, Session};
 use map_core::ObjectId;
 use serde_json::{Value, json};
-use source_formats::vmf::Entity;
+use source_formats::particle::catalog;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) mod catalog;
 mod preview;
 
 const MAX_CHOICE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -85,25 +84,6 @@ fn target_report(token: u64, entities: &[u32]) -> Value {
         "count":entities.len()})
 }
 
-fn is_particle_entity(entity: &Entity) -> bool {
-    entity
-        .classname()
-        .is_some_and(|class| class.eq_ignore_ascii_case("info_particle_system"))
-}
-
-pub(super) fn validate_particle_entity(entity: &Entity) -> Result<(), String> {
-    if !entity.solids.is_empty() || !is_particle_entity(entity) {
-        return Err("Choose an info_particle_system point entity".into());
-    }
-    if ["classname", "effect_name"]
-        .iter()
-        .any(|key| entity.properties.get_all(key).take(2).count() > 1)
-    {
-        return Err("Repair duplicate classname or effect_name fields first".into());
-    }
-    Ok(())
-}
-
 impl Session {
     fn particle_map_manifest(&self) -> Result<Option<String>, String> {
         if catalog::packed_manifest(self.document.vmf()) {
@@ -164,11 +144,7 @@ impl Session {
             .vmf()
             .entities
             .iter()
-            .filter(|entity| {
-                entity
-                    .classname()
-                    .is_some_and(|class| class.eq_ignore_ascii_case("info_particle_system"))
-            })
+            .filter(|entity| catalog::is_particle_entity(entity))
             .filter_map(|entity| entity.properties.get("effect_name"))
             .map(str::to_ascii_lowercase)
             .collect::<BTreeSet<_>>();
@@ -295,7 +271,7 @@ impl Session {
         for &id in &entities {
             let target = self.document.entity(id).ok_or("Entity is missing")?;
             let checked: Result<(), String> = (|| {
-                validate_particle_entity(target)?;
+                catalog::validate_particle_entity(target)?;
                 let property = target
                     .classname()
                     .and_then(|name| self.definitions.class(name))

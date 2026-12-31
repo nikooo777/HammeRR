@@ -1,6 +1,6 @@
 use super::{Arc, BTreeSet, Collection, Input, Vmf, vmt};
-use crate::session::particles::catalog::{self, Catalog, Entry};
 use source_formats::particle;
+use source_formats::particle::catalog::{self, Catalog, Entry};
 
 #[derive(Default)]
 pub(super) struct Dependencies {

@@ -508,7 +508,7 @@ impl<'a> Collection<'a> {
         }
         if class == "info_particle_system" {
             self.location.property = Some("effect_name".into());
-            crate::session::particles::validate_particle_entity(entity)?;
+            source_formats::particle::catalog::validate_particle_entity(entity)?;
             if entity
                 .properties
                 .get("effect_name")

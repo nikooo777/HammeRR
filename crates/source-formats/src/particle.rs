@@ -5,6 +5,7 @@ use std::{
 
 use crate::{gamefs::asset_relative, keyvalues};
 
+pub mod catalog;
 mod preview;
 
 pub use preview::{Child, MAX_PREVIEW_COLLECTIONS, Operator, Program, program};

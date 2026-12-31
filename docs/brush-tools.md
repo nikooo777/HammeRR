@@ -16,6 +16,7 @@ applies the tool and <kbd>Escape</kbd> cancels it.
 2. Set **Thickness**. Under **Walls**, select **Inside** or **Outside**.
 3. Under **Leave open**, check the faces to omit. Each selected brush has its own list.
 4. If you have several rooms, select a **Room**. Click **Move the camera inside**.
+   If that room has one opening, the camera points at it.
 5. Click **Create walls**.
 
 ![A hollow brick room with its roof and front left open](images/hollow-room.png)

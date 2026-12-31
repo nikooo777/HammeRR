@@ -95,6 +95,16 @@ pub struct Topology {
     pub faces: Vec<Face>,
 }
 
+impl Topology {
+    pub fn face_center(&self, face: &Face) -> DVec3 {
+        face.vertices
+            .iter()
+            .map(|&index| self.vertices[index].position)
+            .sum::<DVec3>()
+            / face.vertices.len() as f64
+    }
+}
+
 fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }

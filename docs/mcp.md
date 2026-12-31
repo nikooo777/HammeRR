@@ -409,6 +409,10 @@ The request fails if no pair matches or a face has several matches. Check
 `preview.open_faces` before `commit_hollow`. To change the list, preview
 again with the new stamp and only the `open_faces` you want.
 
+Call `look_inside_hollow` with the preview token and a zero-based cavity
+index. The camera faces the open side if there is only one. Closed rooms
+and rooms with several openings keep the diagonal view.
+
 Use `get_object_selection_mode` and `set_object_selection_mode` with
 `mode:"groups"`, `"objects"` or `"solids"` for the shared click, overlap, area,
 volume and paint rules. Type filters still classify each seed by its owning type.

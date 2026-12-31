@@ -49,7 +49,7 @@ impl Session {
             let (_, solid) =
                 subobject::solid(&self.document, id).map_err(|error| error.to_string())?;
             let shape = subobject::topology(solid).map_err(|error| error.to_string())?;
-            for face in shape.faces {
+            for face in &shape.faces {
                 let side = solid
                     .sides
                     .iter()
@@ -61,12 +61,7 @@ impl Session {
                         side: side.id,
                     },
                     normal: map_core::Plane::from_points(side.plane.0).unwrap().normal,
-                    center: face
-                        .vertices
-                        .iter()
-                        .map(|index| shape.vertices[*index].position)
-                        .sum::<glam::DVec3>()
-                        / face.vertices.len() as f64,
+                    center: shape.face_center(face),
                     material: side.material.clone(),
                 });
             }
@@ -223,8 +218,11 @@ impl Session {
             .get(index)
             .ok_or("Cavity index is outside this preview")?;
         let center = cavity.center.as_vec3();
-        let mut camera =
-            render::Camera::looking_at(center, center + glam::Vec3::new(1.0, 1.0, -0.2));
+        let target = match cavity.single_opening {
+            Some(opening) => opening.as_vec3(),
+            None => center + glam::Vec3::new(1.0, 1.0, -0.2),
+        };
+        let mut camera = render::Camera::checked_looking_at(center, target)?;
         camera.fov_y_degrees = self.camera.fov_y_degrees;
         self.try_set_camera(camera)?;
         Ok(())

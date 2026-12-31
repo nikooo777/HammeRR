@@ -29,6 +29,7 @@ pub struct Result {
 pub struct Cavity {
     pub source: u32,
     pub center: DVec3,
+    pub single_opening: Option<DVec3>,
     pub mins: DVec3,
     pub maxs: DVec3,
 }
@@ -223,9 +224,20 @@ fn plan(
             .fold((DVec3::MAX, DVec3::MIN), |(mins, maxs), vertex| {
                 (mins.min(vertex.position), maxs.max(vertex.position))
             });
+        let single_opening = if openings.len() == 1 {
+            let face = inner_shape
+                .faces
+                .iter()
+                .find(|face| openings.contains(&face.side))
+                .ok_or_else(|| invalid(format!("Brush {id} lost its opening")))?;
+            Some(inner_shape.face_center(face))
+        } else {
+            None
+        };
         let cavity = Cavity {
             source: id,
             center,
+            single_opening,
             mins,
             maxs,
         };

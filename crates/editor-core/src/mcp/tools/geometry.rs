@@ -330,7 +330,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Move the shared perspective camera inside a cavity of the exact hollow preview (zero-based index). Shares the editor's Look inside control. Preserves field of view, preview, map and history; invalid indices/tokens leave the camera unchanged."
+        description = "Move the shared perspective camera inside a cavity of the exact hollow preview (zero-based index). Face the opening if the room has exactly one. Preserves field of view, preview, map and history; invalid indices/tokens leave the camera unchanged."
     )]
     pub(in crate::mcp) fn look_inside_hollow(
         &self,

@@ -1,7 +1,39 @@
 use super::super::*;
 
+fn primitive_result(session: &Session, ids: &[ObjectId], preview: bool) -> Value {
+    let document = if preview {
+        session.render_document()
+    } else {
+        session.document()
+    };
+    let objects = ids
+        .iter()
+        .map(|&id| creation_summary(document, id))
+        .collect::<Vec<_>>();
+    json!({"preview":preview, "objects":objects, "state":session.primitive_state()})
+}
+
 #[tool_router(router = geometry_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
+    #[tool(
+        description = "Draw polygon → From wall. Extend a new rectangular solid out from an upright room, preserving its exact wall angle and vertical range without grid rounding. The room stays intact. Use preview=true for the primitive preview lifecycle. To connect the interiors, select both solids and use preview_hollow with open_shared for a full match or passages for a partial one."
+    )]
+    pub(in crate::mcp) fn create_corridor_brush(
+        &self,
+        Parameters(args): Parameters<CorridorArgs>,
+    ) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            let ids = session.create_corridor(
+                Actor::Agent,
+                face_id(&args.wall),
+                args.corridor,
+                args.preview,
+            )?;
+            Ok(primitive_result(&session, &ids, args.preview))
+        })
+    }
+
     #[tool(
         description = "Draw and extrude a 3–64-corner simple polygon into editable convex brushes. outline contains world-plane pairs (YZ/XZ/XY for axis x/y/z); base and positive depth give axial placement. Convex outlines produce one brush; concave outlines decompose without filling their concavity. Repeats, crossings, touching/collinear edges and invalid dimensions fail atomically. snap defaults to shared grid settings. preview=true shares the existing owned primitive preview/inspect/frame/commit/cancel lifecycle; applied edits use one Undo step. UI: Draw polygon…."
     )]
@@ -26,14 +58,7 @@ impl EditorServer {
             };
             let snap = args.snap.unwrap_or(session.spatial().snap);
             let ids = session.create_polygon(Actor::Agent, spec, snap, args.preview)?;
-            let document = if args.preview {
-                session.render_document()
-            } else {
-                session.document()
-            };
-            Ok(
-                json!({"preview":args.preview,"objects":ids.iter().map(|&id|creation_summary(document,id)).collect::<Vec<_>>(),"state":session.primitive_state()}),
-            )
+            Ok(primitive_result(&session, &ids, args.preview))
         })
     }
 
@@ -48,14 +73,7 @@ impl EditorServer {
             let spec = args.spec()?;
             let mut session = self.session();
             let ids = session.create_primitive(Actor::Agent, spec, args.preview)?;
-            let doc = if args.preview {
-                session.render_document()
-            } else {
-                session.document()
-            };
-            Ok(
-                json!({"preview":args.preview,"objects":ids.iter().map(|&id|creation_summary(doc,id)).collect::<Vec<_>>(),"state":session.primitive_state()}),
-            )
+            Ok(primitive_result(&session, &ids, args.preview))
         })
     }
 

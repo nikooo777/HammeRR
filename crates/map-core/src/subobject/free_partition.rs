@@ -12,11 +12,6 @@ pub use materialize::{
 pub const MAX_FREE_PARTITION_VERTICES: usize = 64;
 pub const MAX_FREE_PARTITION_EDGES: usize = 32;
 pub const MAX_FREE_PARTITION_PIECES: usize = 120;
-const ROUNDOFF_FACTOR: f64 = 256.0;
-
-fn roundoff_tolerance(magnitude: f64) -> f64 {
-    ROUNDOFF_FACTOR * f64::EPSILON * magnitude.max(1.0)
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreePartitionCut {

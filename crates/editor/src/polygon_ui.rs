@@ -1,18 +1,27 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use glam::{DVec2, DVec3};
 use map_core::{
+    ObjectId,
     polygon::MAX_CORNERS,
     primitive::{Axis, MAX_COORDINATE, MIN_SIZE, PolygonSpec, Shape},
+    surface::FaceId,
 };
 use render::Camera;
 use slint::{ComponentHandle, Model, VecModel};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, check_same_map, drawing_material, number};
+use crate::docked_tool::{
+    Link, check_same_map, drawing_material, face_label, number, optional_number,
+};
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, DrawingPlane, Pointer, Session};
+use crate::session::{
+    Actor, DrawingPlane, Pointer, Session, outside_changes::EditTarget, primitives::Corridor,
+};
 use crate::{AppWindow, PolygonCorner, PolygonTool, ui::preview_image};
 
 #[derive(Default)]
@@ -20,6 +29,7 @@ struct State {
     corners: Rc<VecModel<PolygonCorner>>,
     token: Cell<Option<u64>>,
     revision: Cell<u64>,
+    walls: RefCell<Option<(EditTarget, Vec<FaceId>)>>,
 }
 
 pub struct Controller {
@@ -64,6 +74,98 @@ fn clear_corners(tool: &PolygonTool, session: &mut Session, state: &State) {
     tool.set_plane_edited(false);
     tool.set_depth_edited(false);
     changed(tool, session, state);
+}
+
+fn wall_choices(session: &Session) -> Result<Vec<(FaceId, String)>, String> {
+    let (solid, selected) = match (
+        session.selected_faces().as_slice(),
+        session.selected_ids().as_slice(),
+    ) {
+        ([face], _) => (face.solid, Some(*face)),
+        ([], [ObjectId::Solid(id)]) => (*id, None),
+        _ => return Ok(Vec::new()),
+    };
+    let walls: Vec<_> = map_core::hollow::corridor_walls(session.document(), solid)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|(face, _)| selected.is_none_or(|chosen| chosen == *face))
+        .map(|(face, normal)| (face, face_label(None, face.side, Some(normal))))
+        .collect();
+    if walls.is_empty() {
+        return Err("Select a vertical wall of a room.".into());
+    }
+    Ok(walls)
+}
+
+fn refresh_walls(tool: &PolygonTool, session: &Session, state: &State) {
+    if state.corners.row_count() != 0 {
+        return;
+    }
+    let target = session.edit_target();
+    if state
+        .walls
+        .borrow()
+        .as_ref()
+        .is_some_and(|(shown, _)| *shown == target)
+    {
+        return;
+    }
+    let previous = state
+        .walls
+        .borrow()
+        .as_ref()
+        .and_then(|(_, walls)| walls.get(tool.get_wall_index() as usize).copied());
+    tool.set_wall_error("".into());
+    let (walls, labels): (Vec<_>, Vec<slint::SharedString>) = match wall_choices(session) {
+        Ok(choices) => choices
+            .into_iter()
+            .map(|(face, label)| (face, label.into()))
+            .unzip(),
+        Err(error) => {
+            tool.set_wall_error(error.into());
+            (Vec::new(), Vec::new())
+        }
+    };
+    let index = previous.and_then(|old| walls.iter().position(|&id| old == id));
+    if index.is_none() && tool.get_from_wall() {
+        tool.set_from_wall(false);
+        tool.set_message("The wall changed. Check the selection before you continue.".into());
+    }
+    tool.set_wall_names(Rc::new(VecModel::from(labels)).into());
+    tool.set_wall_index(index.unwrap_or(0) as i32);
+    state.walls.replace(Some((target, walls)));
+}
+
+fn use_wall(tool: &PolygonTool, session: &mut Session, state: &State) -> Result<(), String> {
+    if !tool.get_from_wall() {
+        return Err("Open From wall and check the selection.".into());
+    }
+    if state.corners.row_count() != 0
+        || session.primitive_preview().is_some()
+        || session.is_agent_at_risk(&[])
+    {
+        return Err("Finish the current draft before starting a corridor.".into());
+    }
+    let walls = state.walls.borrow();
+    let (target, choices) = walls.as_ref().ok_or("Select a room or wall.")?;
+    if *target != session.edit_target() {
+        return Err("The room changed. Check the wall and try again.".into());
+    }
+    let wall = *choices
+        .get(tool.get_wall_index() as usize)
+        .ok_or("Choose a wall.")?;
+    let corridor = Corridor {
+        length: number(&tool.get_length(), "corridor length")?,
+        width: optional_number(&tool.get_width(), "corridor width")?,
+        offset: number(&tool.get_offset(), "corridor offset")?,
+        material: tool.get_material().into(),
+    };
+    drop(walls);
+    session.create_corridor(Actor::User, wall, corridor, true)?;
+    if !state.adopt(tool, session) {
+        return Err("The corridor has no polygon preview.".into());
+    }
+    Ok(())
 }
 
 fn row(point: DVec2) -> PolygonCorner {
@@ -154,6 +256,7 @@ fn changed(tool: &PolygonTool, session: &mut Session, state: &State) {
     follow_grid(tool, session);
     tool.set_ready(false);
     tool.set_message("".into());
+    refresh_walls(tool, session, state);
     let ready = match draft(tool, None) {
         Ok(draft) => {
             session.set_polygon_outline(outline(draft.axis, draft.start, &draft.points));
@@ -199,6 +302,17 @@ impl Controller {
         let state = Rc::new(State::default());
         let tool = app.global::<PolygonTool>();
         tool.set_corners(state.corners.clone().into());
+        tool.on_use_wall({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<PolygonTool>();
+                    if let Err(error) = use_wall(&tool, session, &state) {
+                        tool.set_message(error.into());
+                    }
+                });
+            }
+        });
         tool.on_edited({
             let (link, state) = (link.clone(), state.clone());
             move || {
@@ -320,13 +434,20 @@ impl Controller {
         tool.set_preview_due(false);
         tool.set_message("".into());
         tool.set_summary("".into());
-        if !self.adopt(&tool, session) {
+        self.state.walls.take();
+        tool.set_from_wall(false);
+        tool.set_length("256".into());
+        tool.set_width("".into());
+        tool.set_offset("0".into());
+        if !self.state.adopt(&tool, session) {
             clear_corners(&tool, session, &self.state);
             tool.set_material(material.into());
         }
         show_material(&tool, session);
     }
+}
 
+impl State {
     fn adopt(&self, tool: &PolygonTool, session: &mut Session) -> bool {
         let Some(preview) = session
             .primitive_preview()
@@ -337,10 +458,9 @@ impl Controller {
         let normal = preview.spec.axis.indices()[2];
         tool.set_plane_edited(true);
         tool.set_depth_edited(true);
-        self.state.token.set(Some(preview.token));
+        self.token.set(Some(preview.token));
         let points = &preview.spec.outline;
-        self.state
-            .corners
+        self.corners
             .set_vec(points.iter().copied().map(row).collect::<Vec<_>>());
         tool.set_axis(axis_index(preview.spec.axis));
         tool.set_start(format_number(preview.spec.mins[normal]).into());
@@ -357,7 +477,9 @@ impl Controller {
         ));
         true
     }
+}
 
+impl Controller {
     pub fn refresh(&self, session: &mut Session) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -368,7 +490,10 @@ impl Controller {
         }
         let tool = app.global::<PolygonTool>();
         let current = session.primitive_preview().map(|preview| preview.token);
-        if current.is_some() && current != self.state.token.get() && self.adopt(&tool, session) {
+        if current.is_some()
+            && current != self.state.token.get()
+            && self.state.adopt(&tool, session)
+        {
             show_material(&tool, session);
         } else if current != self.state.token.get() {
             self.state.token.set(None);
@@ -381,6 +506,7 @@ impl Controller {
                 changed(&tool, session, &self.state);
             }
         }
+        refresh_walls(&tool, session, &self.state);
     }
 
     pub fn refresh_material(&self, session: &Session) {
@@ -400,6 +526,9 @@ impl Controller {
         let tool = app.global::<PolygonTool>();
         if self.state.corners.row_count() >= MAX_CORNERS {
             return Err(format!("A polygon can have at most {MAX_CORNERS} corners."));
+        }
+        if self.state.corners.row_count() == 0 && tool.get_from_wall() {
+            return Err("Click Use wall or close From wall to draw individual corners.".into());
         }
         let picked = if needs_plane(&tool) {
             Some(session.polygon_drawing_plane(camera, pointer)?)

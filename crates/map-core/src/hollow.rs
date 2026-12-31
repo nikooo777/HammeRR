@@ -7,7 +7,7 @@ use crate::surface::FaceId;
 use crate::{Document, EditError, ObjectId, Plane, Transaction, clip, subobject};
 
 mod passages;
-pub use passages::{Passage, PassageSize};
+pub use passages::{Passage, PassageSize, corridor, corridor_walls};
 
 pub const MAX_BRUSHES: usize = 16;
 pub const MAX_PARTS: usize = 256;
@@ -65,45 +65,57 @@ struct SourceFace {
     ring: Vec<DVec3>,
 }
 
+fn source(document: &Document, id: u32) -> std::result::Result<Source<'_>, EditError> {
+    let (owner, solid) = subobject::solid(document, id)?;
+    let shape = subobject::topology(solid)?;
+    let faces = shape
+        .faces
+        .iter()
+        .map(|face| {
+            let side = solid
+                .sides
+                .iter()
+                .find(|side| side.id == face.side)
+                .unwrap();
+            SourceFace {
+                id: FaceId {
+                    solid: id,
+                    side: face.side,
+                },
+                plane: Plane::from_points(side.plane.0).unwrap(),
+                ring: face
+                    .vertices
+                    .iter()
+                    .map(|&i| shape.vertices[i].position)
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok(Source {
+        owner,
+        solid,
+        faces,
+    })
+}
+
 fn sources<'a>(
     document: &'a Document,
     ids: &[ObjectId],
 ) -> std::result::Result<Vec<Source<'a>>, EditError> {
     source_ids(document, ids)?
         .into_iter()
-        .map(|id| {
-            let (owner, solid) = subobject::solid(document, id)?;
-            let shape = subobject::topology(solid)?;
-            let faces = shape
-                .faces
-                .iter()
-                .map(|face| {
-                    let side = solid
-                        .sides
-                        .iter()
-                        .find(|side| side.id == face.side)
-                        .unwrap();
-                    SourceFace {
-                        id: FaceId {
-                            solid: id,
-                            side: face.side,
-                        },
-                        plane: Plane::from_points(side.plane.0).unwrap(),
-                        ring: face
-                            .vertices
-                            .iter()
-                            .map(|&i| shape.vertices[i].position)
-                            .collect(),
-                    }
-                })
-                .collect();
-            Ok(Source {
-                owner,
-                solid,
-                faces,
-            })
-        })
+        .map(|id| source(document, id))
         .collect()
+}
+
+fn require_flat_faces(solid: &Solid) -> std::result::Result<(), EditError> {
+    if solid.sides.iter().any(|side| side.displacement.is_some()) {
+        return Err(invalid(format!(
+            "Brush {} has displacements. Select a brush with flat faces.",
+            solid.id
+        )));
+    }
+    Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> EditError {
@@ -230,11 +242,7 @@ fn plan(
         if walls == 0 {
             return Err(invalid(format!("Brush {id}: keep at least one wall")));
         }
-        if source.sides.iter().any(|side| side.displacement.is_some()) {
-            return Err(invalid(format!(
-                "Brush {id} has displacements; hollowing is unsupported"
-            )));
-        }
+        require_flat_faces(source)?;
         let mut outer = source.clone();
         let mut inner = source.clone();
         let precise_outer = crate::brush::prepare_precise_edit(&mut outer)?;

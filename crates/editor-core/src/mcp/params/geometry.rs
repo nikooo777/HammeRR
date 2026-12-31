@@ -773,6 +773,17 @@ pub struct SurfacePlacementArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct CorridorArgs {
+    /// A vertical wall on a convex world brush with a flat floor and ceiling.
+    pub wall: FaceRef,
+    #[serde(default)]
+    pub preview: bool,
+    #[serde(flatten)]
+    pub corridor: crate::session::primitives::Corridor,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PolygonArgs {
     /// Boundary order; closing corner is implicit. Simple concave outlines are decomposed.
     pub outline: Vec<[f64; 2]>,

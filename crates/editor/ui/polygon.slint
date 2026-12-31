@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { FieldRow, Icon, IconButton, MaterialBlock, SectionHeader, Segmented, ToolPanel } from "kit.slint";
-import { Button, LineEdit } from "widgets.slint";
+import { FieldRow, Icon, IconButton, MaterialBlock, MutedText, SectionHeader, Segmented, ToolPanel } from "kit.slint";
+import { Button, ComboBox, LineEdit } from "widgets.slint";
 
 export struct PolygonCorner { u: string, v: string }
 
@@ -10,6 +10,14 @@ export global PolygonTool {
     in-out property <string> depth: "64";
     in-out property <bool> plane-edited;
     in-out property <bool> depth-edited;
+    in property <[string]> wall-names;
+    in property <string> wall-error;
+    in-out property <int> wall-index;
+    in-out property <bool> from-wall;
+    in-out property <string> length;
+    in-out property <string> width;
+    in-out property <string> offset;
+    callback use-wall();
     in-out property <string> material;
     in property <image> material-image;
     in property <[PolygonCorner]> corners;
@@ -30,7 +38,10 @@ export global PolygonTool {
 
 export component PolygonPanel inherits ToolPanel {
     title: "Draw polygon";
-    hint: PolygonTool.corners.length == 0 ? (PolygonTool.plane-edited
+    private property <bool> can-extend: PolygonTool.corners.length == 0 && (PolygonTool.wall-names.length > 0 || PolygonTool.wall-error != "");
+    private property <bool> extending: root.can-extend && PolygonTool.from-wall;
+    hint: root.extending ? "Extend a corridor at the wall angle. Keep the floor and ceiling heights."
+        : PolygonTool.corners.length == 0 ? (PolygonTool.plane-edited
         ? "Click in a view that faces the selected plane."
         : "Click a surface or a grid to start. Set Direction or Starts at to use a fixed plane.")
         : PolygonTool.corners.length < 3 ? "Click the next corners around the outline. It closes by itself."
@@ -43,7 +54,35 @@ export component PolygonPanel inherits ToolPanel {
     preview => { PolygonTool.preview(); }
     apply => { PolygonTool.apply(); }
     cancel => { PolygonTool.cancel(); }
-    FieldRow {
+    if root.can-extend: SectionHeader { text: "From wall"; inset: false; expanded <=> PolygonTool.from-wall; }
+    if root.extending && PolygonTool.wall-error != "": MutedText { text: PolygonTool.wall-error; wrap: word-wrap; }
+    if root.extending && PolygonTool.wall-error == "": VerticalLayout {
+        spacing: Theme.space;
+        if PolygonTool.wall-names.length == 1: MutedText { text: PolygonTool.wall-names[0]; wrap: word-wrap; }
+        if PolygonTool.wall-names.length > 1: FieldRow {
+            label: "Wall"; inset: false;
+            ComboBox { horizontal-stretch: 1; model: PolygonTool.wall-names; current-index <=> PolygonTool.wall-index; accessible-label: "Room wall"; }
+        }
+        FieldRow {
+            label: "Length"; inset: false;
+            LineEdit { horizontal-stretch: 1; text <=> PolygonTool.length; input-type: decimal; accessible-label: "Corridor length"; }
+        }
+        FieldRow {
+            label: "Width"; inset: false;
+            LineEdit { horizontal-stretch: 1; text <=> PolygonTool.width; input-type: decimal; placeholder-text: "Full wall"; accessible-label: "Corridor width"; }
+        }
+        FieldRow {
+            label: "Offset"; inset: false;
+            LineEdit { horizontal-stretch: 1; text <=> PolygonTool.offset; input-type: decimal; accessible-label: "Corridor offset"; }
+        }
+        MutedText { text: "A positive offset moves right as you look out of the room."; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: Theme.space;
+            Button { text: "Use wall"; clicked => { PolygonTool.use-wall(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    if !root.extending: FieldRow {
         label: "Direction"; inset: false;
         VerticalLayout {
             alignment: center;
@@ -51,17 +90,17 @@ export component PolygonPanel inherits ToolPanel {
         }
         Rectangle { horizontal-stretch: 1; }
     }
-    FieldRow {
+    if !root.extending: FieldRow {
         label: "Depth"; inset: false;
         LineEdit { horizontal-stretch: 1; text <=> PolygonTool.depth; input-type: decimal; accessible-label: "Depth"; edited => { PolygonTool.depth-edited = true; PolygonTool.edited(); } }
         Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
     }
-    FieldRow {
+    if !root.extending: FieldRow {
         label: "Starts at"; inset: false;
         LineEdit { horizontal-stretch: 1; text <=> PolygonTool.start; input-type: decimal; accessible-label: "Start position"; edited => { PolygonTool.plane-edited = true; PolygonTool.edited(); } }
         Text { text: PolygonTool.axis == 0 ? "on X" : PolygonTool.axis == 1 ? "on Y" : "on Z"; color: Theme.text-muted; vertical-alignment: center; }
     }
-    SectionHeader { text: "Corners"; detail: PolygonTool.corners.length > 0 ? PolygonTool.corners.length : ""; inset: false; collapsible: false; }
+    if !root.extending: SectionHeader { text: "Corners"; detail: PolygonTool.corners.length > 0 ? PolygonTool.corners.length : ""; inset: false; collapsible: false; }
     if PolygonTool.corners.length > 0: HorizontalLayout {
         spacing: Theme.space-sm;
         Rectangle { width: 20px; }

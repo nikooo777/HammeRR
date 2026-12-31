@@ -17,6 +17,19 @@ pub struct Preview {
     revision: u64,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct Corridor {
+    /// Distance out from the room wall, in units.
+    pub length: f64,
+    /// Total outside width. Omit to use the full wall.
+    pub width: Option<f64>,
+    /// Shift right from the midpoint when looking out of the room. Negative shifts left.
+    #[serde(default)]
+    pub offset: f64,
+    /// Material for the new solid. The room keeps its own materials.
+    pub material: String,
+}
+
 #[derive(Default)]
 pub struct State {
     pub(super) serial: u64,
@@ -28,6 +41,25 @@ pub fn spec_json(spec: &Spec) -> Value {
 }
 
 impl Session {
+    pub fn create_corridor(
+        &mut self,
+        actor: Actor,
+        wall: map_core::surface::FaceId,
+        corridor: Corridor,
+        preview: bool,
+    ) -> Result<Vec<ObjectId>, String> {
+        let spec = map_core::hollow::corridor(
+            &self.document,
+            wall,
+            corridor.length,
+            corridor.width,
+            corridor.offset,
+            &corridor.material,
+        )
+        .map_err(|error| error.to_string())?;
+        self.create_polygon(actor, spec, false, preview)
+    }
+
     pub fn create_polygon(
         &mut self,
         actor: Actor,

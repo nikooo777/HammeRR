@@ -45,6 +45,10 @@ If a binding has no valid receiver, change the binding or keep the wall.
 **Open shared faces** selects both sides of each full match. It keeps your
 other openings. Clear a checkbox to keep a wall.
 
+For an angled wall, use [**From wall**](polygon-brushes.md#extend-a-corridor-from-a-wall)
+in **Draw polygon**. Leave **Width** empty to match the wall. For a narrower
+corridor, set the width and cut a doorway.
+
 ### Cut a doorway
 
 1. Touch the end of a corridor to a room wall. A partial match is enough.

@@ -4,9 +4,10 @@ use glam::{DVec2, DVec3};
 use source_formats::vmf::{Side, Solid};
 
 use super::{Opening, Source, SourceFace, Spec, invalid};
-use crate::subobject::{EPSILON, MIN_EDGE};
+use crate::primitive::{Axis, MIN_SIZE, PolygonSpec};
+use crate::subobject::{EPSILON, MIN_EDGE, roundoff_tolerance};
 use crate::surface::FaceId;
-use crate::{EditError, Plane, carve, clip};
+use crate::{Document, EditError, ObjectId, Plane, carve, clip};
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct PassageSize {
@@ -24,6 +25,10 @@ pub struct Passage {
 }
 
 const AXIS_EPSILON: f64 = 1e-12;
+
+fn is_vertical_wall(normal: DVec3) -> bool {
+    normal.z.abs() <= AXIS_EPSILON
+}
 
 impl Passage {
     pub(super) fn opening(&self, solid: u32, thickness: f64) -> Option<Opening> {
@@ -54,6 +59,122 @@ fn bounds(ring: &[DVec3], across: DVec3) -> (DVec2, DVec2) {
     })
 }
 
+fn require_upright(room: &Source) -> Result<(), EditError> {
+    if room.faces.iter().any(|face| {
+        let n = face.plane.normal;
+        !is_vertical_wall(n) && n.truncate().length() > AXIS_EPSILON
+    }) {
+        return Err(invalid(format!(
+            "Brush {} needs vertical walls and a flat top and bottom.",
+            room.solid.id
+        )));
+    }
+    Ok(())
+}
+
+fn corridor_source(document: &Document, id: u32) -> Result<Source<'_>, EditError> {
+    let room = super::source(document, id)?;
+    if room.owner != ObjectId::Solid(id) {
+        return Err(invalid("Select a wall on a world brush."));
+    }
+    super::require_flat_faces(room.solid)?;
+    require_upright(&room)?;
+    Ok(room)
+}
+
+pub fn corridor_walls(document: &Document, id: u32) -> Result<Vec<(FaceId, DVec3)>, EditError> {
+    Ok(corridor_source(document, id)?
+        .faces
+        .into_iter()
+        .filter(|face| is_vertical_wall(face.plane.normal) && face.ring.len() == 4)
+        .map(|face| (face.id, face.plane.normal))
+        .collect())
+}
+
+pub fn corridor(
+    document: &Document,
+    wall: FaceId,
+    length: f64,
+    width: Option<f64>,
+    offset: f64,
+    material: &str,
+) -> Result<PolygonSpec, EditError> {
+    let room = corridor_source(document, wall.solid)?;
+    let face = room
+        .faces
+        .iter()
+        .find(|f| f.id == wall)
+        .ok_or_else(|| invalid(format!("Brush {} has no face {}.", wall.solid, wall.side)))?;
+    let normal = face.plane.normal;
+    let wrong_wall = || invalid("Select a vertical rectangular wall.");
+    if !is_vertical_wall(normal) || face.ring.len() != 4 {
+        return Err(wrong_wall());
+    }
+    let right = normal.cross(DVec3::Z).normalize();
+    let (lo, hi) = bounds(&face.ring, right);
+    let span = hi.x - lo.x;
+    let edge = |x: f64| {
+        let bottom = face
+            .ring
+            .iter()
+            .find(|p| (p.z - lo.y).abs() <= EPSILON && (p.dot(right) - x).abs() <= EPSILON)
+            .ok_or_else(wrong_wall)?;
+        let top = bottom.truncate().extend(hi.y);
+        if !face.ring.iter().any(|p| p.abs_diff_eq(top, EPSILON)) {
+            return Err(wrong_wall());
+        }
+        Ok(bottom.truncate())
+    };
+    let left_end = edge(lo.x)?;
+    let right_end = edge(hi.x)?;
+    if !offset.is_finite() {
+        return Err(invalid("The corridor offset must be finite."));
+    }
+    let width = width.unwrap_or(span);
+    for (name, value) in [("length", length), ("width", width)] {
+        if !value.is_finite() || value < MIN_SIZE {
+            return Err(invalid(format!(
+                "Corridor {name} must be finite and at least {MIN_SIZE} units."
+            )));
+        }
+    }
+    let roundoff = roundoff_tolerance(left_end.abs().max(right_end.abs()).max_element());
+    if width - span > roundoff {
+        return Err(invalid(format!(
+            "This wall is about {span:.3} units wide. Reduce the corridor width or leave it blank."
+        )));
+    }
+    let margin = (span - width).max(0.0) * 0.5;
+    if offset.abs() - margin > roundoff {
+        return Err(invalid(format!(
+            "The corridor extends past the wall. The offset limit is about ±{margin:.3} units."
+        )));
+    }
+    let right = right.truncate();
+    let inset = |gap: f64| {
+        if gap <= roundoff {
+            DVec2::ZERO
+        } else {
+            right * gap
+        }
+    };
+    let a = left_end + inset(margin + offset);
+    let b = right_end - inset(margin - offset);
+    if (b - a).normalize().distance(right) > AXIS_EPSILON {
+        return Err(invalid(
+            "Cannot align the corridor precisely. Increase the width or choose another wall.",
+        ));
+    }
+    let travel = normal.truncate() * length;
+    Ok(PolygonSpec {
+        outline: vec![a, b, b + travel, a + travel],
+        axis: Axis::Z,
+        base: lo.y,
+        depth: hi.y - lo.y,
+        material: material.into(),
+    })
+}
+
 fn contact(
     a: &Source,
     b: &Source,
@@ -69,7 +190,7 @@ fn contact(
     }
     for left in &a.faces {
         let normal = left.plane.normal;
-        if normal.z.abs() > AXIS_EPSILON {
+        if !is_vertical_wall(normal) {
             continue;
         }
         let across = DVec3::Z.cross(normal).normalize();
@@ -168,15 +289,7 @@ pub(super) fn plan(
         }
     }
     for room in sources {
-        if room.faces.iter().any(|face| {
-            let n = face.plane.normal;
-            n.z.abs() > AXIS_EPSILON && n.truncate().length() > AXIS_EPSILON
-        }) {
-            return Err(invalid(format!(
-                "Brush {} needs vertical walls and a flat top and bottom to cut passages.",
-                room.solid.id
-            )));
-        }
+        require_upright(room)?;
     }
     let mut passages = Vec::new();
     for (i, room) in sources.iter().enumerate() {

@@ -56,7 +56,8 @@ ceilings. To use the brush once at known coordinates, open **At an exact positio
 type the center, check the preview and click **Apply**.
 
 Painting goes from 0, the first texture, to 255, the second. The panel tells you
-when the material has only one texture.
+when the material has only one texture. Textured and baked views use the
+same 8-bit blend at each vertex. The VMF and BSP keep fractional values.
 
 ![A brush paints a dirt path from the lanterns to the graves](images/tool-terrain.png)
 

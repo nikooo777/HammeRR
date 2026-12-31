@@ -350,17 +350,21 @@ impl Channel {
                 let position = position.as_vec3();
                 mins = mins.min(position);
                 maxs = maxs.max(position);
-                let alpha = terrain
-                    .as_ref()
-                    .map_or(0.0, |terrain| terrain.alphas[index]);
+                let alpha = match &terrain {
+                    Some(terrain) => {
+                        crate::scene::terrain::paint_byte(index, terrain.alphas[index])
+                            .map_err(|error| format!("Baked face {}: {error}", plan.ordinal))?
+                    }
+                    None => 0,
+                };
                 channel.vertices.push(Vertex {
                     position: position.to_array(),
                     normal: normal.as_vec3().to_array(),
                     uv: [uv[0] as f32, uv[1] as f32],
-                    color: [255, 255, 255, alpha.round() as u8],
+                    color: [255, 255, 255, alpha],
                     lightmap: [luxel[0] as f32, luxel[1] as f32, 0.0],
                     smoothing: face.smoothing_groups,
-                    opacity: alpha / 255.0,
+                    opacity: f32::from(alpha) / 255.0,
                     texture_flags: 0,
                     tangent,
                     lighting_receiver: receiver,

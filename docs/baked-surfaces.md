@@ -104,7 +104,9 @@ Terrain texture coordinates follow the base quad, including sideways deformation
 Supported plain `LightmappedGeneric` cutout and translucent materials use mip-0
 nearest clamp/repeat sampling. Cutouts use the checked alpha-test reference;
 translucent surfaces use base-texture alpha with depth-ordered blending.
-Painted terrain blend values do not control opacity.
+Terrain paint mixes the two textures. It does not control opacity.
+Use **Textured** view with this layer hidden to see [overlays](overlays.md).
+Check point decals in CS:S.
 
 Lightmapped surfaces use face-local bilinear samples. Tangent normals use normalized squared projections onto the compiler's three-
 vector basis. SSBump inputs supply direct coefficients. Native shader weighting

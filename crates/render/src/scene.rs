@@ -842,7 +842,6 @@ impl Builder<'_> {
                         self.surface_outline(id, &face.vertices);
                         continue;
                     };
-                    self.stats.displacements += 1;
                     let triangles = displacement.triangles();
                     self.add_displacement(
                         material,
@@ -973,7 +972,6 @@ impl Builder<'_> {
                         );
                     }
                     Surface::Terrain(patch) => {
-                        self.stats.displacements += 1;
                         self.add_displacement(
                             material,
                             &patch.mesh,
@@ -1317,6 +1315,20 @@ impl Builder<'_> {
         source: (FaceId, &source_formats::vmf::Side, DVec3, bool),
     ) {
         let (face, side, normal, owner_supported) = source;
+        let paint = match terrain::paint_bytes(mesh) {
+            Ok(paint) => paint,
+            Err(error) => {
+                self.exclude_terrain_geometry(face, &side.material, triangles.len(), &error);
+                self.issues.push(self.surface_issue(face, error));
+                self.lines.extend(displacement_lines(
+                    mesh,
+                    triangles.iter().copied(),
+                    SELECTED_EDGE,
+                ));
+                return;
+            }
+        };
+        self.stats.displacements += 1;
         let emission = self.surface_emission(material, face, owner_supported);
         let info = self.library.get(material);
         let size = glam::DVec2::new(f64::from(info.width), f64::from(info.height));
@@ -1439,12 +1451,7 @@ impl Builder<'_> {
             position: mesh.positions[i].as_vec3().to_array(),
             normal: normals[i].map(|value| value as f32),
             uv: coordinates[i],
-            color: [
-                tint[0],
-                tint[1],
-                tint[2],
-                mesh.alphas[i].clamp(0.0, 255.0) as u8,
-            ],
+            color: [tint[0], tint[1], tint[2], paint[i]],
             lightmap: lightmap_vertex(side, mesh.base_positions[i]),
             smoothing: side.smoothing_groups.unwrap_or(0),
             opacity: 1.0,

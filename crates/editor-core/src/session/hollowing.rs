@@ -33,6 +33,23 @@ pub struct State {
     serial: u64,
 }
 
+fn passages_json(passages: &hollow::Passages) -> Value {
+    let fields = |size: hollow::PassageSize| json!({"width": size.width, "height": size.height, "offset": size.offset, "sill": size.sill});
+    let mut settings = fields(passages.common);
+    settings["overrides"] = Value::Array(
+        passages
+            .overrides
+            .iter()
+            .map(|(brushes, size)| {
+                let mut entry = fields(*size);
+                entry["brushes"] = json!(brushes);
+                entry
+            })
+            .collect(),
+    );
+    settings
+}
+
 pub fn result_json(result: &hollow::Result) -> Value {
     json!({
         "objects": result.objects.iter().copied().map(id_string).collect::<Vec<_>>(),
@@ -265,7 +282,7 @@ impl Session {
                 "revision": preview.revision, "thickness": preview.spec.thickness,
                 "outward": preview.spec.outward,
                 "open_faces": preview.spec.open_faces.iter().copied().map(face_json).collect::<Vec<_>>(),
-                "passages": preview.spec.passages.map(|size| json!({"width": size.width, "height": size.height})),
+                "passages": preview.spec.passages.as_ref().map(passages_json),
                 "result": result_json(&preview.result),
                 "cubemap_bindings": preview.cubemap_bindings.report()
             })),

@@ -415,6 +415,26 @@ dimension to fit it. Use inset walls and keep the contact faces out of
 `open_faces`. Omit `open_shared`. All selected brushes must connect.
 Check the face pairs, centers and clear sizes in `preview.result.passages`.
 
+Use `passages.overrides` for [individual openings](brush-tools.md#cut-a-window-beside-a-door).
+Each entry replaces the shared settings for two touching brush IDs.
+Use each pair once, in either order. This example keeps a 56 × 104 door
+at other contacts and cuts a raised opening between brushes 2 and 4.
+
+```json
+{
+  "passages": {
+    "width": 56, "height": 104,
+    "overrides": [
+      {"brushes": [2, 4], "width": 48, "height": 48, "sill": 56, "offset": 12}
+    ]
+  }
+}
+```
+
+`sill` measures up from the higher floor. A positive `offset` moves right
+as you look out of the lower-numbered brush. Both default to zero.
+Omit `height` to fit above the sill. A nonzero offset requires a width.
+
 Call `look_inside_hollow` with the token and a zero-based cavity `index`.
 To aim at an exit, set `opening` to its zero-based index in that cavity's
 `openings`. Each entry gives the source side, inside center and connecting

@@ -1,8 +1,12 @@
 import { Theme } from "theme.slint";
 import { AdaptiveFieldRow, FieldRow, MutedText, SectionHeader, Segmented, ToolPanel } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit } from "widgets.slint";
 
 export struct OpeningRow { key: string, heading: string, label: string, open: bool }
+export struct PassageRow {
+    from-brush: string, to-brush: string, separate: bool,
+    opening-width: string, opening-height: string, offset: string, sill: string,
+}
 
 export global HollowTool {
     in property <[OpeningRow]> faces;
@@ -14,13 +18,16 @@ export global HollowTool {
     in property <bool> ready;
     in-out property <bool> preview-due;
     in property <[[string]]> views;
-    in-out property <int> cavity: 1;
+    in property <[string]> rooms;
+    in-out property <int> cavity;
     in-out property <int> opening;
     in-out property <int> direction;
     in-out property <string> thickness: "16";
     in-out property <bool> cut-passages;
-    in-out property <string> passage-width;
-    in-out property <string> passage-height;
+    in-out property <[PassageRow]> passages;
+    in property <[string]> passage-names;
+    in-out property <int> passage-index;
+    callback separate-passage(int, bool);
     callback edited();
     callback choose-opening(string);
     callback open-shared();
@@ -31,9 +38,22 @@ export global HollowTool {
     callback cancel();
 }
 
+component PassageField inherits FieldRow {
+    in-out property <string> value;
+    in property <string> placeholder: "Fit";
+    inset: false;
+    LineEdit {
+        text <=> root.value;
+        placeholder-text: root.placeholder;
+        input-type: decimal;
+        accessible-label: "Passage " + root.label;
+        edited => { HollowTool.edited(); }
+    }
+}
+
 export component HollowPanel inherits ToolPanel {
     private property <bool> several: HollowTool.faces.length > 0 && HollowTool.faces[0].heading != "";
-    private property <[string]> views: HollowTool.views.length >= HollowTool.cavity ? HollowTool.views[HollowTool.cavity - 1] : [];
+    private property <[string]> views: HollowTool.views.length > HollowTool.cavity ? HollowTool.views[HollowTool.cavity] : [];
     title: "Hollow";
     hint: HollowTool.faces.length == 0 ? "Select the brushes to hollow." : "";
     summary: HollowTool.summary;
@@ -66,27 +86,53 @@ export component HollowPanel inherits ToolPanel {
     }
     if HollowTool.cut-passages: VerticalLayout {
         spacing: Theme.space;
-        FieldRow {
-            label: "Width"; inset: false;
-            LineEdit { horizontal-stretch: 1; text <=> HollowTool.passage-width; placeholder-text: "Fit"; input-type: decimal; accessible-label: "Passage width"; edited => { HollowTool.edited(); } }
+        if HollowTool.passages.length > 2 || (HollowTool.passages.length == 2 && HollowTool.passages[1].separate): FieldRow {
+            label: "Passage"; inset: false;
+            ComboBox {
+                horizontal-stretch: 1;
+                accessible-label: "Passage settings";
+                model: HollowTool.passage-names;
+                current-index <=> HollowTool.passage-index;
+            }
         }
-        FieldRow {
-            label: "Height"; inset: false;
-            LineEdit { horizontal-stretch: 1; text <=> HollowTool.passage-height; placeholder-text: "Fit"; input-type: decimal; accessible-label: "Passage height"; edited => { HollowTool.edited(); } }
+        VerticalLayout {
+            for row[i] in HollowTool.passages: VerticalLayout {
+                if i == HollowTool.passage-index: VerticalLayout {
+                    spacing: Theme.space;
+                    if i > 0: CheckBox {
+                        text: "Use separate settings";
+                        checked: row.separate;
+                        toggled => { HollowTool.separate-passage(i, self.checked); }
+                    }
+                    if i == 0 || row.separate: VerticalLayout {
+                        spacing: Theme.space;
+                        PassageField { label: "Width"; value <=> row.opening-width; }
+                        PassageField { label: "Height"; value <=> row.opening-height; }
+                        PassageField { label: "Offset"; value <=> row.offset; placeholder: "0"; }
+                        PassageField { label: "Sill"; value <=> row.sill; placeholder: "0"; }
+                        MutedText {
+                            text: "Positive offset moves right from " + (i > 0 ? "brush " + row.from-brush :
+                                HollowTool.passages.length == 2 ? "brush " + HollowTool.passages[1].from-brush : "the lower brush ID") +
+                                ". Sill starts at the higher floor.";
+                            wrap: word-wrap;
+                        }
+                    }
+                    if i > 0 && !row.separate: MutedText { text: "This passage uses the shared settings."; wrap: word-wrap; }
+                }
+            }
         }
-        MutedText { text: "Centered above the higher floor. Leave a size blank to fit."; wrap: word-wrap; }
     }
     if HollowTool.views.length > 0: VerticalLayout {
         spacing: Theme.space;
         SectionHeader { text: "Look inside"; collapsible: false; inset: false; }
         if HollowTool.views.length > 1: FieldRow {
             label: "Room"; inset: false;
-            SpinBox {
-                width: 90px; minimum: 1; maximum: max(1, HollowTool.views.length);
-                value <=> HollowTool.cavity;
-                edited => { HollowTool.opening = 0; }
+            ComboBox {
+                horizontal-stretch: 1; accessible-label: "Room";
+                model: HollowTool.rooms;
+                current-index <=> HollowTool.cavity;
+                selected => { HollowTool.opening = 0; }
             }
-            Rectangle { horizontal-stretch: 1; }
         }
         if root.views.length > 2: FieldRow {
             label: "Look at"; inset: false;
@@ -110,7 +156,7 @@ export component HollowPanel inherits ToolPanel {
         spacing: Theme.space;
         Button {
             text: "Open shared faces";
-            clicked => { if root.settle-preview() { HollowTool.open-shared(); } }
+            clicked => { if root.settle-preview() && !root.preview-due { HollowTool.open-shared(); } }
         }
         Rectangle { horizontal-stretch: 1; }
     }

@@ -7,7 +7,7 @@ use crate::surface::FaceId;
 use crate::{Document, EditError, ObjectId, Plane, Transaction, clip, subobject};
 
 mod passages;
-pub use passages::{Passage, PassageSize, corridor, corridor_walls};
+pub use passages::{Passage, PassageSize, Passages, corridor, corridor_walls};
 
 pub const MAX_BRUSHES: usize = 16;
 pub const MAX_PARTS: usize = 256;
@@ -17,7 +17,7 @@ pub struct Spec {
     pub thickness: f64,
     pub outward: bool,
     pub open_faces: BTreeSet<FaceId>,
-    pub passages: Option<PassageSize>,
+    pub passages: Option<Passages>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,8 +219,8 @@ fn plan(
             )));
         }
     }
-    let passages = match spec.passages {
-        Some(size) => passages::plan(&sources, spec, size)?,
+    let passages = match &spec.passages {
+        Some(settings) => passages::plan(&sources, spec, settings)?,
         None => Vec::new(),
     };
     let mut shells = Vec::new();

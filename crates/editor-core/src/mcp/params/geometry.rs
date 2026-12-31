@@ -1,12 +1,63 @@
 use super::*;
+use map_core::hollow::{PassageSize, Passages};
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct OpeningSize {
+    /// Clear width. Omit to fill the available span.
+    width: Option<f64>,
+    /// Clear height. Omit to fit above the sill.
+    height: Option<f64>,
+    /// From center, positive to the right looking out of the lower-numbered brush.
+    #[serde(default)]
+    offset: f64,
+    /// Height of the bottom edge above the higher inside floor.
+    #[serde(default)]
+    sill: f64,
+}
+
+impl From<OpeningSize> for PassageSize {
+    fn from(size: OpeningSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+            offset: size.offset,
+            sill: size.sill,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PassageOverride {
+    /// Two touching source brush IDs, in either order. Each pair can appear once.
+    brushes: [u32; 2],
+    #[serde(flatten)]
+    size: OpeningSize,
+}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct PassageArgs {
-    /// Center the passage in the clear span. Omit to fit the width.
-    pub(in crate::mcp) width: Option<f64>,
-    /// Measure up from the higher inside floor. Omit to fit the height.
-    pub(in crate::mcp) height: Option<f64>,
+    #[serde(flatten)]
+    common: OpeningSize,
+    /// Replace all four settings at each named contact. Omitted dimensions fit.
+    #[serde(default)]
+    overrides: Vec<PassageOverride>,
+}
+
+impl PassageArgs {
+    pub(in crate::mcp) fn into_passages(self) -> Result<Passages, String> {
+        let mut passages = Passages {
+            common: self.common.into(),
+            ..Default::default()
+        };
+        for entry in self.overrides {
+            passages
+                .customize(entry.brushes, entry.size.into())
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(passages)
+    }
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

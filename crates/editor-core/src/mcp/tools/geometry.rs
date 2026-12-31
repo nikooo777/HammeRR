@@ -284,7 +284,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview hollowing selected brushes or brush entities. open_faces omits whole faces. open_shared adds exact opposing pairs. For partial or full contacts use passages instead. It cuts through both inset walls of connected upright brushes with flat floors and ceilings. Keep contact faces closed. Set width and height in units or omit either to fit. Each brush must keep a wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls. True expands outside and keeps the original cavity. Use the latest stamp from get_hollow_preview. At most 16 brushes, 64 sides each and 256 output walls. Displacements, ambiguous IDs and invalid geometry reject atomically. render_view uses the draft. Apply/Cancel use its decimal-string token. Changed selection and competing geometry previews invalidate it."
+        description = "Preview hollowing selected brushes or brush entities. open_faces omits whole faces. open_shared adds exact opposing pairs. For partial or full contacts use passages instead. It cuts through both inset walls of connected upright brushes with flat floors and ceilings. Keep contact faces closed. Width and height fit by default. Set offset for lateral placement and sill to raise the opening. passages.overrides replaces settings per brush pair. Each brush must keep a wall. Thickness is 0.125–4096 units along face normals. outward=false insets walls. True expands outside and keeps the original cavity. Use the latest stamp from get_hollow_preview. At most 16 brushes, 64 sides each and 256 output walls. Displacements, ambiguous IDs and invalid geometry reject atomically. render_view uses the draft. Apply/Cancel use its decimal-string token. Changed selection and competing geometry previews invalidate it."
     )]
     pub(in crate::mcp) fn preview_hollow(
         &self,
@@ -299,10 +299,7 @@ impl EditorServer {
                     thickness: args.thickness,
                     outward: args.outward,
                     open_faces: args.open_faces.iter().map(face_id).collect(),
-                    passages: args.passages.map(|size| map_core::hollow::PassageSize {
-                        width: size.width,
-                        height: size.height,
-                    }),
+                    passages: args.passages.map(PassageArgs::into_passages).transpose()?,
                 },
                 args.open_shared,
                 &args.stamp,

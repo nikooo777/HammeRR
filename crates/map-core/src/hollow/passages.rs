@@ -1,18 +1,105 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use glam::{DVec2, DVec3};
 use source_formats::vmf::{Side, Solid};
 
 use super::{Opening, Source, SourceFace, Spec, invalid};
-use crate::primitive::{Axis, MIN_SIZE, PolygonSpec};
+use crate::primitive::{Axis, MAX_COORDINATE, MIN_SIZE, PolygonSpec};
 use crate::subobject::{EPSILON, MIN_EDGE, roundoff_tolerance};
 use crate::surface::FaceId;
 use crate::{Document, EditError, ObjectId, Plane, carve, clip};
 
-#[derive(Debug, Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
 pub struct PassageSize {
     pub width: Option<f64>,
     pub height: Option<f64>,
+    pub offset: f64,
+    pub sill: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Passages {
+    pub common: PassageSize,
+    pub overrides: BTreeMap<[u32; 2], PassageSize>,
+}
+
+impl Passages {
+    pub fn customize(&mut self, mut pair: [u32; 2], size: PassageSize) -> Result<(), EditError> {
+        pair.sort_unstable();
+        let [a, b] = pair;
+        if a == b {
+            return Err(invalid("A passage needs two different brushes."));
+        }
+        if self.overrides.len() >= super::MAX_BRUSHES * (super::MAX_BRUSHES - 1) / 2 {
+            return Err(invalid("Too many pairs for the selected brushes."));
+        }
+        let Entry::Vacant(entry) = self.overrides.entry(pair) else {
+            return Err(invalid(format!(
+                "Specify the passage between brushes {a} and {b} only once."
+            )));
+        };
+        entry.insert(size);
+        Ok(())
+    }
+}
+
+impl PassageSize {
+    fn validate(self) -> Result<(), EditError> {
+        for (name, value) in [("width", self.width), ("height", self.height)] {
+            if value.is_some_and(|v| !v.is_finite() || v <= MIN_EDGE) {
+                return Err(invalid(format!(
+                    "Passage {name} must exceed {MIN_EDGE} units. Leave it blank to fit."
+                )));
+            }
+        }
+        if !self.offset.is_finite() {
+            return Err(invalid("The passage offset must be finite."));
+        }
+        if self.width.is_none() && self.offset != 0.0 {
+            return Err(invalid("Set a width before shifting a passage."));
+        }
+        if !self.sill.is_finite() || (self.sill != 0.0 && self.sill <= MIN_EDGE) {
+            return Err(invalid(format!(
+                "The passage sill must be zero or higher than {MIN_EDGE} units."
+            )));
+        }
+        Ok(())
+    }
+
+    fn fit(self, space: DVec2, roundoff: f64) -> Result<(f64, f64, f64), EditError> {
+        let limit = |name: &str, value: f64, maximum: f64| {
+            let gap = maximum - value;
+            if gap.abs() <= roundoff {
+                return Ok(maximum);
+            }
+            if gap < 0.0 {
+                return Err(invalid(format!(
+                    "The maximum {name} is about {maximum:.3} units."
+                )));
+            }
+            if gap <= MIN_EDGE {
+                return Err(invalid(format!(
+                    "The {name} leaves a sliver. Fit the edge or leave more than {MIN_EDGE} units."
+                )));
+            }
+            Ok(value)
+        };
+        let clear = space.y - self.sill;
+        if clear <= MIN_EDGE {
+            return Err(invalid(format!(
+                "Lower the sill. The clear height before the sill is about {:.3} units.",
+                space.y
+            )));
+        }
+        let width = limit("width", self.width.unwrap_or(space.x), space.x)?;
+        let height = limit("height above the sill", self.height.unwrap_or(clear), clear)?;
+        let offset = limit(
+            "offset in either direction",
+            self.offset.abs(),
+            (space.x - width) * 0.5,
+        )?;
+        Ok((width, height, offset.copysign(self.offset)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +118,10 @@ fn is_vertical_wall(normal: DVec3) -> bool {
 }
 
 impl Passage {
+    pub fn pair(&self) -> [u32; 2] {
+        self.faces.map(|face| face.solid)
+    }
+
     pub(super) fn opening(&self, solid: u32, thickness: f64) -> Option<Opening> {
         let index = self.faces.iter().position(|f| f.solid == solid)?;
         let normal = self.across.cross(DVec3::Z);
@@ -208,6 +299,13 @@ fn contact(
             if (max.min(other_max) - min.max(other_min)).min_element() <= EPSILON {
                 continue;
             }
+            let roundoff = roundoff_tolerance(
+                left.ring
+                    .iter()
+                    .chain(&right.ring)
+                    .map(|p| p.abs().max_element())
+                    .fold(0.0, f64::max),
+            );
             let mut ring = left.ring.clone();
             for (room, wall) in [(a, left), (b, right)] {
                 if spec.open_faces.contains(&wall.id) {
@@ -216,7 +314,7 @@ fn contact(
                         wall.id.solid, wall.id.side
                     )));
                 }
-                ring = through_wall(ring, room, wall, spec);
+                ring = through_wall(ring, room, wall, spec, roundoff);
             }
             let (lo, hi) = bounds(&ring, across);
             let space = hi - lo;
@@ -226,19 +324,13 @@ fn contact(
                     pair()
                 )));
             }
-            let width = size.width.unwrap_or(space.x);
-            let height = size.height.unwrap_or(space.y);
-            if width > space.x + EPSILON || height > space.y + EPSILON {
-                return Err(invalid(format!(
-                    "{} have about {:.3} × {:.3} units. Reduce the size or leave it blank to fit.",
-                    pair(),
-                    space.x,
-                    space.y
-                )));
-            }
+            let (width, height, offset) = size
+                .fit(space, roundoff)
+                .map_err(|e| invalid(format!("{}: {e}", pair())))?;
+            // Sources are sorted by brush ID. Across points left looking out of the first room.
             let center = normal * left.plane.dist
-                + across * (lo.x + space.x * 0.5)
-                + DVec3::Z * (lo.y + height * 0.5);
+                + across * (lo.x + space.x * 0.5 - offset)
+                + DVec3::Z * (lo.y + size.sill + height * 0.5);
             return Ok(Some(Passage {
                 faces: [left.id, right.id],
                 center,
@@ -251,7 +343,13 @@ fn contact(
     Ok(None)
 }
 
-fn through_wall(mut ring: Vec<DVec3>, room: &Source, wall: &SourceFace, spec: &Spec) -> Vec<DVec3> {
+fn through_wall(
+    mut ring: Vec<DVec3>,
+    room: &Source,
+    wall: &SourceFace,
+    spec: &Spec,
+    roundoff: f64,
+) -> Vec<DVec3> {
     let travel = -wall.plane.normal * spec.thickness;
     for face in &room.faces {
         if face.id == wall.id {
@@ -263,7 +361,7 @@ fn through_wall(mut ring: Vec<DVec3>, room: &Source, wall: &SourceFace, spec: &S
         }
         // The opening must fit at both ends of the wall, including at angled corners.
         limit.dist -= limit.normal.dot(travel).max(0.0);
-        ring = limit.clip_behind_with_epsilon(&ring, EPSILON);
+        ring = limit.clip_behind_with_epsilon(&ring, roundoff);
     }
     ring
 }
@@ -271,7 +369,7 @@ fn through_wall(mut ring: Vec<DVec3>, room: &Source, wall: &SourceFace, spec: &S
 pub(super) fn plan(
     sources: &[Source],
     spec: &Spec,
-    size: PassageSize,
+    settings: &Passages,
 ) -> Result<Vec<Passage>, EditError> {
     if spec.outward {
         return Err(invalid("Use Inside walls to cut passages."));
@@ -281,12 +379,10 @@ pub(super) fn plan(
             "Select at least two touching brushes to cut passages.",
         ));
     }
-    for (name, value) in [("width", size.width), ("height", size.height)] {
-        if value.is_some_and(|v| !v.is_finite() || v <= MIN_EDGE) {
-            return Err(invalid(format!(
-                "Passage {name} must exceed {MIN_EDGE} units. Leave it blank to fit."
-            )));
-        }
+    settings.common.validate()?;
+    for ([a, b], size) in &settings.overrides {
+        size.validate()
+            .map_err(|e| invalid(format!("Brushes {a} and {b}: {e}")))?;
     }
     for room in sources {
         require_upright(room)?;
@@ -294,16 +390,31 @@ pub(super) fn plan(
     let mut passages = Vec::new();
     for (i, room) in sources.iter().enumerate() {
         for other in &sources[i + 1..] {
+            let pair = [room.solid.id, other.solid.id];
+            let size = settings
+                .overrides
+                .get(&pair)
+                .copied()
+                .unwrap_or(settings.common);
             if let Some(passage) = contact(room, other, spec, size)? {
                 passages.push(passage);
             }
         }
     }
+    if let Some([a, b]) = settings
+        .overrides
+        .keys()
+        .find(|&&pair| !passages.iter().any(|p| p.pair() == pair))
+    {
+        return Err(invalid(format!(
+            "No passage between brushes {a} and {b}. Select both brushes and join their walls."
+        )));
+    }
     let mut linked = BTreeSet::from([sources[0].solid.id]);
     loop {
         let before = linked.len();
         for passage in &passages {
-            let ends = passage.faces.map(|face| face.solid);
+            let ends = passage.pair();
             if ends.iter().any(|id| linked.contains(id)) {
                 linked.extend(ends);
             }
@@ -341,29 +452,45 @@ pub(super) fn cut_wall(
     let mut pieces = vec![part];
     let limit =
         || invalid("Hollowing would create more than 256 wall brushes. Use a smaller selection.");
-    for passage in passages.iter().filter(|p| p.faces.contains(&face)) {
+    let mut openings = passages.iter().filter(|p| p.faces.contains(&face));
+    while let Some(passage) = openings.next() {
         let mut next = Vec::new();
-        let planes = [(passage.across, passage.width), (DVec3::Z, passage.height)]
-            .into_iter()
-            .flat_map(|(axis, size)| {
-                [axis, -axis].map(|normal| {
-                    (
-                        Plane {
-                            normal,
-                            dist: normal.dot(passage.center) + size * 0.5,
-                        },
-                        wall,
-                    )
-                })
+        let mut axes = [(passage.across, passage.width), (DVec3::Z, passage.height)];
+        // Separate stacked openings before a jamb can split the next opening.
+        if openings.clone().any(|other| {
+            (other.center - passage.center).dot(passage.across).abs()
+                < (passage.width + other.width) * 0.5
+        }) && openings.clone().all(|other| {
+            (other.center.z - passage.center.z).abs() >= (passage.height + other.height) * 0.5
+        }) {
+            axes.swap(0, 1);
+        }
+        let planes = axes.into_iter().flat_map(|(axis, size)| {
+            [axis, -axis].map(|normal| {
+                (
+                    Plane {
+                        normal,
+                        dist: normal.dot(passage.center) + size * 0.5,
+                    },
+                    wall,
+                )
             })
-            .collect::<Vec<_>>();
+        });
         for piece in &pieces {
-            next.extend(carve::subtract_planes(
+            let cut = carve::subtract_planes(
                 piece,
-                planes.iter().copied(),
-                EPSILON,
+                planes.clone(),
+                roundoff_tolerance(MAX_COORDINATE),
                 jamb,
-            )?);
+            )
+            .map_err(|error| {
+                let [a, b] = passage.pair();
+                invalid(format!(
+                    "Passage between brushes {a} and {b}, wall {}: {error}",
+                    face.side
+                ))
+            })?;
+            next.extend(cut);
             if parts.len() + next.len() > remaining {
                 return Err(limit());
             }

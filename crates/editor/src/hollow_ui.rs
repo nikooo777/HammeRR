@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use map_core::{
-    hollow::{PassageSize, Spec},
+    hollow::{PassageSize, Passages, Spec},
     surface::FaceId,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -12,8 +12,8 @@ use crate::docked_tool::{
     Link, face_label, has_same_selection, number, optional_number, selection_stamp,
 };
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, Session};
-use crate::{AppWindow, HollowTool, OpeningRow};
+use crate::session::{Actor, Session, hollowing::Preview};
+use crate::{AppWindow, HollowTool, OpeningRow, PassageRow};
 
 fn key(face: FaceId) -> String {
     format!("{}:{}", face.solid, face.side)
@@ -33,19 +33,96 @@ fn openings(tool: &HollowTool) -> Result<BTreeSet<FaceId>, String> {
         .collect()
 }
 
+fn dimensions(row: &PassageRow) -> Result<PassageSize, String> {
+    Ok(PassageSize {
+        width: optional_number(&row.opening_width, "passage width")?,
+        height: optional_number(&row.opening_height, "passage height")?,
+        offset: optional_number(&row.offset, "passage offset")?.unwrap_or(0.0),
+        sill: optional_number(&row.sill, "passage sill")?.unwrap_or(0.0),
+    })
+}
+
+fn brush_pair(row: &PassageRow) -> Result<[u32; 2], String> {
+    let brush = |id: &str| id.parse().map_err(|_| "Invalid passage brush.".to_owned());
+    Ok([brush(&row.from_brush)?, brush(&row.to_brush)?])
+}
+
+fn passage_settings(tool: &HollowTool) -> Result<Passages, String> {
+    let rows = tool.get_passages();
+    let mut settings = Passages {
+        common: dimensions(&rows.row_data(0).ok_or("Select the brushes to connect.")?)?,
+        ..Default::default()
+    };
+    for row in rows.iter().skip(1).filter(|row| row.separate) {
+        let pair = brush_pair(&row)?;
+        let size =
+            dimensions(&row).map_err(|e| format!("Brushes {} and {}: {e}", pair[0], pair[1]))?;
+        settings.customize(pair, size).map_err(|e| e.to_string())?;
+    }
+    Ok(settings)
+}
+
+fn passage_row(size: PassageSize) -> PassageRow {
+    let field = |value: Option<f64>| value.map(|v| v.to_string()).unwrap_or_default().into();
+    PassageRow {
+        opening_width: field(size.width),
+        opening_height: field(size.height),
+        offset: field((size.offset != 0.0).then_some(size.offset)),
+        sill: field((size.sill != 0.0).then_some(size.sill)),
+        ..Default::default()
+    }
+}
+
+fn refresh_passages(tool: &HollowTool, preview: Option<&Preview>, replace: bool) {
+    let plan = preview.and_then(|p| {
+        p.spec
+            .passages
+            .as_ref()
+            .map(|settings| (settings, &p.result.passages))
+    });
+    if !replace
+        && plan.is_none_or(|(_, contacts)| {
+            tool.get_passages()
+                .iter()
+                .skip(1)
+                .map(|row| brush_pair(&row))
+                .eq(contacts.iter().map(|p| Ok(p.pair())))
+        })
+    {
+        return;
+    }
+    let mut names = vec!["Shared".into()];
+    let mut rows = vec![passage_row(
+        plan.map(|(settings, _)| settings.common)
+            .unwrap_or_default(),
+    )];
+    if let Some((settings, contacts)) = plan {
+        for contact in contacts {
+            let pair @ [from, to] = contact.pair();
+            let custom = settings.overrides.get(&pair);
+            names.push(format!("Brush {from} → {to}").into());
+            rows.push(PassageRow {
+                from_brush: from.to_string().into(),
+                to_brush: to.to_string().into(),
+                separate: custom.is_some(),
+                ..passage_row(*custom.unwrap_or(&settings.common))
+            });
+        }
+    }
+    tool.set_passage_index(0);
+    tool.set_passage_names(ModelRc::new(VecModel::from(names)));
+    tool.set_passages(ModelRc::new(VecModel::from(rows)));
+}
+
 fn spec(tool: &HollowTool) -> Result<Spec, String> {
     Ok(Spec {
         thickness: number(&tool.get_thickness(), "wall thickness")?,
         outward: tool.get_direction() == 1,
         open_faces: openings(tool)?,
-        passages: if tool.get_cut_passages() {
-            Some(PassageSize {
-                width: optional_number(&tool.get_passage_width(), "passage width")?,
-                height: optional_number(&tool.get_passage_height(), "passage height")?,
-            })
-        } else {
-            None
-        },
+        passages: tool
+            .get_cut_passages()
+            .then(|| passage_settings(tool))
+            .transpose()?,
     })
 }
 
@@ -65,20 +142,17 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     }
     tool.set_stamp(session.hollow_stamp().into());
     let preview = session.hollow_preview();
-    let chosen = if let Some(new) = preview.filter(|p| Some(p.token) != token(tool).ok()) {
+    let same_selection = has_same_selection(&tool.get_source(), &source);
+    let incoming = preview.filter(|p| Some(p.token) != token(tool).ok());
+    refresh_passages(tool, preview, incoming.is_some() || !same_selection);
+    let chosen = if let Some(new) = incoming {
         tool.set_preview_due(false);
         tool.set_message("".into());
         tool.set_thickness(new.spec.thickness.to_string().into());
         tool.set_direction(i32::from(new.spec.outward));
         tool.set_cut_passages(new.spec.passages.is_some());
-        if let Some(size) = new.spec.passages {
-            let field =
-                |value: Option<f64>| value.map(|v| v.to_string()).unwrap_or_default().into();
-            tool.set_passage_width(field(size.width));
-            tool.set_passage_height(field(size.height));
-        }
         new.spec.open_faces.clone()
-    } else if has_same_selection(&tool.get_source(), &source) {
+    } else if same_selection {
         match openings(tool) {
             Ok(chosen) => chosen,
             Err(error) => {
@@ -119,6 +193,9 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     let Some(preview) = preview else {
         tool.set_token("".into());
         tool.set_ready(false);
+        tool.set_cavity(0);
+        tool.set_opening(0);
+        tool.set_rooms(ModelRc::default());
         tool.set_views(ModelRc::default());
         tool.set_summary("".into());
         return;
@@ -126,8 +203,10 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     tool.set_token(preview.token.to_string().into());
     tool.set_ready(spec(tool).is_ok_and(|request| request == preview.spec));
     let result = &preview.result;
-    tool.set_cavity(tool.get_cavity().clamp(1, result.cavities.len() as i32));
-    tool.set_opening(0);
+    let rooms = result
+        .cavities
+        .iter()
+        .map(|room| format!("Brush {}", room.source).into());
     let views = result.cavities.iter().map(|room| {
         let labels = room.openings.iter().map(|opening| match opening.to_brush {
             Some(id) => format!("To brush {id}").into(),
@@ -137,7 +216,23 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
             std::iter::once("Room view".into()).chain(labels),
         ))
     });
-    tool.set_views(ModelRc::new(VecModel::from_iter(views)));
+    let rooms = ModelRc::new(VecModel::from_iter(rooms));
+    let views = ModelRc::new(VecModel::from_iter(views));
+    if !same_selection || !tool.get_rooms().iter().eq(rooms.iter()) {
+        tool.set_cavity(0);
+        tool.set_opening(0);
+    } else {
+        let room = tool.get_cavity() as usize;
+        let opening = tool.get_opening() as usize;
+        let target = |choices: ModelRc<ModelRc<slint::SharedString>>| {
+            choices.row_data(room)?.row_data(opening)
+        };
+        if target(tool.get_views()) != target(views.clone()) {
+            tool.set_opening(0);
+        }
+    }
+    tool.set_rooms(rooms);
+    tool.set_views(views);
     let mut summary = format!(
         "{} → {}",
         count(result.sources, "brush", "brushes"),
@@ -204,8 +299,14 @@ fn choose_opening(tool: &HollowTool, key: &str) {
 
 fn preview(tool: &HollowTool, session: &mut Session) -> Result<(), String> {
     let ids = session.selected_ids();
-    let stamp = session.hollow_stamp();
-    let token = session.preview_hollow(&ids, spec(tool)?, false, &stamp)?;
+    let spec = spec(tool)?;
+    if session
+        .hollow_preview()
+        .is_some_and(|shown| shown.spec == spec)
+    {
+        return Ok(());
+    }
+    let token = session.preview_hollow(&ids, spec, false, &session.hollow_stamp())?;
     tool.set_token(token.to_string().into());
     Ok(())
 }
@@ -219,6 +320,31 @@ fn token(tool: &HollowTool) -> Result<u64, String> {
 pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
     let link = Link::new(app, access);
     let tool = app.global::<HollowTool>();
+    tool.on_separate_passage({
+        let link = link.clone();
+        move |index, separate| {
+            link.with(|app, _| {
+                let tool = &app.global::<HollowTool>();
+                let rows = tool.get_passages();
+                let index = index as usize;
+                if let (Some(pair), Some(common)) = (rows.row_data(index), rows.row_data(0)) {
+                    rows.set_row_data(
+                        index,
+                        PassageRow {
+                            from_brush: pair.from_brush,
+                            to_brush: pair.to_brush,
+                            separate,
+                            ..common
+                        },
+                    );
+                    if rows.row_count() == 2 && !separate {
+                        tool.set_passage_index(0);
+                    }
+                    edited(tool);
+                }
+            });
+        }
+    });
     tool.on_close_openings({
         let link = link.clone();
         move || {
@@ -267,7 +393,9 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = &app.global::<HollowTool>();
-                if tool.get_source() != selection_stamp(session) {
+                if tool.get_source() != selection_stamp(session)
+                    || token(tool).ok() != session.hollow_preview().map(|p| p.token)
+                {
                     show_new_sources(tool, session);
                     return;
                 }
@@ -287,11 +415,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 }
                 let result = token(tool).and_then(|token| {
                     let opening = (tool.get_opening() as usize).checked_sub(1);
-                    session.look_inside_hollow(
-                        token,
-                        tool.get_cavity().saturating_sub(1) as usize,
-                        opening,
-                    )
+                    session.look_inside_hollow(token, tool.get_cavity() as usize, opening)
                 });
                 tool.set_message(result.err().unwrap_or_default().into());
             });

@@ -56,13 +56,28 @@ corridor, set the width and cut a doorway.
 3. Check **Cut connecting passages**. Under **Leave open**, leave both
    contact faces unchecked.
 4. Set **Width** and **Height** in units. Leave either field blank to fit.
-5. Check the view from each **Room**. Click **Create walls**.
+5. To move the opening sideways, set a width and an **Offset**.
+   Positive values move right as you look out of the lower-numbered brush.
+6. Check the view from each **Room**. Click **Create walls**.
 
 ![Two doorways in CS:S. The orange corridor meets the room at an angle. The blue corridor runs straight.](images/hollow-passages.png)
 
-The doorway starts at the higher floor. It is centered in the space clear
-through both walls. The floor heights stay as drawn. Use the same start
-height for a level passage.
+The doorway starts at the higher floor. Zero offset centers it in the
+space clear through both walls. Use the same floor height for a level passage.
+
+### Cut a window beside a door
+
+1. Connect two corridors to a room. Under **Passage**, select **Shared**.
+   Set **Width** to 56 and **Height** to 104.
+2. Select the brush pair for the window. Check **Use separate settings**.
+3. Set **Height** to 48 and **Sill** to 56. The opening now starts 56 units
+   above the higher floor. Leave **Height** blank to reach the lower ceiling.
+4. Check the opening. Click **Create walls**.
+
+![Editor view of a raised opening into the orange corridor and a full door into the blue corridor.](images/hollow-window.png)
+
+This cuts the opening. Add glass or a frame separately. Clear
+**Use separate settings** to use the shared dimensions again.
 
 For several rooms, select one connected set. Each vertical contact gets a
 passage. All brushes need flat tops, flat bottoms and vertical sides.

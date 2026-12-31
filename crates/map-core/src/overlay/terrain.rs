@@ -1,5 +1,3 @@
-use std::cell::OnceCell;
-
 use glam::{DVec2, DVec3};
 use source_formats::{
     bsp::DisplacementInfo,
@@ -34,25 +32,28 @@ impl Planar<'_> {
     }
 }
 
-pub(super) fn target<'a>(
-    vmf: &Vmf,
-    face: FaceId,
-    target: &Face,
-    info: &DispInfo,
-    prepared: &'a OnceCell<surface::Prepared>,
-) -> Result<Target<'a>, String> {
+pub(super) fn prepare(vmf: &Vmf) -> super::PreparedTerrain {
     if vmf.entities.iter().any(|entity| {
         !entity.hidden
             && entity
                 .classname()
                 .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
     }) {
-        return Err("Terrain overlay authoring requires terrain topology from the map; hide visible instances in saved map visibility or use an imported overlay. Temporary editor hiding does not qualify".into());
+        return Err("Terrain overlay fitting requires resolved instance geometry".into());
     }
+    Ok(surface::prepare(vmf))
+}
+
+pub(super) fn target<'a>(
+    surfaces: &'a super::Surfaces<'_>,
+    face: FaceId,
+    target: &Face,
+    info: &DispInfo,
+) -> Result<Target<'a>, String> {
     let (cage, mesh) = native::checked_mesh(target, info)?;
     smoothing::angle(info)?;
     triangles::native_tags(info, &mesh).map_err(|error| error.to_string())?;
-    let prepared = prepared.get_or_init(|| surface::prepare(vmf));
+    let prepared = surfaces.terrain.as_ref().map_err(Clone::clone)?;
     let current = prepared.get(&face).ok_or_else(|| {
         prepared
             .issues
@@ -73,6 +74,9 @@ pub(super) fn target<'a>(
             .all(|point| facing.dot(*point - base[0]).abs() <= ON_EPSILON)
             && overlapping_interiors(&base, &other_base, facing)
         {
+            if !super::is_terrain(surfaces.root, *id) {
+                return Err("Overlay terrain base overlaps terrain in a saved instance. Separate the supports.".into());
+            }
             return Err(format!(
                 "Overlay terrain base overlaps brush {} face {}; separate overlapping supports",
                 id.solid, id.side

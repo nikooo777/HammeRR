@@ -62,9 +62,10 @@ impl Context {
         session: &Session,
         needed: bool,
     ) -> Result<Option<Arc<Self>>, String> {
-        if !needed {
-            return Ok(None);
-        }
+        needed.then(|| Self::resolve(session)).transpose()
+    }
+
+    pub(in crate::session) fn resolve(session: &Session) -> Result<Arc<Self>, String> {
         let vmf = session.document.vmf();
         let control = compiler::Control::default();
         let original_bytes =
@@ -97,7 +98,7 @@ impl Context {
             .and_then(|bytes| bytes.checked_add(prepared.occurrence_bytes()))
             .and_then(|bytes| bytes.checked_add(GUARD_BYTES))
             .filter(|bytes| *bytes <= MAX_CONTEXT_BYTES)
-            .ok_or("Terrain cut and resolved instance context exceed the 64 MiB snapshot budget")?;
+            .ok_or("Map and resolved instance geometry exceed the 64 MiB snapshot budget")?;
         let mut origins = Vec::new();
         for brush in prepared.generated_brushes() {
             for side in brush
@@ -144,7 +145,7 @@ impl Context {
             content: session.build_content_epoch(),
             definitions: session.definitions_serial(),
         };
-        Ok(Some(Arc::new(context)))
+        Ok(Arc::new(context))
     }
 
     pub(in crate::session) fn current(&self, session: &Session) -> Result<(), String> {
@@ -159,7 +160,7 @@ impl Context {
             || self.definitions != session.definitions_serial()
         {
             return Err(
-                "Map path, saved source, definitions or content changed; preview the terrain cut again".into(),
+                "Map path, saved source, definitions or content changed. Preview the operation again.".into(),
             );
         }
         self.dependencies

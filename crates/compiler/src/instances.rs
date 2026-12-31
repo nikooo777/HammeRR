@@ -464,22 +464,32 @@ impl DependencyGuard {
         Ok(prepared)
     }
 
+    fn required_path(&self, relative: &str) -> io::Result<PathBuf> {
+        resolve_path(&self.source, relative)
+            .map_err(|error| io::Error::new(error.kind(), format!("Instance {relative}: {error}")))
+    }
+
     pub fn verify_metadata(&self) -> io::Result<()> {
         self.source.verify_metadata()?;
+        let changed = |relative: &str| {
+            io::Error::other(format!(
+                "Instance dependency resolution changed: {relative}"
+            ))
+        };
         for (relative, identity) in self.read_files() {
-            if resolve_path(&self.source, relative)? != identity.path() {
-                return Err(io::Error::other("Instance dependency resolution changed"));
+            if self.required_path(relative)? != identity.path() {
+                return Err(changed(relative));
             }
             identity.verify_metadata()?;
         }
         for (relative, reason) in &self.missing_files {
             let found = resolve_path(&self.source, relative);
             if found.err().is_none_or(|error| error.to_string() != *reason) {
-                return Err(io::Error::other("Instance dependency resolution changed"));
+                return Err(changed(relative));
             }
         }
         for (relative, file) in &self.unusable_files {
-            file.verify_path(&resolve_path(&self.source, relative)?)?;
+            file.verify_path(&self.required_path(relative)?)?;
         }
         if let Some(materials) = &self.materials {
             materials.verify_metadata()?;

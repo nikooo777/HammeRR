@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, collections::BTreeSet};
+use std::{cell::LazyCell, collections::BTreeSet};
 
 use glam::{DVec2, DVec3};
 use source_formats::{
@@ -367,6 +367,29 @@ pub fn parse(entity: &Entity) -> Result<Definition, String> {
     Ok(definition)
 }
 
+type PreparedTerrain = Result<surface::Prepared, String>;
+
+pub struct Surfaces<'a> {
+    root: &'a Vmf,
+    terrain: LazyCell<PreparedTerrain, Box<dyn FnOnce() -> PreparedTerrain + 'a>>,
+}
+
+impl<'a> Surfaces<'a> {
+    pub fn new(root: &'a Vmf, resolved: Option<&'a Vmf>) -> Self {
+        Self::resolve_terrain(root, move || Ok(resolved.unwrap_or(root)))
+    }
+
+    pub fn resolve_terrain(
+        root: &'a Vmf,
+        resolve: impl FnOnce() -> Result<&'a Vmf, String> + 'a,
+    ) -> Self {
+        Self {
+            root,
+            terrain: LazyCell::new(Box::new(move || terrain::prepare(resolve()?))),
+        }
+    }
+}
+
 struct SourceFace<'a> {
     normal: DVec3,
     vertices: Vec<DVec3>,
@@ -383,11 +406,8 @@ impl SourceFace<'_> {
     }
 }
 
-fn source_face<'a>(
-    vmf: &Vmf,
-    face: FaceId,
-    prepared: &'a OnceCell<surface::Prepared>,
-) -> Result<SourceFace<'a>, String> {
+fn source_face<'a>(surfaces: &'a Surfaces<'_>, face: FaceId) -> Result<SourceFace<'a>, String> {
+    let vmf = surfaces.root;
     let (solid, owner) = vmf
         .world
         .solids
@@ -434,7 +454,7 @@ fn source_face<'a>(
         ));
     }
     if let Some(info) = &solid.sides[index].displacement {
-        let terrain::Target { base, planar } = terrain::target(vmf, face, target, info, prepared)?;
+        let terrain::Target { base, planar } = terrain::target(surfaces, face, target, info)?;
         return Ok(SourceFace {
             normal: target.plane.normal,
             vertices: base.to_vec(),
@@ -461,14 +481,13 @@ pub fn is_terrain(vmf: &Vmf, face: FaceId) -> bool {
 }
 
 fn sample_sources<'a>(
-    vmf: &Vmf,
+    surfaces: &'a Surfaces<'_>,
     faces: &[FaceId],
-    prepared: &'a OnceCell<surface::Prepared>,
 ) -> Result<Vec<SourceFace<'a>>, String> {
     faces
         .iter()
         .map(|&face| {
-            source_face(vmf, face, prepared).map_err(|error| {
+            source_face(surfaces, face).map_err(|error| {
                 if faces.len() == 1 {
                     error
                 } else {
@@ -479,8 +498,8 @@ fn sample_sources<'a>(
         .collect()
 }
 
-pub fn fit(vmf: &Vmf, face: FaceId, options: Options) -> Result<Definition, String> {
-    fit_faces(vmf, &[face], options)
+pub fn fit(surfaces: &Surfaces<'_>, face: FaceId, options: Options) -> Result<Definition, String> {
+    fit_faces(surfaces, &[face], options)
 }
 
 fn fit_source(
@@ -531,17 +550,23 @@ fn fit_source(
     Ok(definition)
 }
 
-pub fn fit_faces(vmf: &Vmf, faces: &[FaceId], options: Options) -> Result<Definition, String> {
+pub fn fit_faces(
+    surfaces: &Surfaces<'_>,
+    faces: &[FaceId],
+    options: Options,
+) -> Result<Definition, String> {
     side_budget(faces.len())?;
     if faces.is_empty() {
         return Err("Overlay fitting requires at least one source face".into());
     }
-    vmf.validate_ids().map_err(|error| error.to_string())?;
+    surfaces
+        .root
+        .validate_ids()
+        .map_err(|error| error.to_string())?;
     if faces.iter().copied().collect::<BTreeSet<_>>().len() != faces.len() {
         return Err("Overlay fitting requires distinct source faces".into());
     }
-    let prepared = OnceCell::new();
-    let sources = sample_sources(vmf, faces, &prepared)?;
+    let sources = sample_sources(surfaces, faces)?;
     let (mut definition, bounds) = source_frame(faces, &sources, 0, options)?;
     if let Some((mins, maxs)) = bounds {
         definition.sides = faces.iter().map(|face| face.side).collect();
@@ -731,14 +756,16 @@ pub struct BoundSources {
     plane: Definition,
 }
 
-pub fn checked_bound_sources(vmf: &Vmf, id: u32) -> Result<BoundSources, String> {
-    checked_bound_definition(vmf, existing_definition(vmf, id)?)
+pub fn checked_bound_sources(surfaces: &Surfaces<'_>, id: u32) -> Result<BoundSources, String> {
+    checked_bound_definition(surfaces, existing_definition(surfaces.root, id)?)
 }
 
-fn checked_bound_definition(vmf: &Vmf, definition: Definition) -> Result<BoundSources, String> {
-    let faces = resolve_sources(vmf, &definition)?;
-    let prepared = OnceCell::new();
-    let sources = sample_sources(vmf, &faces, &prepared)?;
+fn checked_bound_definition(
+    surfaces: &Surfaces<'_>,
+    definition: Definition,
+) -> Result<BoundSources, String> {
+    let faces = resolve_sources(surfaces.root, &definition)?;
+    let sources = sample_sources(surfaces, &faces)?;
     let mut references = Vec::new();
     let mut reference = None;
     for (index, (&face, source)) in faces.iter().zip(&sources).enumerate() {
@@ -764,12 +791,13 @@ fn checked_bound_definition(vmf: &Vmf, definition: Definition) -> Result<BoundSo
     })
 }
 
-pub fn fit_existing(vmf: &Vmf, id: u32) -> Result<(FaceId, Definition), String> {
-    let existing = existing_definition(vmf, id)?;
+pub fn fit_existing(surfaces: &Surfaces<'_>, id: u32) -> Result<(FaceId, Definition), String> {
+    let existing = existing_definition(surfaces.root, id)?;
     let [side] = existing.sides.as_slice() else {
         return Err("Overlay refit requires exactly one existing bound source side".into());
     };
-    let solid = vmf
+    let solid = surfaces
+        .root
         .solids()
         .find(|solid| solid.sides.iter().any(|candidate| candidate.id == *side))
         .ok_or("Overlay bound source side does not exist")?;
@@ -777,25 +805,30 @@ pub fn fit_existing(vmf: &Vmf, id: u32) -> Result<(FaceId, Definition), String> 
         solid: solid.id,
         side: *side,
     };
-    let definition = fit(vmf, face, existing.upright().options)?;
+    let definition = fit(surfaces, face, existing.upright().options)?;
     Ok((face, definition))
 }
 
 pub fn fit_existing_refit(
-    vmf: &Vmf,
+    surfaces: &Surfaces<'_>,
     id: u32,
     reference: Option<FaceId>,
 ) -> Result<(Vec<FaceId>, Definition), String> {
-    let existing = existing_definition(vmf, id)?;
+    let existing = existing_definition(surfaces.root, id)?;
     if existing.sides.len() == 1 {
-        let (face, definition) = fit_existing(vmf, id)?;
+        let (face, definition) = fit_existing(surfaces, id)?;
         if reference.is_some_and(|reference| reference != face) {
             return Err("Overlay reference must belong to the existing source bindings".into());
         }
-        check_room(vmf, id, &definition, Change::Projection { sides: true })?;
+        check_room(
+            surfaces.root,
+            id,
+            &definition,
+            Change::Projection { sides: true },
+        )?;
         return Ok((vec![face], definition));
     }
-    let (mut faces, existing) = refit_sources(vmf, id)?;
+    let (mut faces, existing) = refit_sources(surfaces.root, id)?;
     let reference =
         reference.ok_or("Choose a reference face from the overlay's existing bindings")?;
     let index = faces
@@ -804,19 +837,24 @@ pub fn fit_existing_refit(
         .ok_or("Overlay reference must belong to the existing source bindings")?;
     faces.remove(index);
     faces.insert(0, reference);
-    let definition = fit_faces(vmf, &faces, existing.upright().options)?;
-    check_room(vmf, id, &definition, Change::Projection { sides: false })?;
+    let definition = fit_faces(surfaces, &faces, existing.upright().options)?;
+    check_room(
+        surfaces.root,
+        id,
+        &definition,
+        Change::Projection { sides: false },
+    )?;
     Ok((faces, definition))
 }
 
-pub fn editable_corners(vmf: &Vmf, id: u32) -> Result<(FaceId, Definition), String> {
-    let (faces, definition) = editable_corner_faces(vmf, id)?;
+pub fn editable_corners(surfaces: &Surfaces<'_>, id: u32) -> Result<(FaceId, Definition), String> {
+    let (faces, definition) = editable_corner_faces(surfaces, id)?;
     Ok((faces[0], definition))
 }
 
-fn single_corner_sources(vmf: &Vmf, id: u32) -> Result<BoundSources, String> {
-    let (face, fitted) = fit_existing(vmf, id)?;
-    let existing = existing_definition(vmf, id)?;
+fn single_corner_sources(surfaces: &Surfaces<'_>, id: u32) -> Result<BoundSources, String> {
+    let (face, fitted) = fit_existing(surfaces, id)?;
+    let existing = existing_definition(surfaces.root, id)?;
     validate_editable_projection(&existing, &fitted)?;
     Ok(BoundSources {
         faces: vec![face],
@@ -826,18 +864,21 @@ fn single_corner_sources(vmf: &Vmf, id: u32) -> Result<BoundSources, String> {
     })
 }
 
-fn corner_sources(vmf: &Vmf, id: u32) -> Result<BoundSources, String> {
-    let definition = existing_definition(vmf, id)?;
+fn corner_sources(surfaces: &Surfaces<'_>, id: u32) -> Result<BoundSources, String> {
+    let definition = existing_definition(surfaces.root, id)?;
     if definition.sides.len() == 1 {
-        return single_corner_sources(vmf, id);
+        return single_corner_sources(surfaces, id);
     }
-    let sources = checked_bound_definition(vmf, definition)?;
+    let sources = checked_bound_definition(surfaces, definition)?;
     validate_editable_projection(&sources.definition, &sources.plane)?;
     Ok(sources)
 }
 
-pub fn editable_corner_faces(vmf: &Vmf, id: u32) -> Result<(Vec<FaceId>, Definition), String> {
-    let sources = corner_sources(vmf, id)?;
+pub fn editable_corner_faces(
+    surfaces: &Surfaces<'_>,
+    id: u32,
+) -> Result<(Vec<FaceId>, Definition), String> {
+    let sources = corner_sources(surfaces, id)?;
     Ok((sources.faces, sources.definition))
 }
 
@@ -902,20 +943,20 @@ fn validate_editable_projection(
 }
 
 pub fn with_corners(
-    vmf: &Vmf,
+    surfaces: &Surfaces<'_>,
     id: u32,
     corners: [[f64; 2]; 4],
 ) -> Result<(FaceId, Definition), String> {
-    let (faces, definition) = with_corner_faces(vmf, id, corners)?;
+    let (faces, definition) = with_corner_faces(surfaces, id, corners)?;
     Ok((faces[0], definition))
 }
 
 pub fn with_corner_faces(
-    vmf: &Vmf,
+    surfaces: &Surfaces<'_>,
     id: u32,
     corners: [[f64; 2]; 4],
 ) -> Result<(Vec<FaceId>, Definition), String> {
-    let sources = corner_sources(vmf, id)?;
+    let sources = corner_sources(surfaces, id)?;
     let mut definition = sources.definition;
     for (point, corner) in definition.uv_points.iter_mut().zip(corners) {
         point[0] = corner[0];
@@ -923,17 +964,18 @@ pub fn with_corner_faces(
     }
     definition.validate()?;
     validate_editable_projection(&definition, &sources.plane)?;
-    check_room(vmf, id, &definition, Change::Corners)?;
+    check_room(surfaces.root, id, &definition, Change::Corners)?;
     Ok((sources.faces, definition))
 }
 
 pub fn edit_corners(
     tx: &mut Transaction<'_>,
+    resolved: Option<&Vmf>,
     id: u32,
     corners: [[f64; 2]; 4],
 ) -> Result<ObjectId, EditError> {
-    let (_, definition) =
-        with_corners(tx.document().vmf(), id, corners).map_err(EditError::Invalid)?;
+    let (_, definition) = with_corners(&Surfaces::new(tx.document().vmf(), resolved), id, corners)
+        .map_err(EditError::Invalid)?;
     let stored_v = definition.options.v;
     store(tx.entity_mut(id)?, &definition, stored_v, Change::Corners)
         .map_err(EditError::Invalid)?;
@@ -958,77 +1000,71 @@ fn check_room(vmf: &Vmf, id: u32, definition: &Definition, change: Change) -> Re
     store(&mut water.clone(), definition, stored_v, change)
 }
 
-pub fn fit_rebind(vmf: &Vmf, id: u32, source: FaceId) -> Result<Definition, String> {
-    let (previous, existing) = fit_existing(vmf, id)?;
+pub fn fit_rebind(surfaces: &Surfaces<'_>, id: u32, source: FaceId) -> Result<Definition, String> {
+    let (previous, existing) = fit_existing(surfaces, id)?;
     if previous == source {
         return Err("Choose a different destination face, or use Refit to its faces".into());
     }
-    fit(vmf, source, existing.options)
+    fit(surfaces, source, existing.options)
 }
 
-pub fn rebind_sources(vmf: &Vmf, id: u32) -> Result<(Vec<FaceId>, Definition), String> {
-    let existing = existing_definition(vmf, id)?;
+pub fn rebind_sources(
+    surfaces: &Surfaces<'_>,
+    id: u32,
+) -> Result<(Vec<FaceId>, Definition), String> {
+    let existing = existing_definition(surfaces.root, id)?;
     if existing.sides.len() == 1 {
-        let (face, definition) = fit_existing(vmf, id)?;
+        let (face, definition) = fit_existing(surfaces, id)?;
         return Ok((vec![face], definition));
     }
-    let bound = checked_bound_definition(vmf, existing)?;
+    let bound = checked_bound_definition(surfaces, existing)?;
     Ok((bound.faces, bound.definition))
 }
 
 pub fn fit_rebind_faces(
-    vmf: &Vmf,
+    surfaces: &Surfaces<'_>,
     id: u32,
     sources: &[FaceId],
 ) -> Result<(Vec<FaceId>, Definition), String> {
     side_budget(sources.len())?;
-    let (previous, existing) = rebind_sources(vmf, id)?;
+    let (previous, existing) = rebind_sources(surfaces, id)?;
     let change = Change::Projection { sides: true };
     if previous.len() == 1 && sources.len() == 1 {
-        let definition = fit_rebind(vmf, id, sources[0])?;
-        check_room(vmf, id, &definition, change)?;
+        let definition = fit_rebind(surfaces, id, sources[0])?;
+        check_room(surfaces.root, id, &definition, change)?;
         return Ok((previous, definition));
     }
-    let definition = fit_faces(vmf, sources, existing.upright().options)?;
+    let definition = fit_faces(surfaces, sources, existing.upright().options)?;
     if previous.iter().copied().collect::<BTreeSet<_>>()
         == sources.iter().copied().collect::<BTreeSet<_>>()
     {
         return Err("Choose different destination faces, or use Refit to its faces".into());
     }
-    check_room(vmf, id, &definition, change)?;
+    check_room(surfaces.root, id, &definition, change)?;
     Ok((previous, definition))
-}
-
-pub fn refit(tx: &mut Transaction<'_>, id: u32) -> Result<ObjectId, EditError> {
-    let (_, definition) = fit_existing(tx.document().vmf(), id).map_err(EditError::Invalid)?;
-    write_projection(tx, id, &definition, true)
 }
 
 pub fn refit_with_reference(
     tx: &mut Transaction<'_>,
+    resolved: Option<&Vmf>,
     id: u32,
     reference: Option<FaceId>,
 ) -> Result<ObjectId, EditError> {
     let (faces, definition) =
-        fit_existing_refit(tx.document().vmf(), id, reference).map_err(EditError::Invalid)?;
-    if faces.len() == 1 {
-        return refit(tx, id);
-    }
-    write_projection(tx, id, &definition, false)
-}
-
-pub fn rebind(tx: &mut Transaction<'_>, id: u32, source: FaceId) -> Result<ObjectId, EditError> {
-    let definition = fit_rebind(tx.document().vmf(), id, source).map_err(EditError::Invalid)?;
-    write_projection(tx, id, &definition, true)
+        fit_existing_refit(&Surfaces::new(tx.document().vmf(), resolved), id, reference)
+            .map_err(EditError::Invalid)?;
+    write_projection(tx, id, &definition, faces.len() == 1)
 }
 
 pub fn rebind_faces(
     tx: &mut Transaction<'_>,
+    resolved: Option<&Vmf>,
     id: u32,
     sources: &[FaceId],
 ) -> Result<ObjectId, EditError> {
     let (_, definition) =
-        fit_rebind_faces(tx.document().vmf(), id, sources).map_err(EditError::Invalid)?;
+        fit_rebind_faces(&Surfaces::new(tx.document().vmf(), resolved), id, sources)
+            .map_err(EditError::Invalid)?;
     write_projection(tx, id, &definition, true)
 }
 
@@ -1110,38 +1146,22 @@ fn texture_corner_fields(definition: &Definition) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn create(
-    tx: &mut Transaction<'_>,
-    face: FaceId,
-    options: Options,
-) -> Result<ObjectId, EditError> {
-    create_faces(tx, &[face], options)
-}
-
 pub fn create_faces(
     tx: &mut Transaction<'_>,
-    faces: &[FaceId],
-    options: Options,
-) -> Result<ObjectId, EditError> {
-    create_faces_with_kind(tx, faces, options, false)
-}
-
-pub fn create_water_transition(
-    tx: &mut Transaction<'_>,
-    faces: &[FaceId],
-    options: Options,
-) -> Result<ObjectId, EditError> {
-    water::validate_options(&options).map_err(EditError::Invalid)?;
-    create_faces_with_kind(tx, faces, options, true)
-}
-
-fn create_faces_with_kind(
-    tx: &mut Transaction<'_>,
+    resolved: Option<&Vmf>,
     faces: &[FaceId],
     options: Options,
     water_transition: bool,
 ) -> Result<ObjectId, EditError> {
-    let definition = fit_faces(tx.document().vmf(), faces, options).map_err(EditError::Invalid)?;
+    if water_transition {
+        water::validate_options(&options).map_err(EditError::Invalid)?;
+    }
+    let definition = fit_faces(
+        &Surfaces::new(tx.document().vmf(), resolved),
+        faces,
+        options,
+    )
+    .map_err(EditError::Invalid)?;
     create_definition(tx, &definition, water_transition)
 }
 

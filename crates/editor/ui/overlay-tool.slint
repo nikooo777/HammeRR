@@ -35,6 +35,7 @@ export global OverlayTool {
     in property <[string]> references;
     in-out property <int> reference: -1;
     in property <bool> refitting;
+    out property <bool> can-edit-corners: editing && !refitting && corners.length > 0;
     in property <bool> agent-preview;
     in property <bool> ready;
     in property <string> summary;
@@ -133,6 +134,7 @@ component FitOptions inherits VerticalLayout {
 
 component EditOptions inherits VerticalLayout {
     property <bool> show-corners;
+    property <bool> choose-reference: OverlayTool.editing && !OverlayTool.refitting && OverlayTool.references.length > 0;
     spacing: Theme.space;
     if OverlayTool.overlay-count > 6 || OverlayTool.search != "": LineEdit { text <=> OverlayTool.search; placeholder-text: "Search names and materials"; accessible-label: "Search overlays"; edited => { OverlayTool.search-changed(); } }
     ListFrame {
@@ -159,17 +161,17 @@ component EditOptions inherits VerticalLayout {
     if OverlayTool.overlays-note != "": MutedText { text: OverlayTool.overlays-note; }
     if OverlayTool.editing: HorizontalLayout {
         spacing: Theme.space;
-        Button { text: OverlayTool.refitting ? "Back to the corners" : "Refit to its faces"; enabled: OverlayTool.refitting || OverlayTool.references.length == 0 || OverlayTool.reference >= 0; clicked => { OverlayTool.refit(); } }
+        Button { text: OverlayTool.refitting ? "Cancel refit" : "Refit to its faces"; enabled: OverlayTool.refitting || OverlayTool.references.length == 0 || OverlayTool.reference >= 0; clicked => { OverlayTool.refit(); } }
         Button { text: "Move to other faces…"; clicked => { OverlayTool.move-to-faces(); } }
         Rectangle { horizontal-stretch: 1; }
     }
-    if OverlayTool.editing && OverlayTool.references.length > 0: FieldRow {
+    if root.choose-reference: FieldRow {
         label: "Refit to"; inset: false;
         ComboBox { horizontal-stretch: 1; min-width: 0px; model: OverlayTool.references; current-index <=> OverlayTool.reference; accessible-label: "Face that sets the direction"; }
     }
-    if OverlayTool.editing && OverlayTool.references.length > 0: MutedText { text: "The overlay covers several faces. The chosen one sets the direction."; }
-    if OverlayTool.editing: SectionHeader { text: "Exact corners"; inset: false; expanded <=> root.show-corners; }
-    if OverlayTool.editing && root.show-corners: VerticalLayout {
+    if root.choose-reference: MutedText { text: "The overlay covers several faces. The chosen one sets the direction."; }
+    if OverlayTool.can-edit-corners: SectionHeader { text: "Exact corners"; inset: false; expanded <=> root.show-corners; }
+    if OverlayTool.can-edit-corners && root.show-corners: VerticalLayout {
         spacing: Theme.space;
         for corner[index] in OverlayTool.corners: FieldRow {
             label: "Corner " + (index + 1); inset: false;
@@ -185,7 +187,7 @@ component EditOptions inherits VerticalLayout {
 export component OverlayPanel inherits ToolPanel {
     title: "Overlays";
     hint: OverlayTool.mode == OverlayMode.edit
-        ? (OverlayTool.refitting ? "Shows the overlay stretched over its faces." : OverlayTool.editing ? "Drag the cyan corners in the viewport." : "Click an overlay in the viewport or in the list.")
+        ? (OverlayTool.refitting ? "Shows the overlay stretched over its faces." : OverlayTool.can-edit-corners ? "Drag the cyan corners in the viewport." : OverlayTool.editing ? "Refit the overlay before you move its corners." : "Click an overlay in the viewport or in the list.")
         : OverlayTool.material == "" && OverlayTool.moving == "" ? "Choose a material first."
         : OverlayTool.mode == OverlayMode.fit
         ? (OverlayTool.faces == 0 ? "Click a face with four corners to cover it. Ctrl+click adds more faces in the same plane." : "Ctrl+click adds more faces in the same plane.")

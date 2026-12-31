@@ -30,7 +30,10 @@ Select coplanar faces that face the same direction. Joined or sculpted terrain c
 
 In **Textured** view, supported materials appear on the bound faces. Unbound gaps stay clear. Preview errors appear in the viewport status. Compile and play to check the game result.
 
-For a referenced map, refresh and enable **Instance contents** in the parent.
+Terrain fitting checks joins against saved instances. Save or discard any
+pending instance edit first. Preview again if a source file changes.
+
+To see a child overlay, refresh and enable **Instance contents** in the parent.
 The child overlay follows its placement and bound faces.
 If you name it, the compiled accessor uses the [placement name scope](instances.md#names-and-parameters).
 Open the child to edit it. Parent and child projections share the preview limits.
@@ -53,7 +56,10 @@ Crossed or collapsed corners are refused.
 | **Refit to its faces** | Stretches the overlay over its faces again. With several faces, choose the one that sets the direction under **Refit to**. |
 | **Move to other faces…** | Click the new faces, then apply. |
 
-Both turn the picture upright and keep the name, settings and connections of the overlay. A mirrored picture stays mirrored. Use **Undo** to go back.
+If a moved face no longer matches the corners, select **Refit to its faces**.
+Click **Refit overlay** to apply the new projection or **Cancel refit** to keep the old one.
+
+Both tools turn the picture upright and keep the name, settings and connections of the overlay. A mirrored picture stays mirrored. Use **Undo** to go back.
 
 **Clip**, **Carve** and removing terrain triangles keep the overlay on what remains of its faces. New cut faces do not get the overlay. An edit that removes all of its area fails. Refit the overlay after moving its faces.
 
@@ -81,7 +87,7 @@ The point is the decal's origin. CS:S chooses nearby receivers and can project o
 
 ## Limits
 
-- Fit uses root world and detail faces. A terrain target uses its displaced face. Folded or overlapping terrain and visible saved instance references block terrain fitting.
+- Fit uses root world and detail faces. A terrain target uses its displaced face. Open the child map to bind its faces. Folded or overlapping terrain blocks fitting.
 - The editor projects plain LightmappedGeneric and UnlitGeneric textures onto opaque authored surfaces. Terrain preview requires a parallelogram base. Use the game for fades, decal projection, and installed shader effects.
 - Water transitions use the selected faces and fixed render order. They have no runtime name or distance fades. Older shoreline helpers with legacy side lists keep their original data.
 - Keep each projection and its targets in the [compile region](compile-regions.md).

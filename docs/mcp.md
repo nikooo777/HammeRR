@@ -1776,7 +1776,9 @@ For [overlay fitting](overlays.md), call `get_overlay_state` for a snapshot.
 Pass a quad in `preview_overlay.source` to set the frame. Use
 `additional_sources` for up to 64 total world/detail faces. Include joined or
 sculpted terrain with same-facing coplanar base quads. Use the displaced side ID.
-Apply the owned draft with `apply_overlay`.
+Bind faces in the open document only. The editor resolves saved instances for
+terrain joins. If a file changes, read `draft.error` in `get_overlay_state`
+and preview again. Apply the owned draft with `apply_overlay`.
 
 For multi-face `preview_overlay_refit`, pass a bound quad in
 `reference: {solid, side}`. Use `preview_overlay_rebind` with a new source set

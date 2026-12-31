@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::DVec3;
 use map_core::ObjectId;
-use map_core::overlay::{self, Definition, Options, Placement};
+use map_core::overlay::{self, Definition, Options, Placement, Surfaces};
 use map_core::surface::FaceId;
 use serde_json::{Value, json};
 use source_formats::vmt::{CompileSemantics, material_path};
 
-use super::{Actor, SelectMode, Session};
+use super::{Actor, SelectMode, Session, clipping::context::Context as TerrainContext};
 
 mod handles;
 
@@ -44,10 +45,10 @@ struct Draft {
     revision: u64,
     selection: String,
     owner: Actor,
-    source: FaceId,
-    additional_sources: Vec<FaceId>,
+    sources: Vec<FaceId>,
     previous_sources: Vec<FaceId>,
     visibility: Option<(u64, u64, bool)>,
+    terrain: Option<Arc<TerrainContext>>,
     definition: Definition,
     /// The definition that the map has already.
     stored: Option<Definition>,
@@ -129,6 +130,41 @@ fn bounds_json(definition: &Definition) -> Value {
     json!({"mins":mins.to_array(),"maxs":maxs.to_array()})
 }
 
+#[derive(Default)]
+struct Assembly {
+    context: Option<Arc<TerrainContext>>,
+}
+
+impl Assembly {
+    fn surfaces<'a>(&'a mut self, session: &'a Session) -> Surfaces<'a> {
+        let vmf = session.document.vmf();
+        Surfaces::resolve_terrain(vmf, move || {
+            if !compiler::instances::requires_source(vmf) {
+                return Ok(vmf);
+            }
+            session.require_saved_instance_sources()?;
+            let context = if let Some(draft) = session.overlay.draft.as_ref()
+                && let Some(context) = &draft.terrain
+                && draft.generation == session.document_generation
+                && draft.revision == session.document.revision()
+                && context.current(session).is_ok()
+            {
+                context.clone()
+            } else {
+                TerrainContext::resolve(session)?
+            };
+            Ok(self.context.insert(context).vmf())
+        })
+    }
+
+    fn verified(self) -> Result<Option<Arc<TerrainContext>>, String> {
+        if let Some(context) = &self.context {
+            context.verify()?;
+        }
+        Ok(self.context)
+    }
+}
+
 impl Session {
     fn overlay_selection_stamp(&self) -> String {
         self.selection_stamp_in(self.overlay.context_serial)
@@ -141,7 +177,7 @@ impl Session {
             self.document.revision(),
             self.overlay.serial,
             self.overlay_selection_stamp(),
-            self.overlay_context().is_ok()
+            self.overlay_context().is_ok() && !self.is_overlay_unusable()
         )
     }
 
@@ -235,53 +271,34 @@ impl Session {
         Ok(())
     }
 
-    fn selected_overlay_source(&self) -> Result<(Vec<FaceId>, Definition), String> {
+    fn selected_overlay_source(
+        &self,
+        surfaces: &Surfaces<'_>,
+    ) -> Result<(Vec<FaceId>, Definition), String> {
         if !self.face_mode || self.face_selection.is_empty() {
             return Err("Select faces or terrain that lie in one plane".into());
         }
         self.overlay_context()?;
         source_budget(self.face_selection.len())?;
         let mut sources = self.face_selection.iter().copied().collect::<Vec<_>>();
+        let options = Options {
+            material: "dev/dev_measuregeneric01".into(),
+            ..Options::default()
+        };
         if sources.len() > 1
-            && let Some(index) = sources.iter().position(|source| {
-                overlay::fit(
-                    self.document.vmf(),
-                    *source,
-                    Options {
-                        material: "dev/dev_measuregeneric01".into(),
-                        ..Options::default()
-                    },
-                )
-                .is_ok()
-            })
+            && let Some(index) = sources
+                .iter()
+                .position(|source| overlay::fit(surfaces, *source, options.clone()).is_ok())
         {
             let first = sources.remove(index);
             sources.insert(0, first);
         }
-        let definition = overlay::fit_faces(
-            self.document.vmf(),
-            &sources,
-            Options {
-                material: "dev/dev_measuregeneric01".into(),
-                ..Options::default()
-            },
-        )?;
+        let definition = overlay::fit_faces(surfaces, &sources, options)?;
         self.validate_overlay_sources(&sources, false)?;
         Ok((sources, definition))
     }
 
-    fn selected_overlay_refit(&self) -> Result<(u32, FaceId, Definition), String> {
-        self.overlay_context()?;
-        let ids = self.selected_ids();
-        let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
-            return Err("Select one visible overlay to fit it again".into());
-        };
-        let (face, definition) = overlay::fit_existing(self.document.vmf(), *id)?;
-        self.validate_overlay_sources(&[face], self.is_water_transition(*id))?;
-        Ok((*id, face, definition))
-    }
-
-    fn selected_overlay_refit_report(&self) -> Result<Value, String> {
+    fn selected_overlay_refit_report(&self, surfaces: &Surfaces<'_>) -> Result<Value, String> {
         self.overlay_context()?;
         let ids = self.selected_ids();
         let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
@@ -294,12 +311,14 @@ impl Session {
             .transpose()?
             .is_some_and(|definition| definition.sides.len() > 1);
         if !multiple {
-            let (id, source, definition) = self.selected_overlay_refit()?;
+            let id = *id;
+            let (source, definition) = overlay::fit_existing(surfaces, id)?;
+            self.validate_overlay_sources(&[source], self.is_water_transition(id))?;
             return Ok(
                 json!({"id":id,"entity":format!("entity:{id}"),"water_transition":self.is_water_transition(id),"source":{"solid":source.solid,"side":source.side},"corners":definition.corners()}),
             );
         }
-        let bound = overlay::checked_bound_sources(self.document.vmf(), *id)?;
+        let bound = overlay::checked_bound_sources(surfaces, *id)?;
         self.validate_overlay_sources(&bound.faces, self.is_water_transition(*id))?;
         Ok(
             json!({"id":id,"entity":format!("entity:{id}"),"water_transition":self.is_water_transition(*id),"sources":sources_json(&bound.faces),
@@ -307,13 +326,16 @@ impl Session {
         )
     }
 
-    fn selected_overlay_corners(&self) -> Result<(u32, Vec<FaceId>, Definition), String> {
+    fn selected_overlay_corners(
+        &self,
+        surfaces: &Surfaces<'_>,
+    ) -> Result<(u32, Vec<FaceId>, Definition), String> {
         self.overlay_context()?;
         let ids = self.selected_ids();
         let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
             return Err("Select one visible overlay to fit it again".into());
         };
-        let (sources, definition) = overlay::editable_corner_faces(self.document.vmf(), *id)?;
+        let (sources, definition) = overlay::editable_corner_faces(surfaces, *id)?;
         self.validate_overlay_sources(&sources, self.is_water_transition(*id))?;
         Ok((*id, sources, definition))
     }
@@ -340,6 +362,10 @@ impl Session {
             return Err("Map or selection changed; preview the overlay again".into());
         }
         self.overlay_context()?;
+        if let Some(terrain) = &draft.terrain {
+            self.require_saved_instance_sources()?;
+            terrain.current(self)?;
+        }
         Ok(draft)
     }
 
@@ -358,11 +384,13 @@ impl Session {
     }
 
     pub fn get_overlay_state(&self) -> Value {
-        let (selected_overlay, refit_error) = match self.selected_overlay_refit_report() {
+        let mut assembly = Assembly::default();
+        let surfaces = assembly.surfaces(self);
+        let (selected_overlay, refit_error) = match self.selected_overlay_refit_report(&surfaces) {
             Ok(report) => (report, Value::Null),
             Err(error) => (Value::Null, json!(error)),
         };
-        let (selected_corners, corners_error) = match self.selected_overlay_corners() {
+        let (selected_corners, corners_error) = match self.selected_overlay_corners(&surfaces) {
             Ok((id, sources, definition)) => {
                 let source = sources[0];
                 let mut report = json!({
@@ -379,7 +407,7 @@ impl Session {
             }
             Err(error) => (Value::Null, json!(error)),
         };
-        let (selected_source, selection_error) = match self.selected_overlay_source() {
+        let (selected_source, selection_error) = match self.selected_overlay_source(&surfaces) {
             Ok((sources, definition)) => {
                 let source = sources[0];
                 let mut report =
@@ -393,14 +421,15 @@ impl Session {
             Err(error) => (Value::Null, json!(error)),
         };
         let draft = self.overlay.draft.as_ref().map(|draft| {
+            let error = self.checked_overlay(draft.token).err();
             let mut report = json!({
                 "token":draft.token,"owner":draft.owner.label(),
                 "operation":draft.operation.label(),
                 "entity":draft.operation.entity().map(|id|format!("entity:{id}")),
                 "water_transition":draft.operation.water_transition(self),
                 "previous_source":match draft.operation { Operation::Rebind { previous, .. } => Some(json!({"solid":previous.solid,"side":previous.side})), _ => None },
-                "valid":self.checked_overlay(draft.token).is_ok(),
-                "source":{"solid":draft.source.solid,"side":draft.source.side},
+                "valid":error.is_none(),"error":error,
+                "source":{"solid":draft.sources[0].solid,"side":draft.sources[0].side},
                 "options":options_json(&draft.definition.options),
                 "local_corners":draft.definition.uv_points.map(|point|[point[0],point[1]]),
                 "corners":draft.definition.corners(),"bounds":bounds_json(&draft.definition),
@@ -408,20 +437,18 @@ impl Session {
                 "basis_u":draft.definition.basis_u,"basis_v":draft.definition.basis_v,
                 "handles":self.overlay_corner_handles_report(),
             });
-            if !draft.additional_sources.is_empty() {
-                let sources = std::iter::once(draft.source).chain(draft.additional_sources.iter().copied()).collect::<Vec<_>>();
-                report["sources"] = sources_json(&sources);
-                report["source_count"] = json!(sources.len());
+            let rebinding_many = draft.previous_sources.len() > 1
+                || (!draft.previous_sources.is_empty() && draft.sources.len() > 1);
+            if draft.sources.len() > 1 || rebinding_many {
+                report["sources"] = sources_json(&draft.sources);
+                report["source_count"] = json!(draft.sources.len());
                 if matches!(draft.operation, Operation::Refit(_)) {
-                    report["reference"] = json!({"solid":draft.source.solid,"side":draft.source.side});
+                    report["reference"] = report["source"].clone();
                 }
             }
-            if draft.previous_sources.len() > 1 || (!draft.previous_sources.is_empty() && !draft.additional_sources.is_empty()) {
+            if rebinding_many {
                 report["previous_sources"] = sources_json(&draft.previous_sources);
                 report["previous_source_count"] = json!(draft.previous_sources.len());
-                let sources = std::iter::once(draft.source).chain(draft.additional_sources.iter().copied()).collect::<Vec<_>>();
-                report["sources"] = sources_json(&sources);
-                report["source_count"] = json!(sources.len());
             }
             report
         });
@@ -431,7 +458,7 @@ impl Session {
             "selection_error":selection_error,"draft":draft,
             "selected_overlay":selected_overlay,"refit_error":refit_error,
             "selected_corners":selected_corners,"corners_error":corners_error,
-            "policy":"Fit up to 64 visible same-facing world/detail faces, including terrain, using an eligible quad as the reference. Flat and planar terrain can share their actual plane. Sculpted terrain uses the native base plane and can bind with joined terrain or flat faces sharing that plane. Terrain requires an unambiguous native support and finite nonfolded samples. Visible instances, overlapping supports, terrain cage faces and brush models are unavailable. Multi-face refit needs an explicit reference from the existing bindings. Corners edit four convex native-representable local U/V positions in the stored projection frame. Explicit rebind changes the bindings and uses the destination reference. Refit, corners and rebind preserve authored settings, connections and metadata on the same entity. Preview leaves the map, selection and history unchanged. Review transfers ownership and Apply is one Undo step.",
+            "policy":"Fit up to 64 visible same-facing world/detail faces, including terrain, using an eligible quad as the reference. Flat and planar terrain can share their actual plane. Sculpted terrain uses the native base plane and can bind with joined terrain or flat faces sharing that plane. Terrain requires an unambiguous native support and finite nonfolded samples. Saved instances contribute terrain topology. Bind only parent faces. Overlapping supports, terrain cage faces and brush models are unavailable. Multi-face refit needs an explicit reference from the existing bindings. Corners edit four convex native-representable local U/V positions in the stored projection frame. Explicit rebind changes the bindings and uses the destination reference. Refit, corners and rebind preserve authored settings, connections and metadata on the same entity. Preview leaves the map, selection and history unchanged. Review transfers ownership and Apply is one Undo step.",
         })
     }
 
@@ -468,12 +495,13 @@ impl Session {
         if request.water_transition {
             overlay::water::validate_options(&request.options)?;
         }
-        let definition = overlay::fit_faces(self.document.vmf(), &sources, request.options)?;
+        let mut assembly = Assembly::default();
+        let definition = overlay::fit_faces(&assembly.surfaces(self), &sources, request.options)?;
         self.validate_overlay_sources(&sources, request.water_transition)?;
         Ok(self.set_overlay_draft(
             actor,
-            request.source,
-            additional_sources,
+            assembly.verified()?,
+            sources,
             definition,
             Operation::Create {
                 water_transition: request.water_transition,
@@ -488,8 +516,9 @@ impl Session {
         request: Request,
         placement: Placement,
     ) -> Result<Value, String> {
+        let mut assembly = Assembly::default();
         let (sources, definition) = overlay::place(
-            self.document.vmf(),
+            &assembly.surfaces(self),
             request.source,
             request.options,
             placement,
@@ -498,8 +527,8 @@ impl Session {
         self.validate_overlay_sources(&sources, false)?;
         Ok(self.set_overlay_draft(
             actor,
-            request.source,
-            &sources[1..],
+            assembly.verified()?,
+            sources,
             definition,
             Operation::Place(placement),
             &[],
@@ -510,9 +539,11 @@ impl Session {
     pub fn overlay_placement(&self) -> Option<(FaceId, Placement, Options)> {
         let draft = self.overlay.draft.as_ref()?;
         match draft.operation {
-            Operation::Place(placement) => {
-                Some((draft.source, placement, draft.definition.options.clone()))
-            }
+            Operation::Place(placement) => Some((
+                draft.sources[0],
+                placement,
+                draft.definition.options.clone(),
+            )),
             _ => None,
         }
     }
@@ -548,13 +579,14 @@ impl Session {
         if snapshot != self.overlay_stamp() {
             return Err("Map, selection or overlay draft changed; inspect overlays again".into());
         }
+        let mut assembly = Assembly::default();
         let (sources, definition) =
-            overlay::fit_existing_refit(self.document.vmf(), id, reference)?;
+            overlay::fit_existing_refit(&assembly.surfaces(self), id, reference)?;
         self.validate_overlay_sources(&sources, self.is_water_transition(id))?;
         Ok(self.set_overlay_draft(
             actor,
-            sources[0],
-            &sources[1..],
+            assembly.verified()?,
+            sources,
             definition,
             Operation::Refit(id),
             &[],
@@ -572,13 +604,15 @@ impl Session {
         if snapshot != self.overlay_stamp() {
             return Err("Map, selection or overlay draft changed; inspect overlays again".into());
         }
-        let (sources, definition) = overlay::with_corner_faces(self.document.vmf(), id, corners)?;
+        let mut assembly = Assembly::default();
+        let (sources, definition) =
+            overlay::with_corner_faces(&assembly.surfaces(self), id, corners)?;
         self.validate_overlay_sources(&sources, self.is_water_transition(id))?;
-        let (_, stored) = overlay::editable_corner_faces(self.document.vmf(), id)?;
+        let (_, stored) = overlay::refit_sources(self.document.vmf(), id)?;
         let report = self.set_overlay_draft(
             actor,
-            sources[0],
-            &sources[1..],
+            assembly.verified()?,
+            sources,
             definition,
             Operation::Corners(id),
             &[],
@@ -641,8 +675,10 @@ impl Session {
                 ))
             })
             .collect::<Vec<_>>();
+        let mut assembly = Assembly::default();
+        let surfaces = assembly.surfaces(self);
         let entries = matches.iter().skip(offset).take(limit).map(|(entity, water_transition, material)| {
-            let checked = overlay::rebind_sources(self.document.vmf(), entity.id).and_then(|(sources, definition)| {
+            let checked = overlay::rebind_sources(&surfaces, entity.id).and_then(|(sources, definition)| {
                 self.validate_overlay_sources(&sources, *water_transition)?;
                 Ok((sources, definition))
             });
@@ -685,7 +721,9 @@ impl Session {
         let sources = std::iter::once(source)
             .chain(additional_sources.iter().copied())
             .collect::<Vec<_>>();
-        let (previous, definition) = overlay::fit_rebind_faces(self.document.vmf(), id, &sources)?;
+        let mut assembly = Assembly::default();
+        let (previous, definition) =
+            overlay::fit_rebind_faces(&assembly.surfaces(self), id, &sources)?;
         if self.is_water_transition(id)
             || self.overlay_sources_need_validation(&previous)
             || self.overlay_sources_need_validation(&sources)
@@ -695,8 +733,8 @@ impl Session {
         }
         Ok(self.set_overlay_draft(
             actor,
-            source,
-            additional_sources,
+            assembly.verified()?,
+            sources,
             definition,
             Operation::Rebind {
                 id,
@@ -709,8 +747,8 @@ impl Session {
     fn set_overlay_draft(
         &mut self,
         actor: Actor,
-        source: FaceId,
-        additional_sources: &[FaceId],
+        terrain: Option<Arc<TerrainContext>>,
+        sources: Vec<FaceId>,
         definition: Definition,
         operation: Operation,
         previous_sources: &[FaceId],
@@ -724,16 +762,15 @@ impl Session {
             revision: self.document.revision(),
             selection: self.overlay_selection_stamp(),
             owner: actor,
-            source,
-            additional_sources: additional_sources.to_vec(),
-            previous_sources: previous_sources.to_vec(),
             visibility: (water_transition
-                || !additional_sources.is_empty()
-                || self.overlay_sources_need_validation(previous_sources)
-                || overlay::is_terrain(self.document.vmf(), source))
+                || self.overlay_sources_need_validation(&sources)
+                || self.overlay_sources_need_validation(previous_sources))
             .then(|| self.overlay_visibility_stamp()),
+            sources,
+            previous_sources: previous_sources.to_vec(),
             definition,
             stored: None,
+            terrain,
             operation,
             handles: None,
         });
@@ -777,12 +814,9 @@ impl Session {
         if draft.handles.is_some() {
             return Err("Finish or cancel viewport corner handles before Apply corners".into());
         }
-        self.applied_draft = Some("overlay");
-        let draft = self.checked_overlay(token)?;
-        let source = draft.source;
-        let sources = std::iter::once(source)
-            .chain(draft.additional_sources.iter().copied())
-            .collect::<Vec<_>>();
+        let terrain = draft.terrain.clone();
+        let sources = draft.sources.clone();
+        let source = sources[0];
         let options = draft.definition.options.clone();
         let operation = draft.operation;
         let definition = draft.definition.clone();
@@ -799,38 +833,34 @@ impl Session {
         } else {
             self.validate_overlay_sources(&sources, water_transition)?;
         }
-        let id = match operation {
-            Operation::Place(_) => self.edit(actor, "Create overlay", |tx| {
-                overlay::create_placed(tx, &definition)
-            })?,
-            Operation::Corners(id) => self.edit(actor, "Edit overlay corners", |tx| {
-                overlay::edit_corners(tx, id, corners)
-            })?,
-            Operation::Refit(id) => self.edit(actor, "Refit overlay", |tx| {
-                if sources.len() == 1 {
-                    overlay::refit(tx, id)
-                } else {
-                    overlay::refit_with_reference(tx, id, Some(source))
-                }
-            })?,
-            Operation::Rebind { id, .. } => self.edit(actor, "Rebind overlay", |tx| {
-                if previous_sources.len() == 1 && sources.len() == 1 {
-                    overlay::rebind(tx, id, source)
-                } else {
-                    overlay::rebind_faces(tx, id, &sources)
-                }
-            })?,
+        let label = match operation {
             Operation::Create {
                 water_transition: true,
-            } => self.edit(actor, "Create water transition", |tx| {
-                overlay::create_water_transition(tx, &sources, options)
-            })?,
-            Operation::Create {
-                water_transition: false,
-            } => self.edit(actor, "Create overlay", |tx| {
-                overlay::create_faces(tx, &sources, options)
-            })?,
+            } => "Create water transition",
+            Operation::Create { .. } | Operation::Place(_) => "Create overlay",
+            Operation::Corners(_) => "Edit overlay corners",
+            Operation::Refit(_) => "Refit overlay",
+            Operation::Rebind { .. } => "Rebind overlay",
         };
+        self.applied_draft = Some("overlay");
+        let id = self.edit(actor, label, |tx| {
+            let resolved = terrain.as_deref().map(TerrainContext::vmf);
+            let id = match operation {
+                Operation::Place(_) => overlay::create_placed(tx, &definition),
+                Operation::Corners(id) => overlay::edit_corners(tx, resolved, id, corners),
+                Operation::Refit(id) => {
+                    overlay::refit_with_reference(tx, resolved, id, Some(source))
+                }
+                Operation::Rebind { id, .. } => overlay::rebind_faces(tx, resolved, id, &sources),
+                Operation::Create { water_transition } => {
+                    overlay::create_faces(tx, resolved, &sources, options, water_transition)
+                }
+            }?;
+            if let Some(terrain) = &terrain {
+                terrain.verify().map_err(map_core::EditError::Invalid)?;
+            }
+            Ok(id)
+        })?;
         self.overlay.clear_document_draft();
         self.scene_serial += 1;
         self.view_serial += 1;
@@ -885,7 +915,7 @@ impl Session {
         else {
             return;
         };
-        if !self.working_solid_visible(self.render_document(), draft.source.solid) {
+        if !self.working_solid_visible(self.render_document(), draft.sources[0].solid) {
             return;
         }
         let corners = draft.definition.corners();

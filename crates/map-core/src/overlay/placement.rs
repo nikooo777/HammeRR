@@ -1,9 +1,9 @@
-use std::cell::OnceCell;
-
 use glam::DVec3;
 use source_formats::vmf::{Entity, Side, Solid, Vmf};
 
-use super::{Definition, Options, material, source_face, terrain, validate_editable_projection};
+use super::{
+    Definition, Options, Surfaces, material, source_face, terrain, validate_editable_projection,
+};
 use crate::{
     EditError, ObjectId, Transaction, brush, checks::SOURCE_COORDINATE_LIMIT, plane::ON_EPSILON,
     surface::FaceId,
@@ -77,16 +77,16 @@ fn visible_supports(vmf: &Vmf) -> impl Iterator<Item = &Solid> {
 }
 
 pub fn place(
-    vmf: &Vmf,
+    surfaces: &Surfaces<'_>,
     face: FaceId,
     mut options: Options,
     placement: Placement,
     accepts: impl Fn(FaceId) -> bool,
 ) -> Result<(Vec<FaceId>, Definition), String> {
+    let vmf = surfaces.root;
     placement.validate()?;
     vmf.validate_ids().map_err(|error| error.to_string())?;
-    let prepared = OnceCell::new();
-    let source = source_face(vmf, face, &prepared)?;
+    let source = source_face(surfaces, face)?;
     let (normal, vertices) = source.frame(source.terrain && source.planar.is_none());
     let origin = vertices[0];
     let center = placement.center - normal * normal.dot(placement.center - origin);
@@ -125,7 +125,7 @@ pub fn place(
             })
             .filter(|neighbor| *neighbor != face && accepts(*neighbor))
             .filter(|neighbor| {
-                source_face(vmf, *neighbor, &prepared).is_ok_and(|neighbor| {
+                source_face(surfaces, *neighbor).is_ok_and(|neighbor| {
                     neighbor.normal.dot(normal) > 0.0
                         && terrain::overlapping_interiors(&neighbor.vertices, &corners, normal)
                 })

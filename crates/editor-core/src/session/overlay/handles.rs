@@ -11,7 +11,6 @@ const PLANE_EPSILON: f64 = 1e-5;
 
 pub(super) struct Handles {
     context: Context,
-    sources: Vec<FaceId>,
     original: Definition,
     drag: Option<Drag>,
 }
@@ -122,7 +121,7 @@ impl Session {
                 "Scene, view or camera changed; cancel viewport handles and start again".into(),
             );
         }
-        if handles
+        if draft
             .sources
             .iter()
             .any(|source| !self.working_solid_visible(self.render_document(), source.solid))
@@ -210,10 +209,8 @@ impl Session {
                 "Finish the active viewport tool before starting overlay corner handles".into(),
             );
         }
-        let sources = std::iter::once(draft.source)
-            .chain(draft.additional_sources.iter().copied())
-            .collect::<Vec<_>>();
-        if sources
+        if draft
+            .sources
             .iter()
             .any(|source| !self.working_solid_visible(self.render_document(), source.solid))
         {
@@ -222,7 +219,6 @@ impl Session {
         let context = Context::capture(self, camera, size, "Overlay corner handles")?;
         let handles = Handles {
             context,
-            sources,
             original: draft.definition.clone(),
             drag: None,
         };
@@ -297,7 +293,14 @@ impl Session {
         let position = drag.base + (local_position(&draft.definition, ray)? - drag.initial);
         let mut corners = draft.definition.uv_points.map(|point| [point[0], point[1]]);
         corners[drag.corner] = position.to_array();
-        let (_, definition) = overlay::with_corner_faces(self.document.vmf(), id, corners)?;
+        let (_, definition) = overlay::with_corner_faces(
+            &overlay::Surfaces::new(
+                self.document.vmf(),
+                draft.terrain.as_deref().map(super::TerrainContext::vmf),
+            ),
+            id,
+            corners,
+        )?;
         self.overlay.draft.as_mut().unwrap().definition = definition;
         Ok(self.advance_overlay_corner_handles())
     }

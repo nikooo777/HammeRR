@@ -367,7 +367,10 @@ fn load_edit(tool: &OverlayTool, session: &mut Session, state: &State) {
     show_overlays(tool, session, state);
     let report = session.get_overlay_state();
     let selected = &report["selected_corners"];
-    let target = selected["id"].as_u64().and_then(|id| id.try_into().ok());
+    let target = report["selected_overlay"]["id"]
+        .as_u64()
+        .or_else(|| selected["id"].as_u64())
+        .and_then(|id| id.try_into().ok());
     let corners = local_corners(selected);
     state.target.set(target);
     state.target_map.set(session.document_generation());
@@ -405,6 +408,7 @@ fn load_edit(tool: &OverlayTool, session: &mut Session, state: &State) {
     tool.set_reference(if references.is_empty() { -1 } else { 0 });
     state.faces.replace(references);
     let Some(corners) = corners else {
+        tool.set_corners(ModelRc::default());
         return;
     };
     show_corners(tool, state, corners);
@@ -420,8 +424,7 @@ fn selected_entity(session: &Session) -> Option<Entity> {
 
 fn keep_entered_corners(tool: &OverlayTool, session: &Session, state: &State) -> bool {
     let kept = tool.get_mode() == OverlayMode::Edit
-        && tool.get_editing()
-        && !tool.get_refitting()
+        && tool.get_can_edit_corners()
         && state.target_map.get() == session.document_generation()
         && session.foreign_overlay(Actor::User).is_none()
         && *state.edited.borrow() == selected_entity(session);
@@ -512,6 +515,7 @@ fn refit(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(),
     let report =
         session.preview_overlay_refit_reference(Actor::User, target, reference, &snapshot)?;
     hold_draft(tool, session, state, &report);
+    tool.set_preview_due(false);
     tool.set_refitting(true);
     tool.set_ready(true);
     Ok(())
@@ -647,6 +651,7 @@ fn preview(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(
     match tool.get_mode() {
         OverlayMode::Place => preview_place(tool, session, state),
         OverlayMode::Fit => preview_fit(tool, session, state),
+        OverlayMode::Edit if !tool.get_can_edit_corners() => Ok(()),
         OverlayMode::Edit => {
             let corners = entered_corners(tool, state)?;
             preview_corners(tool, session, state, corners)
@@ -1011,8 +1016,7 @@ impl Controller {
         let tool = app.global::<OverlayTool>();
         let moved = self.state.view.replace(Some((camera, size))) != Some((camera, size));
         let editable = tool.get_mode() == OverlayMode::Edit
-            && tool.get_editing()
-            && !tool.get_refitting()
+            && tool.get_can_edit_corners()
             && !tool.get_preview_due();
         if moved || !editable || self.state.dragging.get() {
             return;

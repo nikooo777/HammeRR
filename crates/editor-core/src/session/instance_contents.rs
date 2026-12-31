@@ -1278,6 +1278,19 @@ impl Session {
         self.inspect_instance_contents(0, MAX_ROWS)
     }
 
+    pub(super) fn require_saved_instance_sources(&self) -> Result<(), String> {
+        if self.instance_contents.preview.is_some()
+            || self
+                .instance_contents
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.edit_owner.is_some())
+        {
+            return Err("Save or discard the instance source preview first".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn reset_instance_contents(&mut self) {
         self.instance_contents.preview = None;
         self.invalidate_instance_contents();
@@ -1841,9 +1854,7 @@ impl Session {
             }
             return Ok(None);
         };
-        if self.instance_contents.preview.is_some() {
-            return Err("Save or discard the child preview before placement".into());
-        }
+        self.require_saved_instance_sources()?;
         if self.instance_contents_suppression().is_some() && !self.is_transform_of_placement() {
             return Err(
                 "Finish the active tool or turn off instance contents before placement".into(),

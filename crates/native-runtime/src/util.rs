@@ -87,12 +87,13 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub(crate) fn validate_name(name: &str) -> io::Result<()> {
     if name.is_empty()
         || name.len() > 80
+        || name.starts_with('-')
         || !name
             .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
     {
         return Err(invalid(
-            "Native map name requires 1–80 lowercase letters, digits or underscores",
+            "Use 1–80 lowercase ASCII letters, digits, underscores or hyphens for the native map name. Do not start with a hyphen.",
         ));
     }
     Ok(())

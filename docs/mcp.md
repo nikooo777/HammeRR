@@ -1051,6 +1051,8 @@ See [authored lighting preview](lighting-preview.md) for supported sources, rece
 ### Render the compiled camera in CS:S
 
 1. Use `compile_map` with baked lighting and a clear Terrorist spawn.
+   Use a [supported BSP name](lighting-preview.md#render-in-css).
+   The client keeps the exact name, including internal hyphens.
 2. Use `set_camera` with `projection:"perspective"`. Select a baked
    `lighting_channel` with `set_view`.
 3. Call `render_native_view` without tool-specific arguments. It returns a

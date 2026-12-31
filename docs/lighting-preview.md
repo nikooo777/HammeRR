@@ -54,6 +54,8 @@ Use the game to see the compiled lighting, sky, reflections and tone mapping.
 > It does not install the BSP in the game.
 
 1. Provide a clear Terrorist spawn. Compile with **Direct LDR** or **Direct LDR + HDR**.
+   For the BSP name before `.bsp`, use 1–80 lowercase ASCII letters, digits,
+   underscores or hyphens. Do not start with a hyphen.
 2. Choose **Perspective**. Put the camera in open space.
 3. Under **Overlays → Lighting**, set **Channel** to a baked channel.
 4. Choose **Build → Render in CS:S…**. Click **Render**.

@@ -35,7 +35,7 @@ export component LineEdit {
 
     accessible-role: text-input;
     accessible-enabled: root.enabled;
-    accessible-value <=> text;
+    accessible-value: root.input-type == InputType.password ? "" : root.text;
     accessible-placeholder-text: placeholder-text;
     accessible-read-only: root.read-only;
     accessible-action-set-value(v) => { if root.enabled && !root.read-only && !AssistivePress.refused() { text = v; edited(v); } }

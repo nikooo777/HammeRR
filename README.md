@@ -33,7 +33,9 @@ On Windows, use Rust MSVC and Visual Studio C++ Build Tools with a Windows SDK:
 
 See [Windows setup and limits](docs/getting-started.md#windows).
 
-## MCP
+## Ask AI and MCP
+
+Use [**View → Ask AI**](docs/mcp.md#ask-ai) with your OpenAI, Claude, Grok or Gemini API key. Review each proposed map edit before you apply it.
 
 Connect to the live editor at `http://127.0.0.1:7377/mcp`:
 

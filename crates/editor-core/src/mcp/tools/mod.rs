@@ -1,5 +1,6 @@
 mod arrangement;
 mod assets;
+mod assistant;
 mod atlas;
 pub(super) mod baked_surfaces;
 mod build;

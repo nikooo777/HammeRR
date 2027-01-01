@@ -105,6 +105,8 @@ impl Session {
     pub(super) fn drafts(&self) -> Drafts {
         let mut drafts = BTreeMap::new();
         for (kind, state) in [
+            #[cfg(feature = "mcp")]
+            (super::assistant::DRAFT, self.assistant.close_draft()),
             (
                 TYPED_VALUE,
                 self.typed_value
@@ -320,5 +322,9 @@ impl Session {
 
     pub(crate) fn commit_terminal_closing(&mut self) {
         self.closing = true;
+        #[cfg(feature = "mcp")]
+        {
+            self.assistant = assistant::State::default();
+        }
     }
 }

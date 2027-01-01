@@ -13,6 +13,7 @@ HammeRR changes, all required because user code cannot use compiler internals:
 - `fluent/color-scheme.slint`: fixed dark scheme instead of `SlintInternal`.
 - `fluent/lineedit.slint`, `common/lineedit-base.slint`: explicit property
   forwarding instead of the experimental `interface`/`implement` feature.
+  Password fields omit their value from the accessibility tree.
 - `common/combobox-base.slint`: per-row matching instead of experimental `index-of`.
   Arrow keys move a highlight in the open list and Enter takes it, so passing
   over an option does not apply it. The mouse wheel scrolls the panel and never

@@ -22,6 +22,7 @@ use viewport::{Viewport, key_text};
 const ROPE_SETTLE_TIME: Duration = Duration::from_millis(300);
 
 mod arrangement;
+mod assistant;
 mod assistive_press;
 mod brush_batch;
 mod clipping;
@@ -1486,6 +1487,7 @@ fn create_document_window(
     let ui = Rc::new(RefCell::new(Ui::for_document(document, ctx)));
     bind_view_panes(&app, &ui);
     bind_docked_tools(&app, &ui);
+    let ai_generation = assistant::bind(&app, &file_access(&ui));
 
     root_callback!(app, ui, on_open_map, |app| open_dialog(&app.unwrap(), &ui));
     root_callback!(app, ui, on_import_brush_batch, |app| {
@@ -3724,6 +3726,7 @@ fn create_document_window(
                     let mut session = lock(&shared);
                     session.advance_material_time();
                     session.poll_game();
+                    assistant::refresh(&app, &mut session, &ai_generation);
                     session.preflight_rope_preview();
                     refresh_spatial_fields(&app, ui, &session);
                     if let Some(controller) = &ui.ropes {

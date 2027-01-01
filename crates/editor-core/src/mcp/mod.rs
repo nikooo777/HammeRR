@@ -771,6 +771,7 @@ where
 impl EditorServer {
     fn tool_router() -> ToolRouter<Self> {
         Self::assets_tools()
+            + Self::assistant_tools()
             + Self::bulk_rename_tools()
             + Self::bulk_entities_tools()
             + Self::atlas_tools()

@@ -20,18 +20,21 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
-fn create_one(tx: &mut Transaction, spec: &Spec) -> Result<ObjectId, EditError> {
-    if !spec.mins.is_finite()
-        || !spec.maxs.is_finite()
-        || !(spec.maxs - spec.mins)
-            .cmpge(DVec3::splat(primitive::MIN_SIZE))
-            .all()
-        || spec.mins.abs().max(spec.maxs.abs()).max_element() > primitive::MAX_COORDINATE
+pub fn validate_bounds(mins: DVec3, maxs: DVec3) -> Result<(), EditError> {
+    if !mins.is_finite()
+        || !maxs.is_finite()
+        || !(maxs - mins).cmpge(DVec3::splat(primitive::MIN_SIZE)).all()
+        || mins.abs().max(maxs.abs()).max_element() > primitive::MAX_COORDINATE
     {
         return Err(invalid(
             "Block bounds must be finite, within ±65536 units, and at least 0.125 units thick on every axis",
         ));
     }
+    Ok(())
+}
+
+fn create_one(tx: &mut Transaction, spec: &Spec) -> Result<ObjectId, EditError> {
+    validate_bounds(spec.mins, spec.maxs)?;
     if spec.material.len() > MAX_MATERIAL_BYTES {
         return Err(invalid(format!(
             "Material paths must be at most {MAX_MATERIAL_BYTES} bytes"

@@ -1,0 +1,146 @@
+import { Theme } from "theme.slint";
+import { FieldRow, MutedText, SectionHeader } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit } from "widgets.slint";
+
+export component AssistantPanel inherits Rectangle {
+    in property <[string]> providers;
+    in-out property <int> provider;
+    in-out property <string> model-id;
+    in-out property <string> prompt;
+    in-out property <bool> use-environment;
+    in property <string> environment-name;
+    in property <bool> key-stored;
+    in property <string> source;
+    in property <string> answer;
+    in property <string> review;
+    in property <string> error;
+    in property <bool> waiting;
+    in-out property <string> message;
+    callback send(string);
+    callback forget();
+    callback dismiss();
+    callback apply-edit();
+    private property <string> secret;
+    private property <bool> composing: root.source == "";
+    background: Theme.panel;
+    changed composing => { root.secret = ""; }
+
+    VerticalLayout {
+        ScrollView {
+            content-width: self.width;
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: Theme.space-lg;
+                padding-right: Theme.space-lg;
+                alignment: start;
+                spacing: Theme.space;
+                if root.composing: VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.space;
+                    FieldRow {
+                        label: "Provider"; label-width: 56px; inset: false;
+                        ComboBox {
+                            accessible-label: "AI provider";
+                            model: root.providers;
+                            current-index <=> root.provider;
+                            selected => {
+                                root.secret = "";
+                                root.model-id = "";
+                                root.message = "";
+                                root.use-environment = false;
+                            }
+                        }
+                    }
+                    FieldRow {
+                        label: "Model"; label-width: 56px; inset: false;
+                        LineEdit { accessible-label: "Model ID"; placeholder-text: "Model ID"; text <=> root.model-id; }
+                    }
+                    if !root.use-environment: FieldRow {
+                        label: "API key"; label-width: 56px; inset: false;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            for name[i] in root.providers: Rectangle {
+                                if i == root.provider: LineEdit {
+                                    width: parent.width;
+                                    input-type: password;
+                                    accessible-label: name + " API key";
+                                    placeholder-text: root.key-stored ? "In memory" : "Paste key";
+                                    text <=> root.secret;
+                                }
+                            }
+                        }
+                    }
+                    if !root.use-environment: MutedText { text: "Pasted keys stay in memory for this map. MCP cannot use them."; }
+                    if root.key-stored && !root.use-environment: HorizontalLayout {
+                        spacing: Theme.space;
+                        Button { text: "Forget key"; clicked => { root.secret = ""; root.forget(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    CheckBox {
+                        text: "Use environment key";
+                        checked <=> root.use-environment;
+                        toggled => { root.secret = ""; root.message = ""; }
+                    }
+                    if root.use-environment: MutedText { text: root.environment-name + "\nAlso permits paid MCP requests."; wrap: char-wrap; }
+                    SectionHeader { text: "Request"; inset: false; collapsible: false; }
+                    TextEdit {
+                        height: 96px;
+                        accessible-label: "Ask AI";
+                        placeholder-text: "Move the selected brushes up 32 units.";
+                        text <=> root.prompt;
+                        wrap: word-wrap;
+                    }
+                    MutedText { text: "Sends the request, grid, map counts and selection. You review each edit first."; }
+                }
+                if !root.composing: Text {
+                    text: root.source;
+                    color: Theme.agent-text;
+                    font-weight: 600;
+                    wrap: char-wrap;
+                }
+                if root.waiting: MutedText { text: "Waiting for a reply…"; }
+                if root.answer != "": VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.space-xs;
+                    SectionHeader { text: "Reply"; inset: false; collapsible: false; }
+                    Text { text: root.answer; color: Theme.text; wrap: word-wrap; }
+                }
+                if root.review != "": VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.space;
+                    SectionHeader { text: "Proposed edit"; inset: false; collapsible: false; }
+                    Rectangle {
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius;
+                        VerticalLayout {
+                            padding: Theme.space;
+                            Text { text: root.review; color: Theme.text; wrap: char-wrap; }
+                        }
+                    }
+                    MutedText { text: "Apply makes one Undo step."; }
+                }
+                if root.error != "": Text { text: root.error; color: Theme.danger; wrap: word-wrap; }
+                if root.message != "": Text { text: root.message; color: Theme.danger; wrap: word-wrap; }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space;
+            if !root.composing: Button {
+                text: root.waiting ? "Stop" : root.review != "" ? "Discard" : "Back";
+                clicked => { root.dismiss(); }
+            }
+            if root.composing: MutedText { text: "API charges apply."; vertical-alignment: center; horizontal-stretch: 1; }
+            if !root.composing: Rectangle { horizontal-stretch: 1; }
+            if root.composing: Button {
+                text: "Send"; primary: true;
+                enabled: root.prompt != "" && root.model-id != "" && (root.key-stored || root.secret != "" || root.use-environment);
+                clicked => { root.send(root.secret); }
+            }
+            if root.review != "": Button { text: "Apply"; primary: true; clicked => { root.apply-edit(); } }
+        }
+    }
+}

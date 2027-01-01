@@ -27,6 +27,8 @@ use link_check::{DIFFERS_FROM_PREVIEW, LinkCheck, NewNames, Previewed};
 use save_all::MapFile;
 
 pub mod arrangement;
+#[cfg(feature = "mcp")]
+pub mod assistant;
 pub mod atlas_texturing;
 mod baked_build;
 pub mod baked_lightmaps;
@@ -343,6 +345,8 @@ impl Drawing {
 }
 
 pub struct Session {
+    #[cfg(feature = "mcp")]
+    assistant: assistant::State,
     content_profiles: content_profiles::State,
     content_refresh: content_refresh::State,
     reference_images: reference_images::State,
@@ -801,6 +805,8 @@ impl Session {
             glam::Vec3::ZERO,
         );
         let mut session = Self {
+            #[cfg(feature = "mcp")]
+            assistant: assistant::State::default(),
             content_profiles: content_profiles::State::default(),
             content_refresh: content_refresh::State::default(),
             color_correction: color_correction::State::default(),
@@ -2278,6 +2284,10 @@ impl Session {
         self.reset_fog_preview();
         self.saved_cameras = [None; 4];
         self.document_generation += 1;
+        #[cfg(feature = "mcp")]
+        {
+            self.assistant = assistant::State::default();
+        }
         self.compiled = None;
         self.compiled_visibility = compiled_visibility::State::default();
         self.compiled_prop_leaf_bounds = baked_prop_vertices::leaf_bounds::State::default();
@@ -3601,7 +3611,7 @@ impl Session {
     }
 
     pub fn shutdown(&mut self) {
-        self.closing = true;
+        self.commit_terminal_closing();
         if let Some(control) = self.pending_view.upgrade() {
             let _ = control.cancel();
         }

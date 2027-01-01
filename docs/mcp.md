@@ -7,6 +7,51 @@ On Linux, they can also work without a window.
 
 ![Courtyard created and rendered through MCP](images/showcase-editor.png)
 
+## Ask AI
+
+Ask a question or request one map edit. You can use this panel without an MCP client.
+
+1. Select the objects or faces you want to change.
+2. Open **View → Ask AI**. Choose a **Provider** and enter a **Model** ID that supports chat and function calls.
+3. Paste your **API key** in the masked field.
+4. Enter a **Request**, such as “Duplicate the selected wall 256 units along X.” Select **Send**.
+5. Check **Proposed edit** for the exact targets and values. Choose **Apply** or **Discard**. Each applied edit makes one **Undo** step.
+
+You can add up to 64 block brushes, move or copy selected objects, paint brushes or faces, or add a point light or team spawn.
+Select up to 32 objects or faces. Finish active tool drafts before you apply a proposal.
+If the map, selection, grid or content changes, discard the old proposal and ask again.
+
+> [!NOTE]
+> Each request sends your text, grid size, map counts and selection details to the provider.
+> Selection details can include IDs, bounds, entity classes, origins and face materials.
+> No image, map file or prior conversation is attached. API charges can apply even if you select **Stop**.
+
+HammeRR keeps a pasted key in memory for this open map and provider after you send a request.
+Use **Forget key** or close the map to clear it. Closing the panel keeps the request open.
+MCP cannot use a pasted key or read a desktop reply.
+
+### Use Ask AI from MCP
+
+`propose_ai_edit` sends a local proposal to the same panel. It needs no key.
+For example, with a wall selected, pass `{"edit":{"tool":"duplicate_selection","arguments":{"offset":[256,0,0]}}}`.
+
+To allow paid `ask_ai` calls, set the provider variable before you start HammeRR.
+Any connected MCP client can then use that provider. **Use environment key** selects the same key in the panel.
+Keep keys out of prompts and tool arguments.
+
+| Provider | `provider` | Environment variable |
+| --- | --- | --- |
+| OpenAI | `openai` | `HAMMERR_OPENAI_API_KEY` |
+| Claude | `claude` | `HAMMERR_ANTHROPIC_API_KEY` |
+| Grok | `grok` | `HAMMERR_XAI_API_KEY` |
+| Gemini | `gemini` | `HAMMERR_GEMINI_API_KEY` |
+
+1. Call `ask_ai` with `provider`, `model` and `prompt`. Keep the returned `token`.
+2. Poll `get_ai_assistant` while `waiting` is true. Check the token, `error`, `answer` and `edit`.
+3. Leave the proposal for the user or, with approval, call `apply_ai_edit` with the same `token`. Use `dismiss_ai` to stop or discard it.
+
+Only one request can be open per map. The panel reviews Ask AI proposals. Other MCP editing tools still act directly.
+
 ## Connect to the editor
 
 Add this entry to your MCP client:

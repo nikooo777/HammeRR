@@ -2,6 +2,7 @@ export { BulkRenameWindow, BulkRenameNameRow, BulkRenameReferenceRow } from "bul
 export { BulkEntitiesWindow } from "bulk-entities.slint";
 export { ConnectionBatchWindow, BatchConnectionRow } from "bulk-connections.slint";
 import { Theme } from "theme.slint";
+import { AssistantPanel } from "assistant.slint";
 import { DocumentTabs, WorkspaceDocumentTab } from "workspace-shell.slint";
 export { WorkspaceWindow } from "workspace-shell.slint";
 export { WorkspaceDocumentTab }
@@ -2759,7 +2760,7 @@ export component AppWindow inherits Window {
     in property <bool> workspace-agent-visible: true;
     in property <int> workspace-agent-height: 250;
     property <length> workspace-agent-room: root.dock-tab == 3 ? max(100px, root.height - 760px) : max(168px, root.height - 600px);
-    property <length> workspace-agent-fitted-height: root.workspace-agent-visible ? min(root.workspace-agent-height * 1px, root.workspace-agent-room) : 0px;
+    property <length> workspace-agent-fitted-height: root.workspace-agent-visible && root.dock-tab != 4 ? min(root.workspace-agent-height * 1px, root.workspace-agent-room) : 0px;
     in property <bool> workspace-tool-rail-visible: true;
     in property <bool> workspace-assets-visible;
     in-out property <int> workspace-assets-height: 280;
@@ -2779,7 +2780,7 @@ export component AppWindow inherits Window {
             else { root.asset-dropped(0, root.drop-x, root.drop-y); }
         }
     }
-    property <bool> dock-shown: root.workspace-dock-visible || root.docked-tool != DockedTool.none || root.clipping;
+    property <bool> dock-shown: root.workspace-dock-visible || root.docked-tool != DockedTool.none || root.clipping || root.dock-tab == 4;
     out property <length> workspace-dock-actual-width: root.dock-shown
         ? min(root.workspace-dock-width * 1px, max(0px, workspace-area.width - (root.workspace-tool-rail-visible ? Theme.workspace-tool-rail-width : 0px) - Theme.workspace-viewport-reserve)) : 0px;
     out property <length> workspace-agent-actual-height: root.dock-shown && root.workspace-agent-visible ? agent-feed.height : 0px;
@@ -2949,7 +2950,25 @@ export component AppWindow inherits Window {
     callback retire-document();
     callback open-documents();
 
-    property <int> dock-tab: 0;
+    in-out property <int> dock-tab: 0;
+    in property <[string]> ai-providers;
+    in-out property <int> ai-provider;
+    in-out property <string> ai-model;
+    in-out property <string> ai-prompt;
+    in-out property <bool> ai-use-environment;
+    in property <string> ai-environment;
+    in property <bool> ai-key-stored;
+    in property <string> ai-source;
+    in property <string> ai-answer;
+    in property <string> ai-review;
+    in property <string> ai-error;
+    in property <string> ai-token;
+    in property <bool> ai-waiting;
+    in-out property <string> ai-message;
+    callback ai-send(string);
+    callback ai-forget();
+    callback ai-dismiss();
+    callback ai-apply();
     out property <DockedTool> docked-tool: DockedTool.none;
     property <int> tool-openings;
     function start-previews() { DuePreview.paused = false; DuePreview.opened(); }
@@ -3156,6 +3175,7 @@ export component AppWindow inherits Window {
         { id: "asset-panel", title: root.workspace-assets-visible ? "Hide asset panel" : "Show asset panel", group: "View", enabled: true },
         { id: "inspector", title: "Inspector", group: "View", enabled: root.dock-shown },
         { id: "outliner", title: "Outliner", group: "View", enabled: root.dock-shown },
+        { id: "ask-ai", title: "Ask AI", group: "View", enabled: true },
         { id: "workspace-defaults", title: "Workspace layout…", group: "View", enabled: true },
         { id: "selection-defaults", title: "Selection defaults…", group: "Edit › Preferences", enabled: true },
         { id: "keyboard-shortcuts", title: "Keyboard shortcuts…", group: "Edit › Preferences", enabled: true },
@@ -3418,6 +3438,7 @@ export component AppWindow inherits Window {
         else if id == "asset-panel" { root.toggle-assets(); }
         else if id == "inspector" { root.dock-tab = 0; }
         else if id == "outliner" { root.dock-tab = 2; }
+        else if id == "ask-ai" { root.dock-tab = 4; }
         else if id == "show-grid" { root.grid-visible = !root.grid-visible; root.spatial-changed(); }
         else if id == "snap" { root.snap-grid = !root.snap-grid; root.spatial-changed(); }
         else if id == "selection-outlines" { root.selection-outlines = !root.selection-outlines; root.options-changed(); }
@@ -3629,6 +3650,7 @@ export component AppWindow inherits Window {
             MenuSeparator { }
             MenuItem { title: root.with-keys("Asset panel", root.keys.asset-panel); checkable: true; checked: root.workspace-assets-visible; activated => { root.toggle-assets(); } }
             MenuItem { title: "Workspace layout…"; activated => { root.preferences(0); } }
+            MenuItem { title: "Ask AI"; activated => { root.run-command("ask-ai"); } }
         }
         Menu {
             title: "Select";
@@ -4553,12 +4575,42 @@ export component AppWindow inherits Window {
                             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                             HorizontalLayout {
                                 padding-left: Theme.space;
-                                alignment: start;
-                                DockTab { text: "Inspector"; active: root.dock-tab == 0; clicked => { root.dock-tab = 0; } }
-                                DockTab { text: "Outliner"; active: root.dock-tab == 2; clicked => { root.dock-tab = 2; } }
-                                if root.clipping: DockTab { text: "Clip"; active: root.dock-tab == 1; clicked => { root.dock-tab = 1; } }
-                                if root.docked-tool != DockedTool.none: DockTab { text: root.docked-tool-title; active: root.dock-tab == 3; clicked => { root.dock-tab = 3; } }
+                                alignment: root.dock-tab == 4 ? stretch : start;
+                                if root.dock-tab != 4: DockTab { text: "Inspector"; active: root.dock-tab == 0; clicked => { root.dock-tab = 0; } }
+                                if root.dock-tab != 4: DockTab { text: "Outliner"; active: root.dock-tab == 2; clicked => { root.dock-tab = 2; } }
+                                if root.dock-tab != 4 && root.clipping: DockTab { text: "Clip"; active: root.dock-tab == 1; clicked => { root.dock-tab = 1; } }
+                                if root.dock-tab != 4 && root.docked-tool != DockedTool.none: DockTab { text: root.docked-tool-title; active: root.dock-tab == 3; clicked => { root.dock-tab = 3; } }
+                                if root.dock-tab == 4: HorizontalLayout {
+                                    spacing: Theme.space;
+                                    padding-right: Theme.space;
+                                    Image { width: 16px; height: 16px; y: (parent.height - self.height) / 2; source: Icon.agent; colorize: Theme.agent; }
+                                    Text { text: "Ask AI"; color: Theme.agent-text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                    IconButton { icon: Icon.close; tooltip: "Close Ask AI"; clicked => { root.dock-tab = root.docked-tool != DockedTool.none ? 3 : root.clipping ? 1 : 0; } }
+                                }
                             }
+                        }
+
+                        if root.dock-tab == 4: AssistantPanel {
+                            vertical-stretch: 1;
+                            min-height: Theme.workspace-inspector-reserve;
+                            preferred-height: Theme.workspace-inspector-reserve;
+                            providers: root.ai-providers;
+                            provider <=> root.ai-provider;
+                            model-id <=> root.ai-model;
+                            prompt <=> root.ai-prompt;
+                            use-environment <=> root.ai-use-environment;
+                            environment-name: root.ai-environment;
+                            key-stored: root.ai-key-stored;
+                            source: root.ai-source;
+                            answer: root.ai-answer;
+                            review: root.ai-review;
+                            error: root.ai-error;
+                            waiting: root.ai-waiting;
+                            message <=> root.ai-message;
+                            send(key) => { root.ai-send(key); }
+                            forget => { root.ai-forget(); }
+                            dismiss => { root.ai-dismiss(); }
+                            apply-edit => { root.ai-apply(); }
                         }
 
                         if root.dock-tab == 0: ScrollView {
@@ -5205,7 +5257,7 @@ export component AppWindow inherits Window {
                         if root.dock-tab == 3 && (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter): RepeatPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
 
                         agent-feed := Rectangle {
-                            visible: root.workspace-agent-visible;
+                            visible: root.workspace-agent-fitted-height > 0;
                             min-height: 0px;
                             max-height: root.workspace-agent-fitted-height;
                             preferred-height: root.workspace-agent-fitted-height;
@@ -5225,6 +5277,7 @@ export component AppWindow inherits Window {
                                         Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.agent; colorize: Theme.agent; }
                                         Text { text: "Agent"; color: Theme.text; font-weight: 600; vertical-alignment: center; }
                                         Text { text: root.mcp-status; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                        if root.dock-tab != 4: Button { text: root.ai-review != "" ? "Review edit" : "Ask AI"; horizontal-stretch: 0; clicked => { root.run-command("ask-ai"); } }
                                     }
                                 }
                                 ListView {

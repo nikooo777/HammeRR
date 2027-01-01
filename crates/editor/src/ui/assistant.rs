@@ -1,0 +1,113 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use slint::VecModel;
+
+use crate::docked_tool::Link;
+use crate::runtime::DocumentAccess;
+use crate::session::assistant::{Ask, Provider};
+use crate::{Actor, AppWindow, Session};
+
+fn provider(app: &AppWindow) -> Result<Provider, String> {
+    Provider::ALL
+        .get(app.get_ai_provider() as usize)
+        .copied()
+        .ok_or_else(|| "Choose a provider.".into())
+}
+
+pub(super) fn refresh(app: &AppWindow, session: &mut Session, generation: &Cell<u64>) {
+    if generation.replace(session.document_generation()) != session.document_generation() {
+        app.set_ai_prompt("".into());
+        app.set_ai_message("".into());
+        if app.get_dock_tab() == 4 {
+            app.set_dock_tab(0);
+        }
+    }
+    if app.get_dock_tab() == 4
+        && let Ok(provider) = provider(app)
+    {
+        if app.get_ai_environment() != provider.variable() {
+            app.set_ai_environment(provider.variable().into());
+        }
+        let stored = session.has_ai_key(provider);
+        if app.get_ai_key_stored() != stored {
+            app.set_ai_key_stored(stored);
+        }
+    }
+    let report = match session.ai_report(Actor::User) {
+        Ok(report) => report,
+        Err(error) => {
+            app.set_ai_message(error.into());
+            return;
+        }
+    };
+    if app.get_ai_token() == report.token && app.get_ai_waiting() == report.waiting {
+        return;
+    }
+    app.set_ai_message("".into());
+    app.set_ai_token(report.token.into());
+    app.set_ai_source(report.source.into());
+    app.set_ai_waiting(report.waiting);
+    app.set_ai_review(report.review.into());
+    app.set_ai_answer(report.answer.into());
+    app.set_ai_error(report.error.into());
+}
+
+pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) -> Rc<Cell<u64>> {
+    let (link, generation) = Link::for_drawing(app, access);
+    app.set_ai_providers(
+        Rc::new(VecModel::from_iter(Provider::ALL.map(|p| p.name().into()))).into(),
+    );
+    app.on_ai_send({
+        let link = link.clone();
+        move |input| {
+            link.with(|app, session| {
+                let result = provider(app).and_then(|provider| {
+                    let args = Ask {
+                        provider,
+                        model: app.get_ai_model().to_string(),
+                        prompt: app.get_ai_prompt().to_string(),
+                    };
+                    let desktop = (!app.get_ai_use_environment()).then_some(input.as_str());
+                    session.ask_ai(Actor::User, args, desktop)
+                });
+                if let Err(error) = result {
+                    app.set_ai_message(error.into());
+                }
+            });
+        }
+    });
+    app.on_ai_forget({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| match provider(app) {
+                Ok(p) => session.forget_ai_key(p),
+                Err(error) => app.set_ai_message(error.into()),
+            });
+        }
+    });
+    app.on_ai_dismiss({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                if let Err(error) = session.dismiss_ai(Actor::User, &app.get_ai_token()) {
+                    app.set_ai_message(error.into());
+                }
+            });
+        }
+    });
+    app.on_ai_apply(move || {
+        link.with(
+            |app, session| match session.apply_ai_edit(Actor::User, &app.get_ai_token()) {
+                Ok(owner) => {
+                    if owner == Actor::User {
+                        app.set_ai_prompt("".into());
+                    }
+                    app.set_message("Applied AI edit. Use Undo to revert.".into());
+                }
+                Err(error) => app.set_ai_message(error.into()),
+            },
+        );
+    });
+    generation
+}

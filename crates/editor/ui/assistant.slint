@@ -15,13 +15,22 @@ export component AssistantPanel inherits Rectangle {
     in property <string> review;
     in property <string> error;
     in property <bool> waiting;
+    in property <int> total;
+    in property <int> completed;
+    in property <bool> stopping;
+    in property <[image]> images;
+    in property <bool> following;
+    in-out property <bool> include-images;
     in-out property <string> message;
     callback send(string);
     callback forget();
     callback dismiss();
     callback apply-edit();
+    callback use-results();
     private property <string> secret;
-    private property <bool> composing: root.source == "";
+    private property <bool> composing: root.source == "" || root.following;
+    private property <bool> plan: root.total > 0;
+    private property <bool> finished: root.plan && !root.waiting && root.review == "" && !root.following;
     background: Theme.panel;
     changed composing => { root.secret = ""; }
 
@@ -90,7 +99,11 @@ export component AssistantPanel inherits Rectangle {
                         text <=> root.prompt;
                         wrap: word-wrap;
                     }
-                    MutedText { text: "Sends the request, grid, map counts and selection. You review each edit first."; }
+                    if root.following && root.images.length > 0: CheckBox {
+                        text: "Include images";
+                        checked <=> root.include-images;
+                    }
+                    MutedText { text: "Sends your request, grid, map counts and selection. You review the plan before tools run."; }
                 }
                 if !root.composing: Text {
                     text: root.source;
@@ -98,17 +111,32 @@ export component AssistantPanel inherits Rectangle {
                     font-weight: 600;
                     wrap: char-wrap;
                 }
-                if root.waiting: MutedText { text: "Waiting for a reply…"; }
-                if root.answer != "": VerticalLayout {
+                if root.waiting && !root.plan: MutedText { text: "Waiting for a reply…"; }
+                if root.plan && root.review == "" && !root.following: Text {
+                    text: root.completed + " of " + root.total + " completed";
+                    color: Theme.text;
+                }
+                if root.waiting && root.plan: MutedText { text: root.stopping ? "Stopping after this tool…" : "Stop lets the current tool finish."; }
+                if root.error != "" && !root.following: Text { text: root.error; color: Theme.danger; wrap: char-wrap; }
+                if root.answer != "" && !root.following: VerticalLayout {
                     alignment: start;
                     spacing: Theme.space-xs;
-                    SectionHeader { text: "Reply"; inset: false; collapsible: false; }
-                    Text { text: root.answer; color: Theme.text; wrap: word-wrap; }
+                    SectionHeader { text: root.finished ? "Results" : "Reply"; inset: false; collapsible: false; }
+                    Text { text: root.answer; color: Theme.text; wrap: char-wrap; }
                 }
+                for image in root.images: Rectangle {
+                    height: 152px;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    Image { source: image; image-fit: contain; }
+                }
+                if root.finished && root.answer != "": MutedText { text: "Use results adds this text to your request. Check it before you send."; }
                 if root.review != "": VerticalLayout {
                     alignment: start;
                     spacing: Theme.space;
-                    SectionHeader { text: "Proposed edit"; inset: false; collapsible: false; }
+                    SectionHeader { text: root.plan ? "Proposed plan" : "Proposed edit"; inset: false; collapsible: false; }
+                    if root.plan: MutedText { text: "Check each tool and its arguments. Files, launches and other effects can be permanent."; }
                     Rectangle {
                         background: Theme.field;
                         border-width: 1px;
@@ -119,9 +147,8 @@ export component AssistantPanel inherits Rectangle {
                             Text { text: root.review; color: Theme.text; wrap: char-wrap; }
                         }
                     }
-                    MutedText { text: "Apply makes one Undo step."; }
+                    MutedText { text: root.plan ? "Tools run in order. A failure stops the plan. Earlier changes stay." : "Apply makes one Undo step."; }
                 }
-                if root.error != "": Text { text: root.error; color: Theme.danger; wrap: word-wrap; }
                 if root.message != "": Text { text: root.message; color: Theme.danger; wrap: word-wrap; }
             }
         }
@@ -129,18 +156,20 @@ export component AssistantPanel inherits Rectangle {
         HorizontalLayout {
             padding: Theme.space-lg;
             spacing: Theme.space;
-            if !root.composing: Button {
+            if !root.composing || root.following: Button {
                 text: root.waiting ? "Stop" : root.review != "" ? "Discard" : "Back";
+                enabled: !root.stopping;
                 clicked => { root.dismiss(); }
             }
-            if root.composing: MutedText { text: "API charges apply."; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.composing: MutedText { text: "Up to 2 paid calls."; vertical-alignment: center; horizontal-stretch: 1; }
             if !root.composing: Rectangle { horizontal-stretch: 1; }
             if root.composing: Button {
                 text: "Send"; primary: true;
                 enabled: root.prompt != "" && root.model-id != "" && (root.key-stored || root.secret != "" || root.use-environment);
                 clicked => { root.send(root.secret); }
             }
-            if root.review != "": Button { text: "Apply"; primary: true; clicked => { root.apply-edit(); } }
+            if root.review != "": Button { text: root.plan ? "Run plan" : "Apply"; primary: true; clicked => { root.apply-edit(); } }
+            if root.finished && root.answer != "": Button { text: "Use results"; clicked => { root.use-results(); } }
         }
     }
 }

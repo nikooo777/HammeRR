@@ -17,7 +17,7 @@ Use the viewport to inspect the map. Use the Inspector to change the selection.
 | Viewport header | Projection, shading, **Overlays**, frame and saved views. |
 | Inspector | The selection: transform, terrain, material, brush tools, placement and entity properties. |
 | Outliner | World brushes and entities grouped by class, with counts and a filter. |
-| Agent | Recent actions, MCP tools and times. Select [**Ask AI**](mcp.md#ask-ai) to send a request or **Review edit** to check a proposal. |
+| Agent | Recent actions, MCP tools and times. Select [**Ask AI**](mcp.md#ask-ai) to send a request, **Review plan** to check a sequence of tools or **Review edit** for a single edit. |
 | Status bar | The latest message, map counts, camera position and MCP state. |
 
 Commands that open a dialog end with "…". Hover a toolbar or rail icon to see its name.

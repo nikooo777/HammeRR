@@ -17,6 +17,7 @@ mod rendering;
 mod stdio;
 mod tools;
 mod workspace;
+pub(crate) use workspace::plans;
 
 pub use close::{TerminalClose, TerminalOwner, TerminalUi};
 pub use http::{

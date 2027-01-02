@@ -2964,11 +2964,18 @@ export component AppWindow inherits Window {
     in property <string> ai-error;
     in property <string> ai-token;
     in property <bool> ai-waiting;
+    in property <int> ai-total;
+    in property <int> ai-completed;
+    in property <bool> ai-stopping;
+    in property <[image]> ai-images;
+    in-out property <string> ai-followup;
+    in-out property <bool> ai-include-images;
     in-out property <string> ai-message;
     callback ai-send(string);
     callback ai-forget();
     callback ai-dismiss();
     callback ai-apply();
+    callback ai-use-results();
     out property <DockedTool> docked-tool: DockedTool.none;
     property <int> tool-openings;
     function start-previews() { DuePreview.paused = false; DuePreview.opened(); }
@@ -4606,11 +4613,18 @@ export component AppWindow inherits Window {
                             review: root.ai-review;
                             error: root.ai-error;
                             waiting: root.ai-waiting;
+                            total: root.ai-total;
+                            completed: root.ai-completed;
+                            stopping: root.ai-stopping;
+                            images: root.ai-images;
+                            following: root.ai-followup != "";
+                            include-images <=> root.ai-include-images;
                             message <=> root.ai-message;
                             send(key) => { root.ai-send(key); }
                             forget => { root.ai-forget(); }
                             dismiss => { root.ai-dismiss(); }
                             apply-edit => { root.ai-apply(); }
+                            use-results => { root.ai-use-results(); }
                         }
 
                         if root.dock-tab == 0: ScrollView {
@@ -5277,7 +5291,7 @@ export component AppWindow inherits Window {
                                         Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.agent; colorize: Theme.agent; }
                                         Text { text: "Agent"; color: Theme.text; font-weight: 600; vertical-alignment: center; }
                                         Text { text: root.mcp-status; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                        if root.dock-tab != 4: Button { text: root.ai-review != "" ? "Review edit" : "Ask AI"; horizontal-stretch: 0; clicked => { root.run-command("ask-ai"); } }
+                                        if root.dock-tab != 4: Button { text: root.ai-review != "" ? (root.ai-total > 0 ? "Review plan" : "Review edit") : "Ask AI"; horizontal-stretch: 0; clicked => { root.run-command("ask-ai"); } }
                                     }
                                 }
                                 ListView {

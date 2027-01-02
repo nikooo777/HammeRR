@@ -333,7 +333,7 @@ pub(super) fn restore(
     let preparation = (|| {
         for candidate in &mut candidates {
             control.checkpoint()?;
-            let entry = workspace.entry(candidate.document.clone())?;
+            let entry = workspace.entry(candidate.document.clone(), &candidate.selector)?;
             candidate.entry = Some(entry.clone());
             if let Some(ui) = &workspace.0.ui {
                 candidate.host_attempted = true;

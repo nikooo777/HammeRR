@@ -346,6 +346,8 @@ impl Drawing {
 
 pub struct Session {
     #[cfg(feature = "mcp")]
+    pub(crate) ai_route: Option<crate::mcp::plans::Route>,
+    #[cfg(feature = "mcp")]
     assistant: assistant::State,
     content_profiles: content_profiles::State,
     content_refresh: content_refresh::State,
@@ -805,6 +807,8 @@ impl Session {
             glam::Vec3::ZERO,
         );
         let mut session = Self {
+            #[cfg(feature = "mcp")]
+            ai_route: None,
             #[cfg(feature = "mcp")]
             assistant: assistant::State::default(),
             content_profiles: content_profiles::State::default(),
@@ -2285,9 +2289,7 @@ impl Session {
         self.saved_cameras = [None; 4];
         self.document_generation += 1;
         #[cfg(feature = "mcp")]
-        {
-            self.assistant = assistant::State::default();
-        }
+        self.assistant.replace_document();
         self.compiled = None;
         self.compiled_visibility = compiled_visibility::State::default();
         self.compiled_prop_leaf_bounds = baked_prop_vertices::leaf_bounds::State::default();
@@ -2383,6 +2385,8 @@ impl Session {
     /// Saves to `path`, or to the current file. Writes a temporary file
     /// first so a failed write never truncates the map.
     pub fn save(&mut self, actor: Actor, path: Option<&Path>) -> Result<PathBuf, String> {
+        #[cfg(feature = "mcp")]
+        self.check_ai_mutation()?;
         self.ensure_not_closing()?;
         self.ensure_partitions_resolved()?;
         self.ensure_entity_placement_resolved()?;
@@ -2523,6 +2527,8 @@ impl Session {
         previewed: Option<Previewed<'_>>,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<R, String> {
+        #[cfg(feature = "mcp")]
+        self.check_ai_mutation()?;
         let before = self.document.revision();
         let discarded = self
             .document

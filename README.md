@@ -35,7 +35,7 @@ See [Windows setup and limits](docs/getting-started.md#windows).
 
 ## Ask AI and MCP
 
-Use [**View → Ask AI**](docs/mcp.md#ask-ai) with your OpenAI, Claude, Grok or Gemini API key. Review each proposed map edit before you apply it.
+Use [**View → Ask AI**](docs/mcp.md#ask-ai) with your OpenAI, Claude, Grok or Gemini API key. Review a plan of MCP tools, then run it in the editor.
 
 Connect to the live editor at `http://127.0.0.1:7377/mcp`:
 

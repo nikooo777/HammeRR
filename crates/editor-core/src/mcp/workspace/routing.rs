@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ListToolsResult, MetaObject, PaginatedRequestParams,
@@ -36,11 +36,11 @@ struct ShowArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct QuitArgs {
+pub(super) struct QuitArgs {
     /// Exact token from get_quit_review for the complete current workspace.
-    review_token: String,
+    pub(super) review_token: String,
     /// Explicit consent to discard every reviewed unsaved change and draft.
-    discard_changes: bool,
+    pub(super) discard_changes: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -62,7 +62,15 @@ fn command<T: schemars::JsonSchema>(name: &'static str, description: &'static st
     )
 }
 
-pub(super) fn tools() -> Result<Vec<Tool>, String> {
+pub(super) fn tools() -> Result<&'static [Tool], String> {
+    static TOOLS: OnceLock<Result<Vec<Tool>, String>> = OnceLock::new();
+    TOOLS
+        .get_or_init(build_tools)
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
+fn build_tools() -> Result<Vec<Tool>, String> {
     let mut tools = EditorServer::tool_router().list_all();
     for tool in &mut tools {
         let mut schema = Value::Object((*tool.input_schema).clone());
@@ -156,7 +164,7 @@ fn project_schema(schema: &mut Value) -> Result<(), String> {
     project_node(schema, &original, &mut BTreeSet::new())
 }
 
-fn parse<T: serde::de::DeserializeOwned>(
+pub(super) fn parse<T: serde::de::DeserializeOwned>(
     arguments: Option<rmcp::model::JsonObject>,
 ) -> Result<T, ErrorData> {
     serde_json::from_value(Value::Object(arguments.unwrap_or_default()))
@@ -189,6 +197,23 @@ fn stamp_error(mut error: ErrorData, context: &Value) -> ErrorData {
     error
 }
 
+pub(super) fn workspace_command(name: &str) -> bool {
+    matches!(
+        name,
+        "list_documents"
+            | "save_all_named_maps"
+            | "get_saved_workspace"
+            | "save_workspace"
+            | "get_workspace_restore_review"
+            | "restore_workspace"
+            | "new_document"
+            | "open_document"
+            | "show_document"
+            | "get_quit_review"
+            | "quit_all"
+    )
+}
+
 impl ServerHandler for WorkspaceServer {
     async fn list_tools(
         &self,
@@ -196,12 +221,12 @@ impl ServerHandler for WorkspaceServer {
         _context: RequestContext<rmcp::RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         tools()
-            .map(ListToolsResult::with_all_items)
+            .map(|tools| ListToolsResult::with_all_items(tools.to_vec()))
             .map_err(|error| ErrorData::internal_error(error, None))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        tools().ok()?.into_iter().find(|tool| tool.name == name)
+        tools().ok()?.iter().find(|tool| tool.name == name).cloned()
     }
 
     fn get_info(&self) -> ServerConfig {
@@ -215,20 +240,7 @@ impl ServerHandler for WorkspaceServer {
         mut request: CallToolRequestParams,
         context: RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if matches!(
-            request.name.as_ref(),
-            "list_documents"
-                | "save_all_named_maps"
-                | "get_saved_workspace"
-                | "save_workspace"
-                | "get_workspace_restore_review"
-                | "restore_workspace"
-                | "new_document"
-                | "open_document"
-                | "show_document"
-                | "get_quit_review"
-                | "quit_all"
-        ) {
+        if workspace_command(&request.name) {
             let pinned = if request.name == "show_document" {
                 request
                     .arguments

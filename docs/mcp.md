@@ -9,22 +9,29 @@ On Linux, they can also work without a window.
 
 ## Ask AI
 
-Ask a question or request one map edit. You can use this panel without an MCP client.
+Ask a question or request a sequence of MCP tools. No external client or HTTP listener is necessary.
 
-1. Select the objects or faces you want to change.
+1. If the request uses the selection, select the objects or faces first.
 2. Open **View → Ask AI**. Choose a **Provider** and enter a **Model** ID that supports chat and function calls.
 3. Paste your **API key** in the masked field.
-4. Enter a **Request**, such as “Duplicate the selected wall 256 units along X.” Select **Send**.
-5. Check **Proposed edit** for the exact targets and values. Choose **Apply** or **Discard**. Each applied edit makes one **Undo** step.
+4. Enter a **Request**. For example, “Duplicate the selected wall 256 units along X, then show the new bounds.” Select **Send**.
+5. Check each tool and its arguments in **Proposed plan**. Select **Run plan** or **Discard**.
+6. Check **Results**. To ask a follow-up, select **Use results**. Edit the text and select **Include images** if you want to send the previews. Select **Send**.
 
-You can add up to 64 block brushes, move or copy selected objects, paint brushes or faces, or add a point light or team spawn.
-Select up to 32 objects or faces. Finish active tool drafts before you apply a proposal.
-If the map, selection, grid or content changes, discard the old proposal and ask again.
+Plans can use the editor and workspace tools in this manual. They cannot call Ask AI itself.
+Each plan has up to 12 steps with fixed arguments. A step can use the selection from an earlier step.
+If the model needs a value from a result, review the result and send a follow-up.
+Changes to the map, selection, drafts, save state, build settings or content can invalidate a plan.
+
+> [!WARNING]
+> Check file paths, launches and workspace actions before approval. **Stop** lets the current tool finish.
+> A tool error stops the plan. Earlier actions stay in effect. **Undo** works per edit. It cannot undo file writes or game launches.
 
 > [!NOTE]
-> Each request sends your text, grid size, map counts and selection details to the provider.
-> Selection details can include IDs, bounds, entity classes, origins and face materials.
-> No image, map file or prior conversation is attached. API charges can apply even if you select **Stop**.
+> **Send** can make two paid requests, one to choose tools and one to propose the plan.
+> The provider gets the request, tool information, grid size, counts and details for up to 32 selected objects or faces.
+> Details include IDs, bounds, classes, origins and face materials. Results stay local until you send them.
+> API charges can apply even if you select **Stop**.
 
 HammeRR keeps a pasted key in memory for this open map and provider after you send a request.
 Use **Forget key** or close the map to clear it. Closing the panel keeps the request open.
@@ -32,8 +39,22 @@ MCP cannot use a pasted key or read a desktop reply.
 
 ### Use Ask AI from MCP
 
-`propose_ai_edit` sends a local proposal to the same panel. It needs no key.
-For example, with a wall selected, pass `{"edit":{"tool":"duplicate_selection","arguments":{"offset":[256,0,0]}}}`.
+`propose_ai_plan` sends a plan to the same panel without a key. For example, select a brush and read its bounds.
+
+```json
+{
+  "steps": [
+    {"tool": "select", "arguments": {"ids": ["solid:2"]}},
+    {"tool": "get_selection", "arguments": {}, "pick": ["/bounds"]}
+  ]
+}
+```
+
+Use actual IDs from the map. Omit `document_id` inside steps except for `show_document`.
+Map tools stay on the requesting document. Workspace tools keep their usual scope.
+Use `pick` for specific JSON fields. The report marks shortened text.
+Close, Quit and Restore workspace each require a separate plan, a current review token and desktop approval.
+From MCP, use the original tools to perform those actions directly.
 
 To allow paid `ask_ai` calls, set the provider variable before you start HammeRR.
 Any connected MCP client can then use that provider. **Use environment key** selects the same key in the panel.
@@ -46,11 +67,14 @@ Keep keys out of prompts and tool arguments.
 | Grok | `grok` | `HAMMERR_XAI_API_KEY` |
 | Gemini | `gemini` | `HAMMERR_GEMINI_API_KEY` |
 
-1. Call `ask_ai` with `provider`, `model` and `prompt`. Keep the returned `token`.
-2. Poll `get_ai_assistant` while `waiting` is true. Check the token, `error`, `answer` and `edit`.
-3. Leave the proposal for the user or, with approval, call `apply_ai_edit` with the same `token`. Use `dismiss_ai` to stop or discard it.
+1. Call `ask_ai` with `provider`, `model` and `prompt`, or call `propose_ai_plan`. Keep the returned `token`.
+2. Poll `get_ai_assistant` while `waiting` is true. Check the token, `error`, `answer` and `plan`.
+3. Leave the plan for the user or, with approval, call `run_ai_plan` with that `token`. This confirms only the start.
+4. Poll again until `waiting` is false. Check `completed`, `total`, `error`, `answer` and attachments.
+5. Use `dismiss_ai` with the token to stop or discard. For a follow-up, call `ask_ai` with `results_token` and put the required text in `prompt`. Set `include_images` to send the PNGs.
 
-Only one request can be open per map. The panel reviews Ask AI proposals. Other MCP editing tools still act directly.
+Only one request can be open per map. Existing clients can still use `propose_ai_edit` and `apply_ai_edit` for a single edit.
+Direct MCP tools still act without a plan.
 
 ## Connect to the editor
 

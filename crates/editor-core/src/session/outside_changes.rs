@@ -253,6 +253,8 @@ impl Session {
     }
 
     pub(crate) fn begin_outside_call(&mut self) -> OutsideCall {
+        #[cfg(feature = "mcp")]
+        self.begin_ai_step_lock();
         self.in_outside_call = true;
         self.acted_in_call = false;
         self.applied_draft = None;
@@ -381,5 +383,7 @@ impl Session {
         changes.takeovers += u64::from(took_over);
         changes.shown += u64::from(shown || acted && !is_counted);
         changes.settings += u64::from(configured);
+        #[cfg(feature = "mcp")]
+        self.finish_ai_step_lock();
     }
 }

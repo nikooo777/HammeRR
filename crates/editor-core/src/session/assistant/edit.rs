@@ -4,7 +4,6 @@ use crate::identity::id_string;
 use crate::session::{brush_batch::BlockSpec, material_search};
 use glam::DVec3;
 use map_core::{ObjectId, query};
-use schemars::generate::SchemaSettings;
 
 const MAX_SELECTION: usize = 32;
 const MAX_BLOCKS: usize = 64;
@@ -74,41 +73,6 @@ pub enum Edit {
     AddSpawn(Spawn),
 }
 
-fn function<T: JsonSchema>(name: &str, description: &str) -> Value {
-    let mut generator = SchemaSettings::default()
-        .with(|s| s.inline_subschemas = true)
-        .into_generator();
-    json!({"type":"function","function":{
-        "name":name, "description":description, "parameters":generator.subschema_for::<T>()
-    }})
-}
-
-pub(super) fn tools() -> [Value; 6] {
-    [
-        function::<Blocks>(
-            "create_blocks",
-            "Create solid axis-aligned world brushes. Use separate walls, floors and ceilings for hollow rooms. Give a Source material name on each block.",
-        ),
-        function::<Offset>(
-            "move_selection",
-            "Translate the selected objects by XYZ units with texture lock.",
-        ),
-        function::<Offset>(
-            "duplicate_selection",
-            "Copy the selected objects at an XYZ offset.",
-        ),
-        function::<Paint>(
-            "set_material",
-            "Paint the selected faces or whole objects with one Source material.",
-        ),
-        function::<Light>(
-            "add_light",
-            "Place a point light. RGB channels are 0 to 255. Brightness must be positive.",
-        ),
-        function::<Spawn>("add_spawn", "Place a CS:S player spawn at a foot position."),
-    ]
-}
-
 fn check_selection(session: &Session) -> Result<(), String> {
     if session.selection.len() > MAX_SELECTION || session.face_selection.len() > MAX_SELECTION {
         return Err(format!(
@@ -122,11 +86,15 @@ fn check_selection(session: &Session) -> Result<(), String> {
 }
 
 pub(super) fn context(session: &Session) -> Result<Value, String> {
-    check_selection(session)?;
     let doc = session.document();
     let mut selection = Vec::new();
+    let selected = if session.face_mode() {
+        session.face_selection.len()
+    } else {
+        session.selection.len()
+    };
     if session.face_mode() {
-        for id in &session.face_selection {
+        for id in session.face_selection.iter().take(MAX_SELECTION) {
             let (_, solid) =
                 map_core::subobject::solid(doc, id.solid).map_err(|error| error.to_string())?;
             let side = solid
@@ -139,7 +107,7 @@ pub(super) fn context(session: &Session) -> Result<Value, String> {
             selection.push(json!({"brush":id.solid,"side":id.side,"material":side.material,"mins":lo.to_array(),"maxs":hi.to_array()}));
         }
     } else {
-        for &id in session.selection() {
+        for &id in session.selection().iter().take(MAX_SELECTION) {
             let (lo, hi) = query::bounds(doc, id)
                 .ok_or_else(|| format!("Cannot measure {}.", id_string(id)))?;
             let mut object = json!({"id":id_string(id),"mins":lo.to_array(),"maxs":hi.to_array()});
@@ -156,7 +124,9 @@ pub(super) fn context(session: &Session) -> Result<Value, String> {
     let map = doc.vmf();
     Ok(
         json!({"world_brush_count": map.world.solids.len(),"entity_count":map.entities.len(),
-        "grid": session.spatial().grid_size, "face_mode":session.face_mode(),"selection":selection}),
+        "grid": session.spatial().grid_size, "face_mode":session.face_mode(),
+        "selection_count":selected,"details_omitted":selected-selection.len(),
+        "component_count":session.component_selection().len(),"selection":selection}),
     )
 }
 

@@ -18,6 +18,7 @@ use futures_util::FutureExt;
 use render::GpuContext;
 use rmcp::ServiceExt;
 
+pub(crate) mod plans;
 mod quit;
 mod routing;
 mod saved;
@@ -177,7 +178,7 @@ impl WorkspaceOwner {
             errors: Mutex::default(),
         }));
         for document in workspace.0.factory.documents() {
-            let entry = workspace.entry(document.document())?;
+            let entry = workspace.entry(document.document(), document.selector())?;
             workspace
                 .0
                 .entries
@@ -275,7 +276,7 @@ impl Drop for WorkspaceOwner {
 }
 
 impl Workspace {
-    fn entry(&self, document: DocumentHandle) -> Result<Arc<Entry>, String> {
+    fn entry(&self, document: DocumentHandle, selector: &str) -> Result<Arc<Entry>, String> {
         let ui = self.0.ui.as_ref().map(|ui| {
             let retire = ui.retire.clone();
             let quit = ui.quit.clone();
@@ -296,6 +297,7 @@ impl Workspace {
                 }
             }
         });
+        lock(document.session()).ai_route = Some(plans::Route::new(self, selector));
         let server = EditorServer::for_document(document, self.0.ctx.clone())
             .with_terminal_close(owner.handle())?;
         Ok(Arc::new(Entry {
@@ -544,7 +546,7 @@ fn create(
     let document = prepared.document();
     let selector = prepared.selector().to_owned();
     let message = prepared.open_message().map(str::to_owned);
-    let entry = workspace.entry(document.clone())?;
+    let entry = workspace.entry(document.clone(), &selector)?;
     if let Some(ui) = &workspace.0.ui
         && let Err(error) = ui_wait(
             runtime,
